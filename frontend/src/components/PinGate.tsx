@@ -1,6 +1,6 @@
 // src/components/PinGate.tsx
 import React, { useState, useEffect, useCallback } from 'react';
-import { Lock, Delete, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Lock, Delete, ShieldCheck } from 'lucide-react';
 
 interface PinGateProps {
   children: React.ReactNode;
@@ -11,7 +11,11 @@ const DEFAULT_PIN = import.meta.env.VITE_APP_PIN || '080504';
 
 export const PinGate: React.FC<PinGateProps> = ({ children }) => {
   const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
-    return localStorage.getItem(PIN_STORAGE_KEY) === 'true';
+    try {
+      return localStorage.getItem(PIN_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
   });
   const [pin, setPin] = useState<string>('');
   const [error, setError] = useState<boolean>(false);
@@ -19,7 +23,9 @@ export const PinGate: React.FC<PinGateProps> = ({ children }) => {
 
   const checkPin = useCallback((enteredPin: string) => {
     if (enteredPin === DEFAULT_PIN) {
-      localStorage.setItem(PIN_STORAGE_KEY, 'true');
+      try {
+        localStorage.setItem(PIN_STORAGE_KEY, 'true');
+      } catch {}
       setIsUnlocked(true);
       setError(false);
     } else {

@@ -32,14 +32,22 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  // En localhost o 127.0.0.1, bypass total para desarrollo
+  if (
+    self.location.hostname === 'localhost' ||
+    self.location.hostname === '127.0.0.1'
+  ) {
+    return;
+  }
+
   const url = new URL(event.request.url);
 
-  // Network-only for API requests to ensure fresh financial data
+  // Network-only para consultas de la API para garantizar datos en vivo
   if (url.pathname.startsWith('/api') || event.request.method !== 'GET') {
     return;
   }
 
-  // Network-first with cache fallback for HTML navigation
+  // Network-first con fallback a caché para navegación HTML
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request).catch(() => {
@@ -49,7 +57,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static icons and assets
+  // Cache-first para assets estáticos
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) {

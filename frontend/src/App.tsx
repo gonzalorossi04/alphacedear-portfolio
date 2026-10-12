@@ -149,7 +149,8 @@ export const App: React.FC = () => {
   return (
     <ErrorBoundary>
       <PinGate>
-        <div className="min-h-screen bg-[#0B0E14] text-[#F8FAFC] flex flex-col font-sans">
+        <ErrorBoundary>
+          <div className="min-h-screen bg-[#0B0E14] text-[#F8FAFC] flex flex-col font-sans">
           {/* Toast Notification */}
           {notification && (
             <div
@@ -243,6 +244,7 @@ export const App: React.FC = () => {
             AlphaCEDEAR Pro Terminal • Portafolios Bimoneda (ARS / USD CCL) • Precios en tiempo real
           </footer>
         </div>
+        </ErrorBoundary>
       </PinGate>
     </ErrorBoundary>
   );
