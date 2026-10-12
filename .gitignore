@@ -1,0 +1,26 @@
+# Dependencias y entornos
+node_modules/
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.pytest_cache/
+
+# IDEs y SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs y variables de entorno privadas
+*.log
+.env
+.env.local
+
+# Asegurar inclusión expresa requerida
+!backend/data/portfolio.csv
+!backend/data/portfolio_2.csv
+!frontend/dist/
+!frontend/dist/**

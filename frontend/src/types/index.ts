@@ -1,0 +1,361 @@
+// src/types/index.ts
+
+export interface PortfolioKPI {
+  total_value_ars: number;
+  total_cost_ars: number;
+  unrealized_pnl_ars: number;
+  unrealized_pct_ars: number;
+  total_value_usd_ccl?: number;
+  total_cost_usd_ccl?: number;
+  unrealized_pnl_usd_ccl?: number;
+  unrealized_pct_usd_ccl?: number;
+  total_value_usd_oficial?: number;
+  total_cost_usd_oficial?: number;
+  unrealized_pnl_usd_oficial?: number;
+  unrealized_pct_usd_oficial?: number;
+  total_value_usd: number;
+  total_cost_usd: number;
+  unrealized_pnl_usd: number;
+  unrealized_pct_usd: number;
+  realized_pnl_ars: number;
+  median_ccl: number;
+  dolar_oficial?: number;
+  bna_rates?: {
+    compra?: number;
+    venta?: number;
+    fecha?: string;
+    fuente?: string;
+  };
+  day_change_ars?: number;
+  day_change_usd?: number;
+  day_change_pct?: number;
+  total_pnl_ars?: number;
+  total_return_pct_ars?: number;
+  realized_pnl_usd_ccl?: number;
+  total_pnl_usd_ccl?: number;
+  total_return_pct_usd_ccl?: number;
+  open_count: number;
+  closed_count: number;
+  anomalies_count: number;
+}
+
+export interface OpenPosition {
+  symbol_ba: string;
+  underlying_usd: string;
+  conversion_ratio: number;
+  asset_type: string;
+  sector: string;
+  superinvestors: string[];
+  open_qty: number;
+  underlying_shares?: number;
+  ppc_ars: number;
+  open_cost_ars: number;
+  current_price_ars: number;
+  current_value_ars: number;
+  unrealized_pnl_ars: number;
+  unrealized_pct_ars: number;
+  current_price_usd: number;
+  day_change_pct?: number;
+  day_change_ars?: number;
+  day_change_usd?: number;
+  ppc_usd: number;
+  ppc_usd_underlying?: number;
+  ppc_cedear_usd?: number;
+  price_cedear_usd?: number;
+  ppc_underlying_usd?: number;
+  price_underlying_usd?: number;
+  current_value_usd: number;
+  cost_usd?: number;
+  unrealized_pnl_usd: number;
+  unrealized_pct_usd: number;
+  current_value_usd_ccl?: number;
+  cost_usd_ccl?: number;
+  unrealized_pnl_usd_ccl?: number;
+  unrealized_pct_usd_ccl?: number;
+  current_value_usd_oficial?: number;
+  cost_usd_oficial?: number;
+  unrealized_pnl_usd_oficial?: number;
+  unrealized_pct_usd_oficial?: number;
+  implied_ccl: number;
+  ccl_spread_pct: number;
+  cedear_arbitrage_status: string;
+  valuation_status: string;
+  composite_fair_value_usd?: number;
+  upside_potential_pct?: number;
+}
+
+export interface ClosedPosition {
+  symbol_ba: string;
+  underlying_usd: string;
+  conversion_ratio: number;
+  asset_type: string;
+  sector: string;
+  realized_pnl_ars: number;
+  realized_pnl_usd_ccl?: number;
+}
+
+export interface Anomaly {
+  symbol: string;
+  trade_date: string;
+  missing_buy_qty: number;
+  message: string;
+}
+
+export interface Transaction {
+  id: number;
+  portfolio_id: string;
+  symbol: string;
+  trade_date: string;
+  transaction_type: 'BUY' | 'SELL';
+  quantity: number;
+  purchase_price: number;
+  commission?: number;
+  comment?: string;
+  source: string;
+  created_at: string;
+}
+
+export interface PortfolioMetaItem {
+  portfolio_id: string;
+  name: string;
+  created_at: string;
+  total_transactions: number;
+  total_buys: number;
+  total_sells: number;
+  symbols: string[];
+}
+
+export interface PortfolioResponse {
+  portfolio_id?: string;
+  kpi: PortfolioKPI;
+  open_positions: OpenPosition[];
+  closed_positions: ClosedPosition[];
+  anomalies: Anomaly[];
+  transactions?: Transaction[];
+  updated_at: string;
+}
+
+export interface PerformancePoint {
+  date: string;
+  return_pct: number;
+  portfolio_value: number;
+  invested_capital: number;
+  benchmark_pct?: number | null;
+  benchmark_spy_pct?: number | null;
+  benchmark_qqq_pct?: number | null;
+}
+
+export interface MonthlyReturnItem {
+  year: number;
+  month: number;
+  month_name: string;
+  label: string;
+  return_pct: number;
+  spy_pct?: number;
+  qqq_pct?: number;
+}
+
+export interface YearlyReturnItem {
+  year: number;
+  label: string;
+  return_pct: number;
+  spy_pct?: number;
+  qqq_pct?: number;
+}
+
+export interface PerformanceResponse {
+  period: string;
+  currency: string;
+  currency_label?: string;
+  period_return_pct: number;
+  period_pnl_amount: number;
+  benchmark_return_pct?: number | null;
+  benchmark_spy_pct?: number | null;
+  benchmark_qqq_pct?: number | null;
+  alpha_pct?: number | null;
+  alpha_spy_pct?: number | null;
+  alpha_qqq_pct?: number | null;
+  series: PerformancePoint[];
+  monthly_returns?: MonthlyReturnItem[];
+  yearly_returns?: YearlyReturnItem[];
+  computed_at: string;
+}
+
+export interface ScreenerAsset {
+  ticker_ba: string;
+  ticker_usd: string;
+  company_name: string;
+  sector: string;
+  region?: string;
+  day_change_pct?: number;
+  price_usd: number;
+  ratio: number;
+  ws_target_mean?: number;
+  math_intrinsic?: number;
+  composite_fair_value?: number;
+  upside_pct: number;
+  margin_of_safety_pct: number;
+  drawdown_52w_pct: number;
+  valuation_status: string;
+  ccl_spread_pct: number;
+  cedear_arbitrage_status: string;
+  hybrid_score: number;
+  fundamental_pts: number;
+  technical_pts: number;
+  signal: string;
+  superinvestors: string[];
+}
+
+export interface ScreenerResponse {
+  total_assets: number;
+  median_ccl: number;
+  top_20?: ScreenerAsset[];
+  assets: ScreenerAsset[];
+  updated_at: string;
+}
+
+export interface QuarterReport {
+  quarter: string;
+  eps_estimate?: number;
+  eps_actual?: number;
+  surprise_pct?: number;
+  beat_miss: string;
+}
+
+export interface NewsArticle {
+  title: string;
+  summary: string;
+  published: string;
+  sentiment: 'ALCISTA' | 'NEUTRAL' | 'BAJISTA';
+  url: string;
+}
+
+export interface TopFund {
+  holder: string;
+  shares: number;
+  pct_out: number;
+  value: number;
+}
+
+export interface Candle {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface Asset360Response {
+  ba_symbol: string;
+  usd_ticker: string;
+  company_name: string;
+  sector: string;
+  earnings: {
+    last_4_quarters: QuarterReport[];
+    forward_estimates: {
+      forward_eps?: number;
+      forward_pe?: number;
+      revenue_growth_yoy?: number;
+      earnings_growth_yoy?: number;
+      peg_ratio?: number;
+      analyst_target_mean?: number;
+      analyst_target_low?: number;
+      analyst_target_high?: number;
+    };
+    next_earnings_date?: string;
+    days_to_earnings?: number;
+  };
+  smart_money: {
+    institutional_pct?: number;
+    insider_pct?: number;
+    top10_funds: TopFund[];
+    superinvestors_13f: string[];
+    insider_transactions: Array<{
+      date: string;
+      insider: string;
+      shares: number;
+      value: number;
+      type: string;
+    }>;
+    analyst_consensus: {
+      strong_buy?: number;
+      buy?: number;
+      hold?: number;
+      sell?: number;
+      strong_sell?: number;
+    };
+    upgrades_downgrades: Array<{
+      date: string;
+      firm: string;
+      to_grade: string;
+      action: string;
+    }>;
+  };
+  news: {
+    articles: NewsArticle[];
+    sentiment_summary: {
+      alcista: number;
+      neutral: number;
+      bajista: number;
+      flow: string;
+    };
+  };
+  chart_candles: Candle[];
+  valuation: {
+    current_price_usd: number;
+    ws_target_mean_usd?: number;
+    ws_target_range_usd?: [number, number];
+    graham_intrinsic_usd?: number;
+    dcf_intrinsic_usd?: number;
+    math_intrinsic_usd?: number;
+    composite_fair_value_usd?: number;
+    upside_potential_pct: number;
+    margin_of_safety_pct: number;
+    valuation_status: string;
+    drawdown_52w_pct: number;
+    implied_ccl_ars?: number;
+    ccl_spread_vs_market_pct: number;
+    cedear_arbitrage_status: string;
+  };
+  score: {
+    hybrid_score: number;
+    fundamental_pts: number;
+    technical_pts: number;
+    signal: string;
+    fundamental_detail: Record<string, any>;
+    technical_detail: Record<string, any>;
+  };
+  swing?: {
+    longs: SwingSetup[];
+    shorts: SwingSetup[];
+    smc: Record<string, any>;
+  };
+  updated_at: string;
+}
+
+export interface SwingSetup {
+  ticker_usd?: string;
+  ticker_ba?: string;
+  sector?: string;
+  direction: 'LONG' | 'SHORT';
+  setup_name: string;
+  conviction: number;
+  entry_price: number;
+  stop_loss: number;
+  take_profit1: number;
+  take_profit2: number;
+  risk_reward: number;
+  risk_reward_tp1?: number;
+  atr14: number;
+  notes: string[];
+}
+
+export interface SwingResponse {
+  scanned_assets: number;
+  total_longs: number;
+  total_shorts: number;
+  long_opportunities: SwingSetup[];
+  short_opportunities: SwingSetup[];
+  updated_at: string;
+}

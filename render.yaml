@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: alphacedear-portfolio
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: APP_PIN
+        value: "080504"
+      - key: PYTHONUNBUFFERED
+        value: "1"

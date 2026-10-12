@@ -1,0 +1,124 @@
+// src/services/api.ts
+import { 
+  PortfolioResponse, 
+  ScreenerResponse, 
+  Asset360Response, 
+  SwingResponse, 
+  PerformanceResponse,
+  PortfolioMetaItem,
+  ScreenerAsset
+} from '../types';
+
+const API_BASE =
+  import.meta.env.VITE_API_URL ||
+  (typeof window !== 'undefined' &&
+  (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
+    ? 'http://127.0.0.1:8000/api'
+    : '/api');
+
+export async function fetchPortfolios(): Promise<{ portfolios: PortfolioMetaItem[] }> {
+  const res = await fetch(`${API_BASE}/portfolios`);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function fetchPortfolio(portfolioId = 'portfolio_1', refresh = false): Promise<PortfolioResponse> {
+  const url = `${API_BASE}/portfolio?portfolio_id=${encodeURIComponent(portfolioId)}${refresh ? '&refresh=true' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function addTransaction(data: {
+  portfolio_id: string;
+  symbol: string;
+  trade_date: string;
+  transaction_type: 'BUY' | 'SELL';
+  quantity: number;
+  purchase_price: number;
+  commission?: number;
+  comment?: string;
+}): Promise<any> {
+  const res = await fetch(`${API_BASE}/portfolio/transaction`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function deleteTransaction(txId: number, portfolioId: string): Promise<any> {
+  const res = await fetch(`${API_BASE}/portfolio/transaction/${txId}?portfolio_id=${encodeURIComponent(portfolioId)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function uploadPortfolioCsv(file: File, portfolioId = 'portfolio_1', mode = 'replace'): Promise<PortfolioResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await fetch(`${API_BASE}/portfolio/upload?portfolio_id=${encodeURIComponent(portfolioId)}&mode=${encodeURIComponent(mode)}`, {
+    method: 'POST',
+    body: formData,
+  });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function fetchPerformance(
+  portfolioId = 'portfolio_1',
+  period = 'YTD',
+  currency = 'ARS',
+  refresh = false
+): Promise<PerformanceResponse> {
+  const url = `${API_BASE}/portfolio/performance?portfolio_id=${encodeURIComponent(portfolioId)}&period=${encodeURIComponent(period)}&currency=${encodeURIComponent(currency)}${refresh ? '&refresh=true' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function fetchScreener(refresh = false): Promise<ScreenerResponse> {
+  const url = `${API_BASE}/screener${refresh ? '?refresh=true' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function searchScreener(query: string): Promise<{ asset: ScreenerAsset }> {
+  const url = `${API_BASE}/screener/search?q=${encodeURIComponent(query)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function fetchAsset360(
+  ticker: string,
+  period = '5y',
+  interval = '1d',
+  refresh = false
+): Promise<Asset360Response> {
+  const clean = ticker.trim().toUpperCase();
+  const url = `${API_BASE}/asset/${clean}?period=${encodeURIComponent(period)}&interval=${encodeURIComponent(interval)}${refresh ? '&refresh=true' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function fetchSwing(refresh = false): Promise<SwingResponse> {
+  const url = `${API_BASE}/swing${refresh ? '?refresh=true' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function checkHealth(): Promise<{ status: string; service: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return { status: 'offline', service: 'Error' };
+    return res.json();
+  } catch {
+    return { status: 'offline', service: 'Backend Desconectado' };
+  }
+}
