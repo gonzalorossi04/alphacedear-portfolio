@@ -27,9 +27,12 @@ DB_PATH = DB_DIR / "alphacedear.db"
 
 DATABASE_URL_ENV = os.getenv("DATABASE_URL")
 if DATABASE_URL_ENV:
-    # Soporte para proveedores cloud (Render, Supabase, Neon) que inician con postgres://
+    # Soporte para proveedores cloud (Render, Supabase, Neon) que inician con postgres:// o postgresql://
+    # Forzar el dialecto postgresql+psycopg2:// para evitar 'ModuleNotFoundError: No module named psycopg'
     if DATABASE_URL_ENV.startswith("postgres://"):
-        DATABASE_URL = DATABASE_URL_ENV.replace("postgres://", "postgresql://", 1)
+        DATABASE_URL = DATABASE_URL_ENV.replace("postgres://", "postgresql+psycopg2://", 1)
+    elif DATABASE_URL_ENV.startswith("postgresql://"):
+        DATABASE_URL = DATABASE_URL_ENV.replace("postgresql://", "postgresql+psycopg2://", 1)
     else:
         DATABASE_URL = DATABASE_URL_ENV
     engine = create_engine(
