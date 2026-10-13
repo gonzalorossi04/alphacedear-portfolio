@@ -20,6 +20,7 @@ export interface PortfolioKPI {
   realized_pnl_ars: number;
   median_ccl: number;
   dolar_oficial?: number;
+  dolar_oficial_bna?: number;
   bna_rates?: {
     compra?: number;
     venta?: number;
@@ -359,3 +360,26 @@ export interface SwingResponse {
   short_opportunities: SwingSetup[];
   updated_at: string;
 }
+
+export interface MarketSummaryResponse {
+  oficial_bna: {
+    name: string;
+    venta: number;
+    compra: number;
+    fecha?: string;
+  };
+  spy: {
+    name: string;
+    price: number;
+    change_pct: string;
+    is_pos: boolean;
+  };
+  qqq: {
+    name: string;
+    price: number;
+    change_pct: string;
+    is_pos: boolean;
+  };
+  timestamp: string;
+}
+

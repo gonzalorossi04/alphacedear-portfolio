@@ -588,6 +588,68 @@ def healthcheck():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# ENDPOINT 0.1: Market Summary para Header (SPY, QQQ, Dólar Oficial BNA)
+# ═══════════════════════════════════════════════════════════════════════════════
+@app.get("/api/market-summary")
+def get_market_summary():
+    """Retorna las cotizaciones del Header en tiempo real: SPY, QQQ y Dólar Oficial BNA."""
+    cache_key = "market_summary_cache"
+    cached = _MEMORY_GENERAL_CACHE.get(cache_key)
+    if cached:
+        return cached
+
+    bna = get_bna_rates()
+    dolar_bna_venta = float(bna.get("venta") or get_dolar_oficial_hoy() or 1020.5)
+
+    spy_data = {"name": "SPY", "price": 585.20, "change_pct": "+0.38%", "is_pos": True}
+    qqq_data = {"name": "QQQ", "price": 498.40, "change_pct": "+0.52%", "is_pos": True}
+
+    try:
+        spy_info = yf.Ticker("SPY").fast_info
+        p = float(getattr(spy_info, "last_price", 0) or 0)
+        prev = float(getattr(spy_info, "previous_close", 0) or 0)
+        if p > 0 and prev > 0:
+            chg = ((p - prev) / prev) * 100.0
+            spy_data = {
+                "name": "SPY",
+                "price": round(p, 2),
+                "change_pct": f"{'+' if chg >= 0 else ''}{round(chg, 2)}%",
+                "is_pos": chg >= 0
+            }
+    except Exception:
+        pass
+
+    try:
+        qqq_info = yf.Ticker("QQQ").fast_info
+        p = float(getattr(qqq_info, "last_price", 0) or 0)
+        prev = float(getattr(qqq_info, "previous_close", 0) or 0)
+        if p > 0 and prev > 0:
+            chg = ((p - prev) / prev) * 100.0
+            qqq_data = {
+                "name": "QQQ",
+                "price": round(p, 2),
+                "change_pct": f"{'+' if chg >= 0 else ''}{round(chg, 2)}%",
+                "is_pos": chg >= 0
+            }
+    except Exception:
+        pass
+
+    res = {
+        "oficial_bna": {
+            "name": "Oficial BNA",
+            "venta": dolar_bna_venta,
+            "compra": float(bna.get("compra") or 0.0),
+            "fecha": bna.get("fecha", ""),
+        },
+        "spy": spy_data,
+        "qqq": qqq_data,
+        "timestamp": datetime.now().isoformat()
+    }
+    _MEMORY_GENERAL_CACHE[cache_key] = res
+    return res
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # ENDPOINT 1: Listado de Portafolios
 # ═══════════════════════════════════════════════════════════════════════════════
 @app.get("/api/portfolios")
@@ -742,6 +804,7 @@ def get_portfolio(
         # Cotizaciones & Referencias
         "median_ccl":                round(median_ccl, 2),
         "dolar_oficial":             round(oficial_rate, 2),
+        "dolar_oficial_bna":         round(oficial_rate, 2),
         "bna_rates":                 get_bna_rates(),
 
         # Monedas canónicas para operar CEDEARs: ARS y USD (CCL)

@@ -52,13 +52,40 @@ def _parse_arg_number(val_str: str) -> float:
 
 def fetch_bna_table_data() -> Dict[str, Any]:
     """
-    Scrapea la tabla #billetes de https://www.bna.com.ar/Personas
-    y extrae la fila 'Dolar U.S.A'.
+    Obtiene la cotización oficial minorista de Banco Nación en tiempo real
+    desde https://dolarapi.com/v1/dolares/oficial (con fallback a web BNA y Yahoo Finance).
     """
     now = time.time()
     if _BNA_CACHE["data"] and (now - _BNA_CACHE["timestamp"] < _BNA_CACHE["ttl_seconds"]):
         return _BNA_CACHE["data"]
 
+    # 1. API pública oficial en tiempo real: Dólar Oficial Minorista BNA
+    try:
+        api_resp = requests.get("https://dolarapi.com/v1/dolares/oficial", timeout=5)
+        if api_resp.status_code == 200:
+            d = api_resp.json()
+            venta = float(d.get("venta") or 0.0)
+            compra = float(d.get("compra") or 0.0)
+            fecha_upd = d.get("fechaActualizacion") or datetime.now().strftime("%d/%m/%Y %H:%M")
+            if venta > 0:
+                result = {
+                    "moneda": "Dólar Oficial",
+                    "nombre": "Oficial BNA",
+                    "fuente": "Banco de la Nación Argentina (BNA / DolarApi)",
+                    "fecha": fecha_upd,
+                    "compra": compra,
+                    "venta": venta,
+                    "tipo_cambio": venta,  # tipo vendedor minorista
+                    "status": "success",
+                    "updated_at": datetime.now().isoformat()
+                }
+                _BNA_CACHE["data"] = result
+                _BNA_CACHE["timestamp"] = now
+                return result
+    except Exception as e:
+        print(f"[WARN] bna_exchange: DolarApi error ({e}). Intentando scraping BNA...")
+
+    # 2. Fallback: Scraping directo de tabla #billetes en https://www.bna.com.ar/Personas
     try:
         from bs4 import BeautifulSoup
         resp = requests.get(BNA_URL, headers=HEADERS, verify=False, timeout=8)
@@ -66,7 +93,6 @@ def fetch_bna_table_data() -> Dict[str, Any]:
             soup = BeautifulSoup(resp.text, "html.parser")
             table = soup.find(id="billetes")
             if not table:
-                # Buscar cualquier tabla que contenga 'Dolar U.S.A'
                 for t in soup.find_all("table"):
                     if "Dolar U.S.A" in t.get_text():
                         table = t
@@ -74,7 +100,6 @@ def fetch_bna_table_data() -> Dict[str, Any]:
 
             if table:
                 fecha_str = ""
-                # Buscar encabezado o fecha
                 th_list = table.find_all("th")
                 if th_list:
                     fecha_str = th_list[0].get_text(strip=True)
@@ -83,51 +108,26 @@ def fetch_bna_table_data() -> Dict[str, Any]:
                     cells = [td.get_text(strip=True) for td in row.find_all(["td", "th"])]
                     if not cells:
                         continue
-                    # La fila puede ser ['Dolar U.S.A', '1485,00', '1535,00']
                     row_name = cells[0].strip()
                     if "Dolar U.S.A" in row_name or "Dolar USA" in row_name or "Dólar U.S.A" in row_name:
                         compra = _parse_arg_number(cells[1])
                         venta = _parse_arg_number(cells[2])
                         result = {
                             "moneda": "Dólar Oficial",
+                            "nombre": "Oficial BNA",
                             "fuente": "Banco de la Nación Argentina (BNA)",
                             "fecha": fecha_str or datetime.now().strftime("%d/%m/%Y"),
                             "compra": compra,
                             "venta": venta,
-                            "tipo_cambio": venta,  # tipo de cambio oficial de referencia (venta)
+                            "tipo_cambio": venta,
                             "status": "success",
                             "updated_at": datetime.now().isoformat()
                         }
                         _BNA_CACHE["data"] = result
                         _BNA_CACHE["timestamp"] = now
                         return result
-
     except Exception as e:
-        print(f"[WARN] bna_exchange: Error consultando BNA ({e}). Intentando fallback...")
-
-    # Fallback 1: dolarapi.com
-    try:
-        api_resp = requests.get("https://dolarapi.com/v1/dolares/oficial", timeout=5)
-        if api_resp.status_code == 200:
-            d = api_resp.json()
-            venta = float(d.get("venta") or 0.0)
-            compra = float(d.get("compra") or 0.0)
-            if venta > 0:
-                result = {
-                    "moneda": "Dólar Oficial",
-                    "fuente": "DolarApi (Fallback BNA)",
-                    "fecha": datetime.now().strftime("%d/%m/%Y"),
-                    "compra": compra,
-                    "venta": venta,
-                    "tipo_cambio": venta,
-                    "status": "fallback_api",
-                    "updated_at": datetime.now().isoformat()
-                }
-                _BNA_CACHE["data"] = result
-                _BNA_CACHE["timestamp"] = now
-                return result
-    except Exception:
-        pass
+        print(f"[WARN] bna_exchange: Error scraping BNA ({e})")
 
     # Fallback 2: yfinance ARS=X
     try:

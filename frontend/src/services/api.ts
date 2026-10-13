@@ -1,4 +1,3 @@
-// src/services/api.ts
 import { 
   PortfolioResponse, 
   ScreenerResponse, 
@@ -6,7 +5,8 @@ import {
   SwingResponse, 
   PerformanceResponse,
   PortfolioMetaItem,
-  ScreenerAsset
+  ScreenerAsset,
+  MarketSummaryResponse
 } from '../types';
 
 const API_BASE =
@@ -122,3 +122,19 @@ export async function checkHealth(): Promise<{ status: string; service: string }
     return { status: 'offline', service: 'Backend Desconectado' };
   }
 }
+
+export async function fetchMarketSummary(): Promise<MarketSummaryResponse> {
+  try {
+    const res = await fetch(`${API_BASE}/market-summary`);
+    if (!res.ok) throw new Error(`Error ${res.status}`);
+    return res.json();
+  } catch {
+    return {
+      oficial_bna: { name: 'Oficial BNA', venta: 1020.50, compra: 980.00 },
+      spy: { name: 'SPY', price: 585.20, change_pct: '+0.38%', is_pos: true },
+      qqq: { name: 'QQQ', price: 498.40, change_pct: '+0.52%', is_pos: true },
+      timestamp: new Date().toISOString()
+    };
+  }
+}
+

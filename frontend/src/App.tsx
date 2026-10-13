@@ -151,14 +151,14 @@ export const App: React.FC = () => {
     <ErrorBoundary>
       <PinGate>
         <ErrorBoundary>
-          <div className="min-h-screen bg-[#0B0E14] text-[#F8FAFC] flex flex-col font-sans">
+          <div className="min-h-screen bg-[#000000] text-white flex flex-col font-sans">
           {/* Toast Notification */}
           {notification && (
             <div
-              className={`fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 rounded-xl px-4 py-3 font-mono text-xs shadow-2xl transition-all border ${
+              className={`fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 rounded-2xl px-4 py-3 font-mono text-xs shadow-2xl transition-all border ${
                 notification.type === 'success'
-                  ? 'bg-[#089981]/20 border-[#089981]/50 text-[#089981]'
-                  : 'bg-[#F23645]/20 border-[#F23645]/50 text-[#F23645]'
+                  ? 'bg-[#00E56A]/15 border-[#00E56A]/40 text-[#00E56A]'
+                  : 'bg-[#FF3B30]/15 border-[#FF3B30]/40 text-[#FF3B30]'
               }`}
             >
               {notification.message}
@@ -170,6 +170,7 @@ export const App: React.FC = () => {
             activeTab={activeTab}
             setActiveTab={setActiveTab}
             medianCcl={medianCcl}
+            dolarOficial={portfolio?.kpi?.dolar_oficial_bna || portfolio?.kpi?.dolar_oficial || dolarOficial}
             backendOnline={backendOnline}
             isRefreshing={isRefreshing}
             onRefresh={handleManualRefresh}
@@ -214,8 +215,8 @@ export const App: React.FC = () => {
             )}
           </main>
 
-          {/* Barra de Navegación Inferior Fija para Móviles (Bottom Tab Bar) */}
-          <nav className="fixed bottom-0 left-0 right-0 z-50 bg-[#0B0E14]/95 backdrop-blur-md border-t border-white/10 pb-safe md:hidden px-2 py-1.5 flex items-center justify-around shadow-2xl">
+          {/* Barra de Navegación Inferior Fija para Móviles (Bottom Tab Bar Cocos Style) */}
+          <nav className="fixed bottom-0 left-0 right-0 z-50 bg-[#0A0A0A] border-t border-white/5 pb-safe md:hidden px-2 py-1.5 flex items-center justify-around shadow-2xl">
             {mobileTabs.map((t) => {
               const Icon = t.icon;
               const isActive = activeTab === t.id;
@@ -223,16 +224,16 @@ export const App: React.FC = () => {
                 <button
                   key={t.id}
                   onClick={() => setActiveTab(t.id)}
-                  className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition-all touch-manipulation ${
+                  className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-2xl transition-all touch-manipulation ${
                     isActive
-                      ? 'text-[#2962FF]'
-                      : 'text-[#64748B] hover:text-slate-300'
+                      ? 'text-[#00E56A]'
+                      : 'text-[#8E8E93] hover:text-white'
                   }`}
                 >
-                  <div className={`p-1 rounded-lg ${isActive ? 'bg-[#2962FF]/15' : ''}`}>
+                  <div className={`p-1.5 rounded-xl transition-all ${isActive ? 'bg-[#00E56A]/15 text-[#00E56A]' : ''}`}>
                     <Icon className="w-5 h-5" />
                   </div>
-                  <span className={`text-[10px] mt-0.5 font-medium ${isActive ? 'font-bold text-white' : ''}`}>
+                  <span className={`text-[10px] mt-0.5 font-medium ${isActive ? 'font-bold text-[#00E56A]' : 'text-[#8E8E93]'}`}>
                     {t.label}
                   </span>
                 </button>
@@ -240,9 +241,9 @@ export const App: React.FC = () => {
             })}
           </nav>
 
-          {/* Footer Minimalista Terminal (Oculto en móvil para no interferir) */}
-          <footer className="hidden md:block border-t border-white/[0.06] bg-[#0E121A] px-6 py-4 text-center font-mono text-[11px] text-[#64748B]">
-            AlphaCEDEAR Pro Terminal • Portafolios Bimoneda (ARS / USD CCL) • Precios en tiempo real
+          {/* Footer Minimalista Terminal Cocos Style */}
+          <footer className="hidden md:block border-t border-white/5 bg-[#0A0A0A] px-6 py-4 text-center font-mono text-[11px] text-[#8E8E93]">
+            AlphaCEDEAR Pro Terminal • Portafolios Bimoneda (ARS / USD CCL) • Dólar Oficial BNA
           </footer>
         </div>
         </ErrorBoundary>
