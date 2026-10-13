@@ -12,6 +12,7 @@ import json
 import time
 from datetime import datetime
 from pathlib import Path
+import os
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import (
@@ -19,17 +20,31 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-# ── Rutas ─────────────────────────────────────────────────────────────────────
+# ── Conexión a Base de Datos (Cloud-Native PostgreSQL / Local SQLite) ───────────
 DB_DIR  = Path(__file__).parent / "data"
 DB_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DB_DIR / "alphacedear.db"
-DATABASE_URL = f"sqlite:///{DB_PATH}"
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    echo=False
-)
+DATABASE_URL_ENV = os.getenv("DATABASE_URL")
+if DATABASE_URL_ENV:
+    # Soporte para proveedores cloud (Render, Supabase, Neon) que inician con postgres://
+    if DATABASE_URL_ENV.startswith("postgres://"):
+        DATABASE_URL = DATABASE_URL_ENV.replace("postgres://", "postgresql://", 1)
+    else:
+        DATABASE_URL = DATABASE_URL_ENV
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,
+        echo=False
+    )
+else:
+    DATABASE_URL = f"sqlite:///{DB_PATH}"
+    engine = create_engine(
+        DATABASE_URL,
+        connect_args={"check_same_thread": False},
+        echo=False
+    )
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 

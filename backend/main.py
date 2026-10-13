@@ -59,6 +59,41 @@ DATA_DIR           = BACKEND_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 PORTFOLIO_CSV_PATH = DATA_DIR / "portfolio.csv"
 
+from concurrent.futures import ThreadPoolExecutor
+
+# ── Capa de Caché en Memoria de Alta Velocidad (TTL ~4 segundos) ────────────────
+try:
+    from cachetools import TTLCache
+    _MEMORY_PORTFOLIO_CACHE = TTLCache(maxsize=32, ttl=4.0)
+    _MEMORY_GENERAL_CACHE   = TTLCache(maxsize=128, ttl=4.0)
+except ImportError:
+    class _SimpleTTLCache(dict):
+        def __init__(self, maxsize=64, ttl=4.0):
+            super().__init__()
+            self._ttl = ttl
+            self._times = {}
+        def __getitem__(self, key):
+            if key in self and (time.time() - self._times.get(key, 0) < self._ttl):
+                return super().__getitem__(key)
+            if key in self:
+                del self[key]
+                self._times.pop(key, None)
+            raise KeyError(key)
+        def __setitem__(self, key, value):
+            self._times[key] = time.time()
+            super().__setitem__(key, value)
+        def get(self, key, default=None):
+            try:
+                return self[key]
+            except KeyError:
+                return default
+        def clear(self):
+            super().clear()
+            self._times.clear()
+
+    _MEMORY_PORTFOLIO_CACHE = _SimpleTTLCache(maxsize=32, ttl=4.0)
+    _MEMORY_GENERAL_CACHE   = _SimpleTTLCache(maxsize=128, ttl=4.0)
+
 # ── App FastAPI ────────────────────────────────────────────────────────────────
 app = FastAPI(
     title="AlphaCEDEAR Pro Terminal API v2",
@@ -154,8 +189,55 @@ def get_usd_price_with_fallback(usd_sym: str, price_ars: float = 0.0,
     return usd_price, info
 
 
+def fetch_open_positions_market_data(open_positions: List[Dict], median_ccl: float = 1615.0) -> Dict[str, tuple]:
+    """
+    Descarga en paralelo (ThreadPoolExecutor) la cotización y metadata de yfinance
+    para todas las posiciones abiertas en una única ráfaga concurrente.
+    """
+    def _fetch_single(pos):
+        sym = pos["symbol_ba"]
+        uinfo = ASSET_UNIVERSE.get(sym, {})
+        ratio = uinfo.get("ratio", pos.get("conversion_ratio", 1.0))
+        usd_sym = uinfo.get("underlying", sym.replace(".BA", ""))
+        price_ars = pos.get("current_price_ars", 0.0)
+        usd_price, info = get_usd_price_with_fallback(
+            usd_sym, price_ars=price_ars, ratio=ratio, implied_ccl=median_ccl
+        )
+        return sym, (usd_price, info)
+
+    results = {}
+    if not open_positions:
+        return results
+
+    workers = min(16, len(open_positions))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [executor.submit(_fetch_single, p) for p in open_positions]
+        for f in futures:
+            try:
+                sym, data = f.result()
+                results[sym] = data
+            except Exception:
+                pass
+    return results
+
+
+def compute_median_ccl_from_market_data(open_positions: List[Dict], market_data: Dict[str, tuple]) -> float:
+    """Calcula la mediana del CCL implícito a partir de las cotizaciones ya pre-descargadas."""
+    ccls = []
+    for pos in open_positions:
+        sym = pos["symbol_ba"]
+        if sym in market_data:
+            usd_price, _ = market_data[sym]
+            uinfo = ASSET_UNIVERSE.get(sym, {})
+            ratio = uinfo.get("ratio", pos.get("conversion_ratio", 1.0))
+            price_ars = pos.get("current_price_ars", 0.0)
+            if usd_price > 0 and price_ars > 0 and ratio > 0:
+                ccls.append((price_ars * ratio) / usd_price)
+    return float(np.median(ccls)) if ccls else 1615.0
+
+
 def compute_median_ccl_from_positions(open_positions: List[Dict]) -> float:
-    """Calcula la mediana del CCL implícito de las posiciones abiertas."""
+    """Calcula la mediana del CCL implícito de las posiciones abiertas (fallback secuencial)."""
     ccls = []
     for pos in open_positions:
         sym       = pos["symbol_ba"]
@@ -179,6 +261,7 @@ def compute_median_ccl_from_positions(open_positions: List[Dict]) -> float:
                 pass
 
     return float(np.median(ccls)) if ccls else 1615.0
+
 
 
 def parse_transactions_to_portfolio(transactions: List[Dict], refresh: bool = False) -> Dict:
@@ -331,6 +414,7 @@ def enrich_open_positions(
     oficial_rate: float,
     oficial_history,
     all_transactions: List[Dict],
+    market_data: Optional[Dict[str, tuple]] = None,
 ) -> tuple:
     """
     Enriquece las posiciones abiertas con datos USD y valuación.
@@ -351,10 +435,13 @@ def enrich_open_positions(
         usd_sym   = uinfo.get("underlying", sym.replace(".BA", ""))
         price_ars = pos["current_price_ars"]
 
-        # Precio USD con fallback
-        usd_price, info = get_usd_price_with_fallback(
-            usd_sym, price_ars=price_ars, ratio=ratio, implied_ccl=median_ccl
-        )
+        # Obtener precio USD y metadatos (desde pre-fetch paralelo o con fallback)
+        if market_data and sym in market_data:
+            usd_price, info = market_data[sym]
+        else:
+            usd_price, info = get_usd_price_with_fallback(
+                usd_sym, price_ars=price_ars, ratio=ratio, implied_ccl=median_ccl
+            )
 
         val = calculate_fair_value_and_arbitrage(
             yf_info=info,
@@ -537,9 +624,9 @@ def get_portfolio(
 ):
     cache_key = f"portfolio_{portfolio_id}"
     if not refresh:
-        cached = get_cached(cache_key)
-        if cached:
-            return cached
+        mem_cached = _MEMORY_PORTFOLIO_CACHE.get(cache_key)
+        if mem_cached:
+            return mem_cached
 
     # Obtener transacciones desde SQLite
     transactions = get_transactions(portfolio_id)
@@ -551,11 +638,13 @@ def get_portfolio(
                 transactions = get_transactions(portfolio_id)
 
     if not transactions:
-        return sanitize_for_json({
+        empty_res = sanitize_for_json({
             "kpi": {}, "open_positions": [], "closed_positions": [],
             "anomalies": [], "transactions": [],
             "updated_at": datetime.now().isoformat()
         })
+        _MEMORY_PORTFOLIO_CACHE[cache_key] = empty_res
+        return empty_res
 
     # Parsear posiciones
     parsed    = parse_transactions_to_portfolio(transactions, refresh=refresh)
@@ -563,17 +652,20 @@ def get_portfolio(
     closed_pos = parsed["closed_positions"]
     anomalies = parsed["anomalies"]
 
-    # Tipos de cambio
-    median_ccl   = compute_median_ccl_from_positions(open_pos)
+    # Pre-descarga concurrente ultra-rápida de mercado (yfinance)
+    market_data = fetch_open_positions_market_data(open_pos)
+
+    # Tipos de cambio (a partir de datos pre-descargados concurrentemente)
+    median_ccl   = compute_median_ccl_from_market_data(open_pos, market_data)
     oficial_rate = get_dolar_oficial_hoy()
     try:
         oficial_history = get_dolar_oficial_history()
     except Exception:
         oficial_history = None
 
-    # Enriquecer posiciones abiertas
+    # Enriquecer posiciones abiertas reutilizando datos de mercado pre-descargados
     enriched_open, totals = enrich_open_positions(
-        open_pos, median_ccl, oficial_rate, oficial_history, transactions
+        open_pos, median_ccl, oficial_rate, oficial_history, transactions, market_data=market_data
     )
 
     # Totales y P&L base
@@ -680,6 +772,7 @@ def get_portfolio(
     }
 
     sanitized = sanitize_for_json(response_data)
+    _MEMORY_PORTFOLIO_CACHE[cache_key] = sanitized
     set_cached(cache_key, sanitized, ttl_seconds=900)
     return sanitized
 
@@ -710,7 +803,8 @@ def create_transaction(tx: TransactionCreate):
     except RuntimeError as e:
         raise HTTPException(500, str(e))
 
-    # Invalidar caché del portafolio
+    # Invalidar caché en memoria y persistente del portafolio
+    _MEMORY_PORTFOLIO_CACHE.clear()
     clear_cache(f"portfolio_{tx.portfolio_id}")
     return {"ok": True, "transaction": new_tx}
 
@@ -728,6 +822,7 @@ def remove_transaction(tx_id: int, portfolio_id: str = Query("portfolio_1")):
     if not ok:
         raise HTTPException(404, f"Transacción {tx_id} no encontrada.")
 
+    _MEMORY_PORTFOLIO_CACHE.clear()
     clear_cache(f"portfolio_{portfolio_id}")
     return {"ok": True, "deleted_id": tx_id}
 
@@ -815,6 +910,7 @@ async def upload_portfolio_csv(
     finally:
         db.close()
 
+    _MEMORY_PORTFOLIO_CACHE.clear()
     clear_cache(f"portfolio_{portfolio_id}")
     return {
         "ok": True, "portfolio_id": portfolio_id,
@@ -846,8 +942,12 @@ def get_performance(
     """Retorna la serie diaria TWR y KPIs de performance del portafolio."""
     cache_key = f"perf_{portfolio_id}_{period}_{currency}"
     if not refresh:
+        mem_cached = _MEMORY_GENERAL_CACHE.get(cache_key)
+        if mem_cached:
+            return mem_cached
         cached = get_cached(cache_key)
         if cached:
+            _MEMORY_GENERAL_CACHE[cache_key] = cached
             return cached
 
     transactions = get_transactions(portfolio_id)
@@ -878,6 +978,7 @@ def get_performance(
         raise HTTPException(500, f"Error calculando performance: {e}")
 
     sanitized = sanitize_for_json(result)
+    _MEMORY_GENERAL_CACHE[cache_key] = sanitized
     set_cached(cache_key, sanitized, ttl_seconds=900)
     return sanitized
 

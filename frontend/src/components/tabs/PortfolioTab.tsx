@@ -1,5 +1,6 @@
-// src/components/tabs/PortfolioTab.tsx
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAppStore } from '../../store/useAppStore';
 import { 
   PlusCircle, 
   Trash2, 
@@ -58,14 +59,19 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   onSelectAsset,
   onReload,
 }) => {
-  const [currency, setCurrency] = useState<CurrencyType>('ARS');
-  const [timeframe, setTimeframe] = useState<Timeframe>('YTD');
-  const [compareMode, setCompareMode] = useState<CompareMode>('todos');
-  const [rendimientoView, setRendimientoView] = useState<RendimientoView>('Todo');
-  const [hoveredBar, setHoveredBar] = useState<MonthlyReturnItem | YearlyReturnItem | null>(null);
+  const queryClient = useQueryClient();
 
-  const [performanceData, setPerformanceData] = useState<PerformanceResponse | null>(null);
-  const [loadingPerf, setLoadingPerf] = useState(false);
+  // Estado persistido con Zustand + LocalStorage
+  const currency = useAppStore((s) => s.currency);
+  const setCurrency = useAppStore((s) => s.setCurrency);
+  const timeframe = useAppStore((s) => s.timeframe);
+  const setTimeframe = useAppStore((s) => s.setTimeframe);
+  const compareMode = useAppStore((s) => s.compareMode);
+  const setCompareMode = useAppStore((s) => s.setCompareMode);
+  const rendimientoView = useAppStore((s) => s.rendimientoView);
+  const setRendimientoView = useAppStore((s) => s.setRendimientoView);
+
+  const [hoveredBar, setHoveredBar] = useState<MonthlyReturnItem | YearlyReturnItem | null>(null);
   const [showClosed, setShowClosed] = useState(false);
   const [showTransactions, setShowTransactions] = useState(false);
 
@@ -87,24 +93,13 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     comment: '',
   });
 
-  // Cargar performance histórica al cambiar portafolio, timeframe o moneda
-  useEffect(() => {
-    let isMounted = true;
-    const loadPerf = async () => {
-      setLoadingPerf(true);
-      try {
-        const perfCurrency = currency === 'ARS' ? 'ARS' : 'Dólar Contado con Liqui';
-        const perf = await fetchPerformance(selectedPortfolioId, timeframe, perfCurrency);
-        if (isMounted) setPerformanceData(perf);
-      } catch (err) {
-        console.error('Error cargando performance:', err);
-      } finally {
-        if (isMounted) setLoadingPerf(false);
-      }
-    };
-    loadPerf();
-    return () => { isMounted = false; };
-  }, [selectedPortfolioId, timeframe, currency]);
+  // Performance histórica reactiva con React Query
+  const perfCurrency = currency === 'ARS' ? 'ARS' : 'Dólar Contado con Liqui';
+  const { data: performanceData = null, isLoading: loadingPerf } = useQuery<PerformanceResponse | null>({
+    queryKey: ['performance', selectedPortfolioId, timeframe, perfCurrency],
+    queryFn: () => fetchPerformance(selectedPortfolioId, timeframe, perfCurrency),
+    staleTime: 15000,
+  });
 
   // Extraer datos con fallbacks seguros
   const kpi = data?.kpi || ({} as any);
@@ -272,6 +267,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         comment: formData.comment || undefined,
       });
       setIsModalOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['portfolio', selectedPortfolioId] });
+      queryClient.invalidateQueries({ queryKey: ['performance', selectedPortfolioId] });
       onReload();
     } catch (err: any) {
       setTxError(err.message || 'Error al guardar la transacción');
@@ -284,6 +281,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     if (!window.confirm(`¿Seguro que deseas eliminar la transacción #${txId}?`)) return;
     try {
       await deleteTransaction(txId, selectedPortfolioId);
+      queryClient.invalidateQueries({ queryKey: ['portfolio', selectedPortfolioId] });
+      queryClient.invalidateQueries({ queryKey: ['performance', selectedPortfolioId] });
       onReload();
     } catch (err: any) {
       alert(`Error: ${err.message}`);

@@ -1,5 +1,6 @@
 // src/App.tsx
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Header } from './components/Header';
 import { PortfolioTab } from './components/tabs/PortfolioTab';
 import { ScreenerTab } from './components/tabs/ScreenerTab';
@@ -14,26 +15,24 @@ import {
 } from './services/api';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { PortfolioResponse, ScreenerResponse, SwingResponse } from './types';
+import { useAppStore } from './store/useAppStore';
 
 import { PinGate } from './components/PinGate';
 import { Briefcase, BarChart2, Cpu, TrendingUp } from 'lucide-react';
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'portfolio' | 'screener' | 'deepdive' | 'swing'>('portfolio');
-  const [selectedTicker, setSelectedTicker] = useState<string>('NVDA');
-  const [selectedPortfolioId, setSelectedPortfolioId] = useState<string>('portfolio_1');
+  const queryClient = useQueryClient();
 
-  // Datos
-  const [portfolio, setPortfolio] = useState<PortfolioResponse | null>(null);
-  const [screener, setScreener] = useState<ScreenerResponse | null>(null);
-  const [swing, setSwing] = useState<SwingResponse | null>(null);
+  // Estado global persistido con Zustand + LocalStorage
+  const activeTab = useAppStore((s) => s.activeTab);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const selectedTicker = useAppStore((s) => s.selectedTicker);
+  const setSelectedTicker = useAppStore((s) => s.setSelectedTicker);
+  const selectedPortfolioId = useAppStore((s) => s.selectedPortfolioId);
+  const setSelectedPortfolioId = useAppStore((s) => s.setSelectedPortfolioId);
 
-  // Estados de carga
-  const [loadingPortfolio, setLoadingPortfolio] = useState(true);
-  const [loadingScreener, setLoadingScreener] = useState(true);
-  const [loadingSwing, setLoadingSwing] = useState(true);
+  // Estados de notificación y refresco
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [backendOnline, setBackendOnline] = useState(false);
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -41,85 +40,87 @@ export const App: React.FC = () => {
     setTimeout(() => setNotification(null), 4000);
   };
 
-  // Cargar portfolio específico
-  const loadPortfolioData = useCallback(async (pId: string, refresh = false) => {
-    setLoadingPortfolio(true);
+  // 1. Consulta React Query: Health Check
+  const { data: healthData } = useQuery({
+    queryKey: ['health'],
+    queryFn: checkHealth,
+    refetchInterval: 15000,
+  });
+  const backendOnline = healthData?.status === 'online';
+
+  // 2. Consulta React Query: Portafolio en Vivo (5s Polling / staleTime 0)
+  const {
+    data: portfolio = null,
+    isLoading: loadingPortfolio,
+  } = useQuery<PortfolioResponse | null>({
+    queryKey: ['portfolio', selectedPortfolioId],
+    queryFn: () => fetchPortfolio(selectedPortfolioId, false),
+    refetchInterval: 5000, // Tick-by-tick live quotes cada 5 segundos
+    staleTime: 0,
+  });
+
+  // 3. Consulta React Query: Screener Cuantitativo 50/50
+  const {
+    data: screener = null,
+    isLoading: loadingScreener,
+  } = useQuery<ScreenerResponse | null>({
+    queryKey: ['screener'],
+    queryFn: () => fetchScreener(false),
+    staleTime: 30000,
+    refetchInterval: 30000,
+  });
+
+  // 4. Consulta React Query: Swing Scanner SMC
+  const {
+    data: swing = null,
+    isLoading: loadingSwing,
+  } = useQuery<SwingResponse | null>({
+    queryKey: ['swing'],
+    queryFn: () => fetchSwing(false),
+    staleTime: 60000,
+    refetchInterval: 60000,
+  });
+
+  // Refresco manual forzado desde el Header
+  const handleManualRefresh = async () => {
+    setIsRefreshing(true);
     try {
-      const p = await fetchPortfolio(pId, refresh);
-      setPortfolio(p);
-    } catch (err) {
-      console.error('Error cargando portafolio:', err);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['portfolio'] }),
+        queryClient.invalidateQueries({ queryKey: ['screener'] }),
+        queryClient.invalidateQueries({ queryKey: ['swing'] }),
+      ]);
+      showToast('¡Datos actualizados en tiempo real!');
+    } catch {
+      showToast('Error al actualizar datos', 'error');
     } finally {
-      setLoadingPortfolio(false);
+      setIsRefreshing(false);
     }
-  }, []);
-
-  // Cargar todos los datos
-  const loadInitialData = useCallback(async (refresh = false) => {
-    if (refresh) setIsRefreshing(true);
-
-    // 1. Healthcheck
-    checkHealth().then((h) => setBackendOnline(h.status === 'online'));
-
-    // 2. Portafolio actual
-    loadPortfolioData(selectedPortfolioId, refresh);
-
-    // 3. Screener
-    fetchScreener(refresh)
-      .then((s) => {
-        setScreener(s);
-        setLoadingScreener(false);
-      })
-      .catch((err) => {
-        console.error('Error cargando screener:', err);
-        setLoadingScreener(false);
-      });
-
-    // 4. Swing Scanner
-    fetchSwing(refresh)
-      .then((sw) => {
-        setSwing(sw);
-        setLoadingSwing(false);
-      })
-      .catch((err) => {
-        console.error('Error cargando swing:', err);
-        setLoadingSwing(false);
-      })
-      .finally(() => {
-        if (refresh) {
-          setIsRefreshing(false);
-          showToast('¡Datos actualizados en tiempo real!');
-        }
-      });
-  }, [selectedPortfolioId, loadPortfolioData]);
-
-  // Recargar portafolio cuando cambia de portfolio_1 a portfolio_2
-  useEffect(() => {
-    loadPortfolioData(selectedPortfolioId, false);
-  }, [selectedPortfolioId, loadPortfolioData]);
-
-  // Carga inicial y chequeo periódico de health
-  useEffect(() => {
-    loadInitialData(false);
-    const interval = setInterval(() => {
-      checkHealth().then((h) => setBackendOnline(h.status === 'online'));
-    }, 15000);
-    return () => clearInterval(interval);
-  }, [loadInitialData]);
+  };
 
   // Carga de archivo CSV
   const handleUploadCsv = async (file: File) => {
     try {
-      setLoadingPortfolio(true);
       const updated = await uploadPortfolioCsv(file, selectedPortfolioId, 'replace');
-      setPortfolio(updated);
+      queryClient.setQueryData(['portfolio', selectedPortfolioId], updated);
+      queryClient.invalidateQueries({ queryKey: ['portfolio'] });
+      queryClient.invalidateQueries({ queryKey: ['screener'] });
       showToast(`Archivo ${file.name} procesado correctamente`);
-      // Recargar screener en background para actualizar tenencias
-      fetchScreener(true).then((s) => setScreener(s));
     } catch (err: any) {
       showToast(err.message || 'Error subiendo CSV', 'error');
-    } finally {
-      setLoadingPortfolio(false);
+    }
+  };
+
+  // Recargar portafolio específico forzando refresh
+  const handleReloadPortfolio = async () => {
+    try {
+      const updated = await fetchPortfolio(selectedPortfolioId, true);
+      queryClient.setQueryData(['portfolio', selectedPortfolioId], updated);
+      queryClient.invalidateQueries({ queryKey: ['portfolio', selectedPortfolioId] });
+      queryClient.invalidateQueries({ queryKey: ['performance', selectedPortfolioId] });
+      showToast('Portafolio actualizado');
+    } catch (err: any) {
+      showToast('Error recargando portafolio', 'error');
     }
   };
 
@@ -171,7 +172,7 @@ export const App: React.FC = () => {
             medianCcl={medianCcl}
             backendOnline={backendOnline}
             isRefreshing={isRefreshing}
-            onRefresh={() => loadInitialData(true)}
+            onRefresh={handleManualRefresh}
           />
 
           {/* Contenido Principal por Pestañas */}
@@ -184,7 +185,7 @@ export const App: React.FC = () => {
                 onSelectPortfolio={setSelectedPortfolioId}
                 onUploadCsv={handleUploadCsv}
                 onSelectAsset={handleSelectAsset}
-                onReload={() => loadPortfolioData(selectedPortfolioId, true)}
+                onReload={handleReloadPortfolio}
               />
             )}
 
