@@ -6,7 +6,7 @@ export type TabType = 'portfolio' | 'screener' | 'deepdive' | 'swing';
 export type CurrencyType = 'ARS' | 'USD';
 export type Timeframe = 'YTD' | 'ALL' | 'CUSTOM';
 export type RendimientoView = string;
-export type CompareMode = 'solo' | 'spy' | 'qqq' | 'todos';
+export type CompareMode = 'todos' | 'spy' | 'qqq';
 
 interface AppState {
   // Pestaña y Navegación

@@ -1,12 +1,12 @@
 {
-  "name": "Portfolio — AlphaCEDEAR Pro",
+  "name": "Portfolio",
   "short_name": "Portfolio",
   "description": "Terminal de Portafolio Bimoneda y Análisis Cuantitativo de CEDEARs",
-  "start_url": "/",
+  "start_url": "/portfolio",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#E6E9EF",
+  "theme_color": "#E6E9EF",
   "icons": [
     {
       "src": "/icon-192.png",

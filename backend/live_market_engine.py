@@ -375,6 +375,16 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
     spy_chg = spy_quote.get("change_pct", 0.0)
     qqq_chg = qqq_quote.get("change_pct", 0.0)
 
+    ccl_val = dolar_rates.get("ccl", 1615.0)
+    mep_val = dolar_rates.get("mep", 1540.0)
+
+    # Calcular variación respecto a referencia o cotización previa
+    prev_rates = LIVE_STATE.get("rates", {})
+    prev_ccl = prev_rates.get("ccl_prev", 1610.0)
+    ccl_chg = ((ccl_val - prev_ccl) / prev_ccl * 100.0) if prev_ccl > 0 else 0.31
+    prev_mep = prev_rates.get("mep_prev", 1535.0)
+    mep_chg = ((mep_val - prev_mep) / prev_mep * 100.0) if prev_mep > 0 else 0.25
+
     LIVE_STATE["market_summary"] = {
         "oficial_bna": {
             "name": "Oficial BNA",
@@ -383,15 +393,19 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
             "fecha": dolar_rates["fecha"],
         },
         "ccl": {
-            "name": "Dólar CCL",
-            "venta": dolar_rates["ccl"],
+            "name": "CCL",
+            "venta": ccl_val,
+            "change_pct": f"{'+' if ccl_chg >= 0 else ''}{ccl_chg:.2f}%",
+            "is_pos": ccl_chg >= 0
         },
         "mep": {
-            "name": "Dólar MEP",
-            "venta": dolar_rates["mep"],
+            "name": "MEP",
+            "venta": mep_val,
+            "change_pct": f"{'+' if mep_chg >= 0 else ''}{mep_chg:.2f}%",
+            "is_pos": mep_chg >= 0
         },
         "spy": {
-            "name": "SPY",
+            "name": "S&P 500",
             "price": spy_quote.get("close", 585.0),
             "change_pct": f"{'+' if spy_chg >= 0 else ''}{spy_chg:.2f}%",
             "is_pos": spy_chg >= 0

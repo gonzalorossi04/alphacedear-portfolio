@@ -3,10 +3,14 @@
 @tailwind utilities;
 
 @layer base {
+  * {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
   body {
-    background-color: #000000;
-    color: #FFFFFF;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif;
+    background-color: #E6E9EF;
+    color: #0F172A;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-variant-numeric: tabular-nums;
     -webkit-tap-highlight-color: transparent;
   }
@@ -14,6 +18,26 @@
   table {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Animación de Marquee Continuo y Fluido */
+@keyframes marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee 28s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
 }
 
 /* iOS Safe Areas */
@@ -24,23 +48,23 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-/* Custom Minimalist Dark scrollbars */
+/* Custom Minimalist Neutral scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #000000;
+  background: #E6E9EF;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1E1E1E;
-  border-radius: 3px;
+  background: #C8D0DB;
+  border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2E2E2E;
+  background: #ACB8C6;
 }
 
 /* Hide scrollbar for tab strip */

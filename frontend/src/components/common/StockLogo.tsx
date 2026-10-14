@@ -30,7 +30,7 @@ export const StockLogo: React.FC<StockLogoProps> = ({ ticker, size = 'md', class
   if (!cleanTicker || attempt === 3) {
     return (
       <div
-        className={`flex shrink-0 items-center justify-center rounded-xl font-bold font-mono bg-slate-100 text-slate-700 border border-slate-200 select-none shadow-sm ${sizeClasses} ${className}`}
+        className={`flex shrink-0 items-center justify-center rounded-xl font-extrabold font-sans bg-[#EDEFF4] text-[#0F172A] border border-[#D8DEE6] select-none shadow-sm ${sizeClasses} ${className}`}
       >
         {initials}
       </div>
@@ -44,7 +44,7 @@ export const StockLogo: React.FC<StockLogoProps> = ({ ticker, size = 'md', class
 
   return (
     <div
-      className={`relative shrink-0 overflow-hidden rounded-xl bg-white border border-slate-200 shadow-sm flex items-center justify-center p-1 ${sizeClasses} ${className}`}
+      className={`relative shrink-0 overflow-hidden rounded-xl bg-[#F7F8FA] border border-[#D8DEE6] shadow-sm flex items-center justify-center p-1 ${sizeClasses} ${className}`}
     >
       <img
         src={src}

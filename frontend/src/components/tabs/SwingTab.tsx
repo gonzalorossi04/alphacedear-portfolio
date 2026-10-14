@@ -35,8 +35,8 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   const filteredShorts = short_opportunities.filter((s) => s.conviction >= minConviction);
 
   return (
-    <div className="space-y-6">
-      {/* ── ENCABEZADO Y FILTROS COCOS LIGHT ── */}
+    <div className="pt-5 mt-2 md:pt-7 space-y-6 font-sans">
+      {/* ── ENCABEZADO Y FILTROS BLANCO MATE ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-2">
           <Zap className="h-5 w-5 text-[#0052FF]" />
@@ -46,13 +46,13 @@ export const SwingTab: React.FC<SwingTabProps> = ({
         </div>
 
         {/* Filtro de Convicción */}
-        <div className="flex items-center gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-1.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] text-xs font-semibold">
+        <div className="flex items-center gap-2.5 rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3.5 py-1.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] text-xs font-semibold">
           <SlidersHorizontal className="h-3.5 w-3.5 text-[#64748B]" />
           <span className="text-[#64748B]">Convicción:</span>
           <select
             value={minConviction}
             onChange={(e) => setMinConviction(Number(e.target.value))}
-            className="rounded-lg bg-[#F8FAFC] px-2 py-0.5 text-[#0F172A] font-extrabold border border-[#E2E8F0] focus:outline-none focus:border-[#0052FF]"
+            className="rounded-lg bg-[#EDEFF4] px-2 py-0.5 text-[#0F172A] font-extrabold border border-[#D8DEE6] focus:outline-none focus:border-[#0052FF]"
           >
             <option value={40}>&ge; 40%</option>
             <option value={50}>&ge; 50%</option>
@@ -66,18 +66,18 @@ export const SwingTab: React.FC<SwingTabProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* COLUMNA 1: OPORTUNIDADES LONG */}
         <div className="space-y-4">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2">
+          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-2">
             <div className="flex items-center gap-2 text-sm font-extrabold text-[#059669]">
               <TrendingUp className="h-4 w-4" />
               <span>LONG ({filteredLongs.length})</span>
             </div>
-            <span className="text-xs font-bold text-[#059669] bg-[#ECFDF5] px-2.5 py-0.5 rounded-full">
+            <span className="text-xs font-extrabold text-[#059669] bg-[#ECFDF5] px-2.5 py-0.5 rounded-full">
               Demanda & Sweeps
             </span>
           </div>
 
           {filteredLongs.length === 0 ? (
-            <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-white p-6 text-center text-xs font-semibold text-[#64748B]">
+            <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F7F8FA] p-6 text-center text-xs font-semibold text-[#64748B]">
               No hay oportunidades LONG activas con convicción &ge; {minConviction}%
             </div>
           ) : (
@@ -91,18 +91,18 @@ export const SwingTab: React.FC<SwingTabProps> = ({
 
         {/* COLUMNA 2: OPORTUNIDADES SHORT */}
         <div className="space-y-4">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2">
+          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-2">
             <div className="flex items-center gap-2 text-sm font-extrabold text-[#E11D48]">
               <TrendingDown className="h-4 w-4" />
               <span>SHORT ({filteredShorts.length})</span>
             </div>
-            <span className="text-xs font-bold text-[#E11D48] bg-[#FFF1F2] px-2.5 py-0.5 rounded-full">
+            <span className="text-xs font-extrabold text-[#E11D48] bg-[#FFF1F2] px-2.5 py-0.5 rounded-full">
               Oferta & Cobertura
             </span>
           </div>
 
           {filteredShorts.length === 0 ? (
-            <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-white p-6 text-center text-xs font-semibold text-[#64748B]">
+            <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F7F8FA] p-6 text-center text-xs font-semibold text-[#64748B]">
               No hay oportunidades SHORT activas con convicción &ge; {minConviction}%
             </div>
           ) : (
@@ -127,9 +127,9 @@ const SetupCard: React.FC<{
   const ticker = setup.ticker_usd || setup.ticker_ba || 'ASSET';
 
   return (
-    <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:border-[#0052FF]/40 transition-all text-xs">
+    <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:border-[#0052FF]/40 transition-all text-xs font-sans">
       {/* Cabecera del Setup con StockLogo */}
-      <div className="flex items-start justify-between gap-2 border-b border-[#F1F5F9] pb-3 mb-3">
+      <div className="flex items-start justify-between gap-2 border-b border-[#D8DEE6] pb-3 mb-3">
         <div className="flex items-center gap-3">
           <StockLogo ticker={ticker} size="md" />
           <div>
@@ -153,7 +153,7 @@ const SetupCard: React.FC<{
         </div>
 
         <div className="text-right">
-          <div className="text-[10px] font-semibold text-[#64748B] uppercase">Convicción</div>
+          <div className="text-[10px] font-bold text-[#64748B] uppercase">Convicción</div>
           <div
             className={`font-extrabold text-base tabular-nums ${
               (setup.conviction ?? 0) >= 75
@@ -169,8 +169,8 @@ const SetupCard: React.FC<{
       </div>
 
       {/* Caja de Plan Operativo */}
-      <div className="rounded-xl bg-[#F8FAFC] p-3 border border-[#E2E8F0] mb-3 space-y-2">
-        <div className="flex items-center justify-between text-[11px] text-[#64748B] font-bold uppercase tracking-wider">
+      <div className="rounded-xl bg-[#EDEFF4] p-3 border border-[#D8DEE6] mb-3 space-y-2">
+        <div className="flex items-center justify-between text-[11px] text-[#64748B] font-extrabold uppercase tracking-wider">
           <span className="flex items-center gap-1.5 text-[#0F172A]">
             <Target className="h-3.5 w-3.5 text-[#0052FF]" />
             Plan Operativo (ATR {(setup.atr14 ?? 0).toFixed(2)})
@@ -181,20 +181,20 @@ const SetupCard: React.FC<{
         </div>
 
         <div className="grid grid-cols-4 gap-2 text-center text-xs tabular-nums">
-          <div className="rounded-lg bg-white p-2 border border-[#E2E8F0]">
-            <div className="text-[9px] font-semibold text-[#64748B] uppercase">Entrada</div>
+          <div className="rounded-lg bg-[#F7F8FA] p-2 border border-[#D8DEE6]">
+            <div className="text-[9px] font-bold text-[#64748B] uppercase">Entrada</div>
             <div className="font-extrabold text-[#0F172A]">${(setup.entry_price ?? 0).toFixed(2)}</div>
           </div>
           <div className="rounded-lg bg-[#FFF1F2] p-2 border border-[#FECDD3]">
-            <div className="text-[9px] font-semibold text-[#E11D48] uppercase">Stop</div>
+            <div className="text-[9px] font-bold text-[#E11D48] uppercase">Stop</div>
             <div className="font-extrabold text-[#E11D48]">${(setup.stop_loss ?? 0).toFixed(2)}</div>
           </div>
           <div className="rounded-lg bg-[#ECFDF5] p-2 border border-[#A7F3D0]">
-            <div className="text-[9px] font-semibold text-[#059669] uppercase">TP 1</div>
+            <div className="text-[9px] font-bold text-[#059669] uppercase">TP 1</div>
             <div className="font-extrabold text-[#059669]">${(setup.take_profit1 ?? 0).toFixed(2)}</div>
           </div>
           <div className="rounded-lg bg-[#ECFDF5] p-2 border border-[#A7F3D0]">
-            <div className="text-[9px] font-semibold text-[#059669] uppercase">TP 2</div>
+            <div className="text-[9px] font-bold text-[#059669] uppercase">TP 2</div>
             <div className="font-extrabold text-[#059669]">${(setup.take_profit2 ?? 0).toFixed(2)}</div>
           </div>
         </div>
@@ -215,7 +215,7 @@ const SetupCard: React.FC<{
       {/* Botón Ver Gráfico en Deep Dive */}
       <button
         onClick={() => onSelectAsset(ticker)}
-        className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-[#0052FF]/30 py-2 text-xs font-bold text-[#0F172A] transition-all shadow-sm active:scale-98"
+        className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] hover:bg-[#EDEFF4] hover:border-[#0052FF]/30 py-2 text-xs font-bold text-[#0F172A] transition-all shadow-sm active:scale-98"
       >
         <span>Abrir en 360°</span>
         <ArrowUpRight className="h-3.5 w-3.5 text-[#0052FF]" />

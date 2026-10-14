@@ -73,13 +73,13 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
 
   if (error || !data) {
     return (
-      <div className="flex h-96 flex-col items-center justify-center gap-4 text-center">
+      <div className="flex h-96 flex-col items-center justify-center gap-4 text-center font-sans">
         <div className="text-[#E11D48] text-sm font-bold">
           {error || 'No se encontraron datos'}
         </div>
         <button
           onClick={() => handleTickerChange('NVDA')}
-          className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#0F172A] hover:bg-[#F8FAFC] shadow-sm transition-all"
+          className="rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-4 py-2 text-xs font-bold text-[#0F172A] hover:bg-[#EDEFF4] shadow-sm transition-all"
         >
           Volver a NVDA
         </button>
@@ -90,19 +90,19 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   const { company_name, sector, valuation, score, earnings, smart_money, news, chart_candles } = data;
 
   return (
-    <div className="space-y-6">
-      {/* ── SELECTOR UNIVERSAL DE ACTIVO Y ENCABEZADO COCOS LIGHT ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-[#E2E8F0] p-4 sm:p-5 rounded-2xl shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
+    <div className="space-y-6 font-sans">
+      {/* ── SELECTOR UNIVERSAL DE ACTIVO Y ENCABEZADO BLANCO MATE ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#F7F8FA] border border-[#D8DEE6] p-4 sm:p-5 rounded-2xl shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
         <div className="flex items-center gap-3">
           <StockLogo ticker={data.usd_ticker} size="lg" />
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-xl font-extrabold text-[#0F172A] tracking-tight">{data.usd_ticker}</h2>
-              <span className="text-xs text-[#64748B] bg-[#F1F5F9] px-2 py-0.5 rounded-lg font-bold">
+              <h2 className="text-xl sm:text-2xl font-extrabold text-[#0F172A] tracking-tight">{data.usd_ticker}</h2>
+              <span className="text-xs text-[#64748B] bg-[#EDEFF4] px-2.5 py-0.5 rounded-lg font-bold">
                 {data.ba_symbol}
               </span>
             </div>
-            <p className="text-xs text-[#64748B] font-medium">{company_name} • {sector}</p>
+            <p className="text-xs sm:text-sm text-[#64748B] font-medium">{company_name} • {sector}</p>
           </div>
         </div>
 
@@ -116,12 +116,12 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                 placeholder="Buscar (ej. AAPL, PBR)..."
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                className="w-44 sm:w-48 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-3 py-1.5 text-xs text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all"
+                className="w-44 sm:w-48 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] pl-8 pr-3 py-1.5 text-xs text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:bg-[#F7F8FA] focus:outline-none transition-all font-bold"
               />
             </div>
             <button
               type="submit"
-              className="rounded-xl bg-[#0052FF] hover:bg-[#0042D0] px-3.5 py-1.5 text-xs font-bold text-white transition-all shadow-sm"
+              className="rounded-xl bg-[#0052FF] hover:bg-[#0042D0] px-3.5 py-1.5 text-xs font-extrabold text-white transition-all shadow-sm"
             >
               Buscar
             </button>
@@ -131,7 +131,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <select
             value={selectedTicker}
             onChange={(e) => handleTickerChange(e.target.value)}
-            className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-bold text-[#0F172A] focus:border-[#0052FF] focus:outline-none"
+            className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-3 py-1.5 text-xs font-extrabold text-[#0F172A] focus:border-[#0052FF] focus:outline-none cursor-pointer"
           >
             {availableTickers.map((t) => (
               <option key={t.ticker_usd} value={t.ticker_usd}>
@@ -142,23 +142,23 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         </div>
       </div>
 
-      {/* ── KPI GRID: VALUACIÓN Y SCORE ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* ── KPI GRID: VALUACIÓN Y SCORE (Mismo tamaño y jerarquía que Pestaña 1) ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Precio y Fair Value */}
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">Precio USA vs Fair Value</span>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Precio USA vs Fair Value</span>
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
               ${(valuation?.current_price_usd ?? 0).toFixed(2)}
             </span>
-            <span className="text-xs font-semibold text-[#64748B]">USD</span>
+            <span className="text-xs font-bold text-[#64748B]">USD</span>
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-xs tabular-nums">
-            <span className="text-[#64748B]">Fair Value:</span>
-            <span className="font-bold text-[#0F172A]">
+            <span className="text-[#64748B] font-semibold">Fair Value:</span>
+            <span className="font-extrabold text-[#0F172A]">
               ${typeof valuation?.composite_fair_value_usd === 'number' ? valuation.composite_fair_value_usd.toFixed(2) : '—'}
             </span>
-            <span className={`text-[10px] font-extrabold ${
+            <span className={`text-[11px] font-extrabold ${
               (valuation?.upside_potential_pct ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
             }`}>
               ({(valuation?.upside_potential_pct ?? 0) >= 0 ? '+' : ''}{(valuation?.upside_potential_pct ?? 0).toFixed(1)}%)
@@ -167,15 +167,15 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         </div>
 
         {/* Estado de Valuación */}
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">Diagnóstico Valuación</span>
-          <div className="mt-2">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Diagnóstico Valuación</span>
+          <div className="mt-3">
             <span className={`inline-block rounded-lg px-2.5 py-1 text-xs font-extrabold ${
               valuation?.valuation_status === 'SUBVALUADO'
                 ? 'bg-[#ECFDF5] text-[#059669]'
                 : valuation?.valuation_status === 'SOBREVALUADO'
                 ? 'bg-[#FFF1F2] text-[#E11D48]'
-                : 'bg-[#F1F5F9] text-[#64748B]'
+                : 'bg-[#EDEFF4] text-[#64748B]'
             }`}>
               {valuation?.valuation_status || 'PRECIO JUSTO'}
             </span>
@@ -185,14 +185,14 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           </span>
         </div>
 
-        {/* Score Cuantitativo */}
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">Score de Oportunidad</span>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold tracking-tight tabular-nums text-[#0052FF]">
+        {/* Score de Oportunidad */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Score de Oportunidad</span>
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="text-2xl sm:text-3xl font-sans font-extrabold tracking-tight tabular-nums text-[#0052FF]">
               {(score?.hybrid_score ?? 0).toFixed(0)}/100
             </span>
-            <span className="text-xs font-bold text-[#64748B]">{score?.signal || 'NEUTRAL'}</span>
+            <span className="text-xs font-extrabold text-[#64748B]">{score?.signal || 'NEUTRAL'}</span>
           </div>
           <span className="text-xs font-semibold text-[#64748B] block mt-2 tabular-nums">
             F: {score?.fundamental_pts ?? 0}/50 • T: {score?.technical_pts ?? 0}/50
@@ -200,9 +200,9 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         </div>
 
         {/* Máximo 52 Semanas */}
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">Máximo 52 Semanas</span>
-          <div className="mt-2 text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Máximo 52 Semanas</span>
+          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {(valuation?.drawdown_52w_pct ?? 0).toFixed(1)}%
           </div>
           <span className="text-xs font-semibold text-[#64748B] block mt-2">
@@ -221,7 +221,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
       {/* ── BALANCES & SMART MONEY ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Balances & Earnings */}
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
           <div className="flex items-center gap-2">
             <Building2 className="h-4 w-4 text-[#0052FF]" />
             <h3 className="text-sm font-extrabold text-[#0F172A]">
@@ -230,7 +230,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#F8FAFC] text-[#64748B] text-[10px] uppercase font-semibold border-b border-[#E2E8F0]">
+              <thead className="bg-[#EDEFF4] text-[#64748B] text-xs uppercase font-extrabold border-b border-[#D8DEE6]">
                 <tr>
                   <th className="py-2.5 px-3">Trimestre</th>
                   <th className="py-2.5 px-3">EPS Est.</th>
@@ -239,13 +239,13 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                   <th className="py-2.5 px-3">Resultado</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#F1F5F9]">
+              <tbody className="divide-y divide-[#D8DEE6]">
                 {earnings.last_4_quarters.map((q, idx) => (
-                  <tr key={idx} className="hover:bg-[#F8FAFC] transition-colors">
+                  <tr key={idx} className="hover:bg-[#EDEFF4] transition-colors">
                     <td className="py-2.5 px-3 font-bold text-[#0F172A]">{q.quarter}</td>
-                    <td className="py-2.5 px-3 text-[#64748B] tabular-nums">{q.eps_estimate ?? '—'}</td>
-                    <td className="py-2.5 px-3 font-semibold text-[#0F172A] tabular-nums">{q.eps_actual ?? '—'}</td>
-                    <td className="py-2.5 px-3 tabular-nums font-bold">
+                    <td className="py-2.5 px-3 text-[#64748B] tabular-nums font-semibold">{q.eps_estimate ?? '—'}</td>
+                    <td className="py-2.5 px-3 font-bold text-[#0F172A] tabular-nums">{q.eps_actual ?? '—'}</td>
+                    <td className="py-2.5 px-3 tabular-nums font-extrabold">
                       {q.surprise_pct !== null && q.surprise_pct !== undefined ? (
                         <span className={q.surprise_pct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
                           {q.surprise_pct >= 0 ? '+' : ''}{q.surprise_pct.toFixed(1)}%
@@ -258,7 +258,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                           ? 'bg-[#ECFDF5] text-[#059669]'
                           : q.beat_miss === 'MISS'
                           ? 'bg-[#FFF1F2] text-[#E11D48]'
-                          : 'bg-[#F1F5F9] text-[#64748B]'
+                          : 'bg-[#EDEFF4] text-[#64748B]'
                       }`}>
                         {q.beat_miss}
                       </span>
@@ -271,7 +271,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         </div>
 
         {/* Smart Money & Superinversores */}
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-[#0052FF]" />
             <h3 className="text-sm font-extrabold text-[#0F172A]">
@@ -284,7 +284,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {(smart_money?.superinvestors_13f ?? []).length > 0 ? (
                   (smart_money?.superinvestors_13f ?? []).map((inv, idx) => (
-                    <span key={idx} className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-xs font-bold text-[#0F172A]">
+                    <span key={idx} className="rounded-lg border border-[#D8DEE6] bg-[#EDEFF4] px-2.5 py-1 text-xs font-extrabold text-[#0F172A]">
                       ★ {inv}
                     </span>
                   ))
@@ -294,13 +294,13 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
               </div>
             </div>
 
-            <div className="pt-2 border-t border-[#F1F5F9]">
+            <div className="pt-2 border-t border-[#D8DEE6]">
               <span className="text-xs font-semibold text-[#64748B]">Top Fondos Institucionales:</span>
               <div className="mt-1.5 space-y-1.5">
                 {(smart_money?.top10_funds ?? []).slice(0, 5).map((fund, idx) => (
-                  <div key={idx} className="flex items-center justify-between text-xs py-1.5 px-3 rounded-xl bg-[#F8FAFC]">
-                    <span className="font-semibold text-[#0F172A] truncate max-w-[200px]">{fund.holder}</span>
-                    <span className="font-bold text-[#64748B] tabular-nums">{(fund.pct_out ?? 0).toFixed(2)}%</span>
+                  <div key={idx} className="flex items-center justify-between text-xs py-1.5 px-3 rounded-xl bg-[#EDEFF4]">
+                    <span className="font-bold text-[#0F172A] truncate max-w-[200px]">{fund.holder}</span>
+                    <span className="font-extrabold text-[#64748B] tabular-nums">{(fund.pct_out ?? 0).toFixed(2)}%</span>
                   </div>
                 ))}
               </div>
@@ -310,7 +310,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
       </div>
 
       {/* ── NOTICIAS CON SENTIMIENTO ── */}
-      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Newspaper className="h-4 w-4 text-[#0052FF]" />
@@ -321,7 +321,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <span className={`rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
             news?.sentiment_summary?.flow === 'ALCISTA' ? 'bg-[#ECFDF5] text-[#059669]' :
             news?.sentiment_summary?.flow === 'BAJISTA' ? 'bg-[#FFF1F2] text-[#E11D48]' :
-            'bg-[#F1F5F9] text-[#64748B]'
+            'bg-[#EDEFF4] text-[#64748B]'
           }`}>
             Flujo: {news?.sentiment_summary?.flow || 'NEUTRAL'}
           </span>
@@ -329,13 +329,13 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {(news?.articles ?? []).map((item, idx) => (
-            <div key={idx} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 flex flex-col justify-between space-y-2">
+            <div key={idx} className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-4 flex flex-col justify-between space-y-2">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <span className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
                     item.sentiment === 'ALCISTA' ? 'bg-[#ECFDF5] text-[#059669]' :
                     item.sentiment === 'BAJISTA' ? 'bg-[#FFF1F2] text-[#E11D48]' :
-                    'bg-[#E2E8F0] text-[#64748B]'
+                    'bg-[#D8DEE6] text-[#64748B]'
                   }`}>
                     {item.sentiment}
                   </span>
@@ -349,7 +349,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                   href={item.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0052FF] hover:underline pt-1"
+                  className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0052FF] hover:underline pt-1"
                 >
                   Leer fuente <ExternalLink className="h-3 w-3" />
                 </a>

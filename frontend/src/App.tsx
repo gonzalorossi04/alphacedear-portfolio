@@ -1,5 +1,5 @@
 // src/App.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Header } from './components/Header';
 import { PortfolioTab } from './components/tabs/PortfolioTab';
@@ -23,6 +23,13 @@ import { Briefcase, BarChart2, Cpu, TrendingUp } from 'lucide-react';
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
 
+  // Sincronizar ruta a /portfolio de forma limpia sin recargar
+  useEffect(() => {
+    if (typeof window !== 'undefined' && (window.location.pathname === '/' || window.location.pathname === '')) {
+      window.history.replaceState(null, '', '/portfolio');
+    }
+  }, []);
+
   // Estado global persistido con Zustand + LocalStorage
   const activeTab = useAppStore((s) => s.activeTab);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
@@ -31,8 +38,7 @@ export const App: React.FC = () => {
   const selectedPortfolioId = useAppStore((s) => s.selectedPortfolioId);
   const setSelectedPortfolioId = useAppStore((s) => s.setSelectedPortfolioId);
 
-  // Estados de notificación y refresco
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  // Estados de notificación
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -80,22 +86,6 @@ export const App: React.FC = () => {
     staleTime: 60000,
     refetchInterval: 60000,
   });
-
-  const handleManualRefresh = async () => {
-    setIsRefreshing(true);
-    try {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['portfolio'] }),
-        queryClient.invalidateQueries({ queryKey: ['screener'] }),
-        queryClient.invalidateQueries({ queryKey: ['swing'] }),
-      ]);
-      showToast('Actualizado');
-    } catch {
-      showToast('Error de actualización', 'error');
-    } finally {
-      setIsRefreshing(false);
-    }
-  };
 
   const handleUploadCsv = async (file: File) => {
     try {
@@ -146,11 +136,11 @@ export const App: React.FC = () => {
     <ErrorBoundary>
       <PinGate>
         <ErrorBoundary>
-          <div className="min-h-screen bg-[#F4F6F9] text-[#0F172A] flex flex-col font-sans">
+          <div className="min-h-screen bg-[#E6E9EF] text-[#0F172A] flex flex-col font-sans">
             {/* Toast Notification */}
             {notification && (
               <div
-                className={`fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 rounded-2xl px-4 py-3 font-mono text-xs shadow-xl transition-all border ${
+                className={`fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 rounded-2xl px-4 py-3 font-sans text-xs font-bold shadow-xl transition-all border ${
                   notification.type === 'success'
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                     : 'bg-rose-50 border-rose-200 text-rose-800'
@@ -160,19 +150,17 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            {/* Header Sticky Cocos Style */}
+            {/* Header Sticky */}
             <Header
               activeTab={activeTab}
               setActiveTab={setActiveTab}
               medianCcl={medianCcl}
               dolarOficial={dolarOficial}
               backendOnline={backendOnline}
-              isRefreshing={isRefreshing}
-              onRefresh={handleManualRefresh}
             />
 
             {/* Contenido Principal por Pestañas */}
-            <main className="flex-1 max-w-[1600px] w-full mx-auto pb-24 md:pb-12">
+            <main className="flex-1 max-w-[1600px] w-full mx-auto p-4 sm:p-6 pb-24 md:pb-12">
               {activeTab === 'portfolio' && (
                 <PortfolioTab
                   data={portfolio}
@@ -210,8 +198,8 @@ export const App: React.FC = () => {
               )}
             </main>
 
-            {/* Bottom Tab Bar Móvil (Cocos Light Mode) */}
-            <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-[#E2E8F0] pb-safe md:hidden px-2 py-1.5 flex items-center justify-around shadow-[0_-2px_10px_-2px_rgba(15,23,42,0.06)]">
+            {/* Bottom Tab Bar Móvil (Blanco Mate) */}
+            <nav className="fixed bottom-0 left-0 right-0 z-50 bg-[#F7F8FA] border-t border-[#D8DEE6] pb-safe md:hidden px-2 py-1.5 flex items-center justify-around shadow-[0_-2px_10px_-2px_rgba(15,23,42,0.06)]">
               {mobileTabs.map((t) => {
                 const Icon = t.icon;
                 const isActive = activeTab === t.id;
@@ -237,8 +225,8 @@ export const App: React.FC = () => {
             </nav>
 
             {/* Footer Minimalista */}
-            <footer className="hidden md:block border-t border-[#E2E8F0] bg-white px-6 py-4 text-center font-mono text-[11px] text-[#64748B]">
-              AlphaCEDEAR Pro Terminal • Cocos Capital Fintech Design
+            <footer className="hidden md:block border-t border-[#D8DEE6] bg-[#F7F8FA] px-6 py-4 text-center font-sans text-xs font-semibold text-[#64748B]">
+              Portfolio • Terminal de Inversiones Bimoneda
             </footer>
           </div>
         </ErrorBoundary>

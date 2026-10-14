@@ -8,17 +8,13 @@ import {
   UploadCloud, 
   ChevronDown, 
   ChevronUp, 
-  ArrowUpRight, 
   TrendingUp, 
-  TrendingDown, 
   Layers, 
-  Briefcase,
-  X,
-  CheckCircle2,
-  AlertCircle,
-  BarChart3,
-  Calendar,
-  ArrowUpDown
+  X, 
+  CheckCircle2, 
+  AlertCircle, 
+  BarChart3, 
+  ArrowUpDown 
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -28,7 +24,7 @@ import {
   YAxis, 
   Tooltip 
 } from 'recharts';
-import { PortfolioResponse, PerformanceResponse, Transaction, MonthlyReturnItem, YearlyReturnItem } from '../../types';
+import { PortfolioResponse, PerformanceResponse, MonthlyReturnItem, YearlyReturnItem } from '../../types';
 import { addTransaction, deleteTransaction, fetchPerformance } from '../../services/api';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
@@ -42,8 +38,6 @@ interface PortfolioTabProps {
   onSelectAsset: (ticker: string) => void;
   onReload: () => void;
 }
-
-type CompareMode = 'solo' | 'spy' | 'qqq' | 'todos';
 
 export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   data,
@@ -113,17 +107,13 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   }, [performanceData]);
 
   useEffect(() => {
-    if (availableYears.length > 0 && rendimientoView !== 'Todo' && rendimientoView !== 'year') {
+    if (availableYears.length > 0 && rendimientoView !== 'Todo') {
       const yrNum = parseInt(rendimientoView, 10);
       if (!isNaN(yrNum) && !availableYears.includes(yrNum)) {
         setRendimientoView(String(availableYears[0]));
       }
     }
   }, [availableYears, rendimientoView, setRendimientoView]);
-
-  const rendimientoOptions = useMemo(() => {
-    return ['Todo', ...availableYears.map(String), 'year'];
-  }, [availableYears]);
 
   // Extraer datos con fallbacks seguros
   const kpi = data?.kpi || ({} as any);
@@ -200,37 +190,32 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     });
   }, [open_positions, sortField, sortDirection, currency]);
 
-  // Segmentos de años para eje X jerárquico TWR
-  const yearSegments = useMemo(() => {
+  // Eje X sin meses repetidos: ticks calculados con la primera fecha de cada mes único
+  const xTicks = useMemo(() => {
     if (!performanceData?.series || performanceData.series.length === 0) return [];
-    const series = performanceData.series;
-    const total = series.length;
-    const segs: { year: number; count: number; widthPct: number }[] = [];
-
-    series.forEach((pt) => {
-      const yr = parseInt(pt.date.slice(0, 4), 10);
-      const last = segs[segs.length - 1];
-      if (!last || last.year !== yr) {
-        segs.push({ year: yr, count: 1, widthPct: 0 });
-      } else {
-        last.count += 1;
+    const seenMonths = new Set<string>();
+    const ticks: string[] = [];
+    for (const pt of performanceData.series) {
+      if (!pt.date) continue;
+      const ym = pt.date.slice(0, 7); // 'YYYY-MM'
+      if (!seenMonths.has(ym)) {
+        seenMonths.add(ym);
+        ticks.push(pt.date);
       }
-    });
+    }
+    return ticks;
+  }, [performanceData?.series]);
 
-    segs.forEach(s => {
-      s.widthPct = Math.round((s.count / (total || 1)) * 1000) / 10;
-    });
-    return segs;
-  }, [performanceData]);
-
-  // Datos para gráfico de columnas mes a mes
+  // Datos para gráfico de columnas estilo eToro ("Rendimiento")
   const barDataItems = useMemo(() => {
     if (!performanceData) return [];
-    if (rendimientoView === 'year') {
-      return performanceData.yearly_returns || [];
+    if (rendimientoView === 'Todo') {
+      if (performanceData.yearly_returns && performanceData.yearly_returns.length > 0) {
+        return performanceData.yearly_returns;
+      }
+      return performanceData.monthly_returns || [];
     }
     const allMonths = performanceData.monthly_returns || [];
-    if (rendimientoView === 'Todo') return allMonths;
     const targetYr = parseInt(rendimientoView, 10);
     if (!isNaN(targetYr)) {
       return allMonths.filter(m => m.year === targetYr);
@@ -238,17 +223,13 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return allMonths;
   }, [performanceData, rendimientoView]);
 
-  // Eje Y simétrico centrado en 0%
+  // Eje Y simétrico centrado en 0% para el gráfico eToro
   const maxBarAbs = useMemo(() => {
     if (!barDataItems || barDataItems.length === 0) return 10;
     const maxVal = Math.max(
-      ...barDataItems.flatMap(b => [
-        Math.abs(b?.portfolio ?? b?.return_pct ?? 0),
-        Math.abs(b?.sp500 ?? b?.spy_pct ?? 0),
-        Math.abs(b?.nasdaq ?? b?.qqq_pct ?? 0),
-      ])
+      ...barDataItems.map(b => Math.abs(b?.portfolio ?? b?.return_pct ?? 0))
     );
-    return Math.max(10, Math.ceil(maxVal * 1.15));
+    return Math.max(8, Math.ceil(maxVal * 1.15));
   }, [barDataItems]);
 
   const handleCreateTransaction = async (e: React.FormEvent) => {
@@ -300,16 +281,14 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   const portFinal = performanceData?.period_return_pct ?? 0;
   const spyFinal = performanceData?.benchmark_spy_pct ?? null;
   const qqqFinal = performanceData?.benchmark_qqq_pct ?? null;
-  const alphaSpy = performanceData?.alpha_sp500 ?? performanceData?.alpha_spy_pct ?? null;
-  const alphaQqq = performanceData?.alpha_nasdaq ?? performanceData?.alpha_qqq_pct ?? null;
 
   return (
-    <div className="space-y-6 p-4 sm:p-6 text-[#0F172A] bg-[#F4F6F9]">
+    <div className="space-y-6 text-[#0F172A] font-sans">
       {/* ── BARRA SUPERIOR: SELECTOR DE PORTAFOLIO, AGREGAR TX Y SELECTOR DE MONEDA ── */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 border-b border-[#D8DEE6] pb-4">
         {/* Selector de Portafolio y Botón + Agregar */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center rounded-2xl border border-[#E2E8F0] bg-white p-1 text-xs shadow-sm">
+          <div className="flex items-center rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-1 text-xs shadow-sm">
             <button
               onClick={() => onSelectPortfolio('portfolio_1')}
               className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-bold transition-all ${
@@ -318,8 +297,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   : 'text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
-              <Briefcase className="h-3.5 w-3.5" />
-              <span>Portfolio Principal</span>
+              <Layers className="h-3.5 w-3.5" />
+              <span>Principal</span>
             </button>
             <button
               onClick={() => onSelectPortfolio('portfolio_2')}
@@ -329,141 +308,143 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   : 'text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
-              <Briefcase className="h-3.5 w-3.5" />
-              <span>Portfolio Secundario</span>
+              <Layers className="h-3.5 w-3.5" />
+              <span>Secundario</span>
             </button>
           </div>
 
           <button
             onClick={() => setIsModalOpen(true)}
-            className="flex items-center gap-1.5 rounded-2xl bg-[#0052FF] text-white px-3.5 py-1.5 text-xs font-bold hover:bg-[#0052FF]/90 transition-all shadow-sm active:scale-95"
+            className="flex items-center gap-1.5 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] hover:bg-[#EDEFF4] px-3.5 py-2 text-xs font-bold text-[#0F172A] shadow-sm transition-all"
           >
-            <PlusCircle className="h-4 w-4" />
-            <span>+ Agregar</span>
+            <PlusCircle className="h-3.5 w-3.5 text-[#0052FF]" />
+            <span>Operar</span>
           </button>
         </div>
 
-        {/* Selector de Moneda */}
+        {/* Toggle Moneda (ARS / USD) */}
         <div className="flex items-center gap-3">
-          <div className="flex items-center rounded-2xl border border-[#E2E8F0] bg-white p-1 text-xs font-semibold shadow-sm">
+          <div className="flex items-center rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-1 text-xs shadow-sm">
             <button
               onClick={() => setCurrency('ARS')}
-              className={`rounded-xl px-3.5 py-1.5 transition-all ${
+              className={`rounded-xl px-3.5 py-1.5 font-extrabold transition-all ${
                 currency === 'ARS'
-                  ? 'bg-[#0052FF] text-white font-bold shadow-sm'
+                  ? 'bg-[#0052FF] text-white shadow-sm'
                   : 'text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
-              ARS ($)
+              ARS
             </button>
             <button
               onClick={() => setCurrency('USD')}
-              className={`rounded-xl px-3.5 py-1.5 transition-all ${
+              className={`rounded-xl px-3.5 py-1.5 font-extrabold transition-all ${
                 currency === 'USD'
-                  ? 'bg-[#0052FF] text-white font-bold shadow-sm'
+                  ? 'bg-[#0052FF] text-white shadow-sm'
                   : 'text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
-              USD (CCL)
+              USD
             </button>
           </div>
         </div>
       </div>
 
-      {/* ── BENTO GRID: KPIS PRINCIPALES (TARJETAS BLANCAS COCOS) ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4">
+      {/* ── BENTO CARDS SUPERIORES: 5 TARJETAS KPIS BLANCO MATE ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
         {/* 1. Valor Total */}
-        <div className="col-span-2 sm:col-span-1 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        <div className="col-span-2 lg:col-span-1 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-[#64748B] uppercase">Valor Total</span>
-            <span className="text-[10px] font-mono font-bold text-[#0052FF]">{currency}</span>
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Valor Total</span>
+            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[#EDEFF4] text-[#0052FF]">
+              {currency}
+            </span>
           </div>
-          <div className="mt-3 text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {fmt(currentVal)}
           </div>
-          <div className="mt-2 text-[11px] font-semibold text-[#64748B]">
+          <div className="mt-2 text-xs font-semibold text-[#64748B]">
             {open_positions.length} posiciones activas
           </div>
         </div>
 
-        {/* 2. Costo Total */}
-        <div className="col-span-1 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="text-[10px] font-bold tracking-wider text-[#64748B] uppercase">Costo Invertido</span>
-          <div className="mt-3 text-xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+        {/* 2. Costo Invertido */}
+        <div className="col-span-1 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Costo Invertido</span>
+          <div className="mt-3 text-xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {fmt(currentCost)}
           </div>
-          <div className="mt-2 text-[11px] font-semibold text-[#64748B]">
+          <div className="mt-2 text-xs font-semibold text-[#64748B]">
             Base histórica
           </div>
         </div>
 
-        {/* 3. Ganancia No Realizada (Abierto) */}
-        <div className="col-span-1 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        {/* 3. Ganancia Abierta */}
+        <div className="col-span-1 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-[#64748B] uppercase">Ganancia Abierta</span>
-            <span className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded-md tabular-nums ${
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Ganancia Abierta</span>
+            <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md tabular-nums ${
               unrealizedPnl >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
             }`}>
               {unrealizedPct >= 0 ? '+' : ''}{(unrealizedPct ?? 0).toFixed(1)}%
             </span>
           </div>
-          <div className={`mt-3 text-xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+          <div className={`mt-3 text-xl sm:text-3xl font-sans font-extrabold tracking-tight tabular-nums ${
             unrealizedPnl >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
           }`}>
             {unrealizedPnl >= 0 ? '+' : ''}{fmt(unrealizedPnl)}
           </div>
-          <div className="mt-2 text-[11px] font-semibold text-[#64748B]">
+          <div className="mt-2 text-xs font-semibold text-[#64748B]">
             Posiciones actuales
           </div>
         </div>
 
         {/* 4. Variación Hoy (En Vivo) */}
-        <div className="col-span-1 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        <div className="col-span-1 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-[#64748B] uppercase">Hoy (En Vivo)</span>
-            <span className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded-md tabular-nums ${
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Hoy (En Vivo)</span>
+            <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md tabular-nums ${
               dayChangeVal >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
             }`}>
               {dayChangePct >= 0 ? '+' : ''}{(dayChangePct ?? 0).toFixed(2)}%
             </span>
           </div>
-          <div className={`mt-3 text-xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+          <div className={`mt-3 text-xl sm:text-3xl font-sans font-extrabold tracking-tight tabular-nums ${
             dayChangeVal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
           }`}>
             {dayChangeVal >= 0 ? '+' : ''}{fmt(dayChangeVal)}
           </div>
-          <div className="mt-2 text-[11px] font-semibold text-[#64748B]">
+          <div className="mt-2 text-xs font-semibold text-[#64748B]">
             Rueda actual
           </div>
         </div>
 
         {/* 5. P&L Total */}
-        <div className="col-span-1 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        <div className="col-span-1 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-wider text-[#64748B] uppercase">P&L Total</span>
-            <span className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded-md tabular-nums ${
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">P&L Total</span>
+            <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md tabular-nums ${
               totalPnl >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
             }`}>
               {totalReturnPct >= 0 ? '+' : ''}{(totalReturnPct ?? 0).toFixed(1)}%
             </span>
           </div>
-          <div className={`mt-3 text-xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+          <div className={`mt-3 text-xl sm:text-3xl font-sans font-extrabold tracking-tight tabular-nums ${
             totalPnl >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
           }`}>
             {totalPnl >= 0 ? '+' : ''}{fmt(totalPnl)}
           </div>
-          <div className="mt-2 text-[11px] font-semibold text-[#64748B]">
+          <div className="mt-2 text-xs font-semibold text-[#64748B]">
             Abierto + Realizado
           </div>
         </div>
       </div>
 
-      {/* ── BENTO GRID: CURVA TWR (60%) / COLUMNAS RENDIMIENTO (40%) ── */}
+      {/* ── BENTO GRID: CURVA TWR (60%) / GRÁFICO eToro (40%) ── */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* COLUMNA 1 (60%): EVOLUCIÓN TWR EXCLUSIVA YTD, ALL, CUSTOM */}
-        <div className="lg:col-span-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        <div className="lg:col-span-3 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3 mb-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3 mb-3">
               <h3 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-[#0052FF]" />
                 Retorno Acumulado TWR vs. Índices
@@ -471,7 +452,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
 
               {/* Timeframes Exclusivos YTD, ALL y Personalizado */}
               <div className="flex items-center gap-1.5 flex-wrap">
-                <div className="flex rounded-xl border border-[#E2E8F0] bg-slate-50 p-0.5 text-xs font-mono font-bold">
+                <div className="flex rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-0.5 text-xs font-bold">
                   {(['YTD', 'ALL', 'CUSTOM'] as const).map((tf) => (
                     <button
                       key={tf}
@@ -491,67 +472,73 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
 
             {/* Inputs de Fecha para rango Personalizado (CUSTOM) */}
             {timeframe === 'CUSTOM' && (
-              <div className="flex flex-wrap items-center gap-2 mb-3 bg-slate-50 border border-[#E2E8F0] p-2.5 rounded-xl text-xs">
+              <div className="flex flex-wrap items-center gap-2 mb-3 bg-[#EDEFF4] border border-[#D8DEE6] p-2.5 rounded-xl text-xs">
                 <span className="text-[#64748B] font-semibold">Desde:</span>
                 <input
                   type="date"
                   value={customStartDate}
                   onChange={(e) => setCustomStartDate(e.target.value)}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#0F172A] font-mono focus:border-[#0052FF] focus:outline-none"
+                  className="rounded-lg border border-[#D8DEE6] bg-[#F7F8FA] px-2 py-1 text-xs text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
                 />
                 <span className="text-[#64748B] font-semibold">Hasta:</span>
                 <input
                   type="date"
                   value={customEndDate}
                   onChange={(e) => setCustomEndDate(e.target.value)}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#0F172A] font-mono focus:border-[#0052FF] focus:outline-none"
+                  className="rounded-lg border border-[#D8DEE6] bg-[#F7F8FA] px-2 py-1 text-xs text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
                 />
               </div>
             )}
 
-            {/* Selector de Comparación y Resumen */}
+            {/* Selector de Comparación (Todos, vs S&P 500, vs QQQ - Sin opción Solo) */}
             <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
               <div className="flex items-center gap-1.5 text-xs">
-                <div className="flex rounded-xl border border-[#E2E8F0] bg-slate-50 p-0.5 text-[11px] font-semibold">
+                <div className="flex rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-0.5 text-xs font-bold">
                   <button
-                    onClick={() => setCompareMode('solo')}
-                    className={`rounded-lg px-2.5 py-0.5 transition-all ${compareMode === 'solo' ? 'bg-white text-[#0F172A] shadow-sm font-bold' : 'text-[#64748B] hover:text-[#0F172A]'}`}
+                    onClick={() => setCompareMode('todos')}
+                    className={`rounded-lg px-2.5 py-1 transition-all ${
+                      compareMode === 'todos'
+                        ? 'bg-[#0052FF] text-white shadow-sm font-extrabold'
+                        : 'text-[#64748B] hover:text-[#0F172A]'
+                    }`}
                   >
-                    Solo
+                    Todos
                   </button>
                   <button
                     onClick={() => setCompareMode('spy')}
-                    className={`rounded-lg px-2.5 py-0.5 transition-all ${compareMode === 'spy' ? 'bg-[#0052FF]/10 text-[#0052FF] font-bold' : 'text-[#64748B] hover:text-[#0F172A]'}`}
+                    className={`rounded-lg px-2.5 py-1 transition-all ${
+                      compareMode === 'spy'
+                        ? 'bg-[#0052FF] text-white shadow-sm font-extrabold'
+                        : 'text-[#64748B] hover:text-[#0F172A]'
+                    }`}
                   >
-                    vs SPY
+                    vs S&P 500
                   </button>
                   <button
                     onClick={() => setCompareMode('qqq')}
-                    className={`rounded-lg px-2.5 py-0.5 transition-all ${compareMode === 'qqq' ? 'bg-[#0052FF]/10 text-[#0052FF] font-bold' : 'text-[#64748B] hover:text-[#0F172A]'}`}
+                    className={`rounded-lg px-2.5 py-1 transition-all ${
+                      compareMode === 'qqq'
+                        ? 'bg-[#0052FF] text-white shadow-sm font-extrabold'
+                        : 'text-[#64748B] hover:text-[#0F172A]'
+                    }`}
                   >
                     vs QQQ
-                  </button>
-                  <button
-                    onClick={() => setCompareMode('todos')}
-                    className={`rounded-lg px-2.5 py-0.5 transition-all ${compareMode === 'todos' ? 'bg-[#0052FF]/10 text-[#0052FF] font-bold' : 'text-[#64748B] hover:text-[#0F172A]'}`}
-                  >
-                    Todos
                   </button>
                 </div>
               </div>
 
               {performanceData && (
-                <div className="flex items-center gap-3 text-xs tabular-nums font-mono">
+                <div className="flex items-center gap-3 text-xs tabular-nums font-bold">
                   <div>
                     <span className="text-[#64748B]">Portfolio: </span>
-                    <span className={`font-bold ${portFinal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                    <span className={`font-extrabold ${portFinal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
                       {portFinal >= 0 ? '+' : ''}{portFinal.toFixed(2)}%
                     </span>
                   </div>
-                  {typeof spyFinal === 'number' && compareMode !== 'solo' && (
+                  {typeof spyFinal === 'number' && (compareMode === 'spy' || compareMode === 'todos') && (
                     <div>
-                      <span className="text-[#64748B]">SPY: </span>
-                      <span className="font-bold text-[#64748B]">
+                      <span className="text-[#64748B]">S&P 500: </span>
+                      <span className="font-extrabold text-[#64748B]">
                         {spyFinal >= 0 ? '+' : ''}{spyFinal.toFixed(2)}%
                       </span>
                     </div>
@@ -559,7 +546,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   {typeof qqqFinal === 'number' && (compareMode === 'qqq' || compareMode === 'todos') && (
                     <div>
                       <span className="text-[#64748B]">QQQ: </span>
-                      <span className="font-bold text-[#0284C7]">
+                      <span className="font-extrabold text-[#0284C7]">
                         {qqqFinal >= 0 ? '+' : ''}{qqqFinal.toFixed(2)}%
                       </span>
                     </div>
@@ -569,7 +556,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             </div>
           </div>
 
-          {/* Gráfico Recharts TWR */}
+          {/* Gráfico Recharts TWR (Eje X con meses sin repetir) */}
           <div className="h-60 w-full pt-1">
             {loadingPerf ? (
               <LoadingSpinner className="h-full" />
@@ -578,19 +565,21 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                 <LineChart data={performanceData.series}>
                   <XAxis 
                     dataKey="date" 
+                    ticks={xTicks}
                     stroke="#94A3B8" 
-                    tick={{ fontSize: 10, fill: '#64748B' }}
+                    tick={{ fontSize: 10, fill: '#64748B', fontWeight: 700 }}
                     tickFormatter={(d) => {
+                      if (!d) return '';
                       const m = parseInt(d.slice(5, 7), 10);
                       const mNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
                       return mNames[m - 1] || d;
                     }}
                     tickLine={false}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    axisLine={{ stroke: '#D8DEE6' }}
                   />
                   <YAxis 
                     stroke="#94A3B8" 
-                    tick={{ fontSize: 10, fill: '#64748B' }}
+                    tick={{ fontSize: 10, fill: '#64748B', fontWeight: 700 }}
                     tickFormatter={(v) => `${v}%`}
                     tickLine={false}
                     axisLine={false}
@@ -599,8 +588,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   />
                   <Tooltip 
                     contentStyle={{ 
-                      backgroundColor: '#FFFFFF', 
-                      borderColor: '#E2E8F0', 
+                      backgroundColor: '#F7F8FA', 
+                      borderColor: '#D8DEE6', 
                       borderRadius: '16px', 
                       color: '#0F172A',
                       fontSize: '11px',
@@ -650,140 +639,75 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               </div>
             )}
           </div>
-
-          {/* Eje X Jerárquico de Años */}
-          {yearSegments.length > 0 && (
-            <div className="flex w-full border-t border-[#E2E8F0] mt-1 pt-1 text-[10px] font-mono text-[#64748B]">
-              {yearSegments.map((seg, idx) => (
-                <div 
-                  key={seg.year} 
-                  style={{ width: `${seg.widthPct}%` }}
-                  className={`flex items-center justify-center relative py-0.5 ${idx > 0 ? 'border-l border-[#E2E8F0]' : ''}`}
-                >
-                  <span className="font-bold text-[#64748B]">{seg.year}</span>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
-        {/* COLUMNA 2 (40%): GRÁFICO MES A MES CON AÑOS DINÁMICOS Y DOBLE BENCHMARK */}
-        <div className="lg:col-span-2 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        {/* COLUMNA 2 (40%): GRÁFICO eToro ("Rendimiento") - Solo Cartera, Sin Globos Superiores */}
+        <div className="lg:col-span-2 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3 mb-3">
+            <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-3">
               <h3 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
                 <BarChart3 className="h-4 w-4 text-[#0052FF]" />
-                Rendimiento Mes a Mes
+                Rendimiento
               </h3>
 
-              {/* Selector de Años Dinámicos */}
-              <div className="flex rounded-xl border border-[#E2E8F0] bg-slate-50 p-0.5 text-[10px] font-mono font-bold">
-                {rendimientoOptions.map((v) => (
-                  <button
-                    key={v}
-                    onClick={() => setRendimientoView(v)}
-                    className={`rounded-lg px-2 py-0.5 transition-all ${
-                      rendimientoView === v
-                        ? 'bg-[#0052FF] text-white shadow-sm'
-                        : 'text-[#64748B] hover:text-[#0F172A]'
-                    }`}
-                  >
-                    {v === 'Todo' ? 'Todo' : v === 'year' ? 'Año' : v}
-                  </button>
-                ))}
+              {/* Selector Desplegable Redondeado Estilo eToro */}
+              <div className="relative">
+                <select
+                  value={rendimientoView}
+                  onChange={(e) => setRendimientoView(e.target.value)}
+                  className="appearance-none rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] pl-3 pr-7 py-1 text-xs font-extrabold text-[#0F172A] focus:outline-none focus:border-[#0052FF] cursor-pointer transition-colors"
+                >
+                  <option value="Todo">Todo</option>
+                  {availableYears.map((yr) => (
+                    <option key={yr} value={String(yr)}>
+                      {yr}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="absolute right-2 top-2 h-3.5 w-3.5 text-[#64748B] pointer-events-none" />
               </div>
             </div>
 
-            {/* Tarjetas Comparativas Compactas Doble Benchmark */}
-            <div className="grid grid-cols-3 gap-2 mb-3">
-              {/* Mi Cartera */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-slate-50/50 p-2 text-center">
-                <span className="text-[10px] font-semibold text-[#64748B] block">Cartera</span>
-                <span className={`text-xs font-extrabold tabular-nums font-mono ${portFinal >= 0 ? 'text-[#0052FF]' : 'text-[#E11D48]'}`}>
-                  {portFinal >= 0 ? '+' : ''}{portFinal.toFixed(1)}%
-                </span>
-              </div>
-
-              {/* S&P 500 */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-slate-50/50 p-2 text-center">
-                <div className="flex items-center justify-center gap-1">
-                  <span className="text-[10px] font-semibold text-[#64748B]">S&P 500</span>
-                  {alphaSpy !== null && (
-                    <span className={`text-[9px] font-bold px-1 rounded ${alphaSpy >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'}`}>
-                      α {alphaSpy >= 0 ? '+' : ''}{alphaSpy.toFixed(1)}
-                    </span>
-                  )}
-                </div>
-                <span className="text-xs font-extrabold tabular-nums font-mono text-[#64748B]">
-                  {spyFinal !== null ? `${spyFinal >= 0 ? '+' : ''}${spyFinal.toFixed(1)}%` : '—'}
-                </span>
-              </div>
-
-              {/* Nasdaq 100 */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-slate-50/50 p-2 text-center">
-                <div className="flex items-center justify-center gap-1">
-                  <span className="text-[10px] font-semibold text-[#64748B]">Nasdaq</span>
-                  {alphaQqq !== null && (
-                    <span className={`text-[9px] font-bold px-1 rounded ${alphaQqq >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'}`}>
-                      α {alphaQqq >= 0 ? '+' : ''}{alphaQqq.toFixed(1)}
-                    </span>
-                  )}
-                </div>
-                <span className="text-xs font-extrabold tabular-nums font-mono text-[#0284C7]">
-                  {qqqFinal !== null ? `${qqqFinal >= 0 ? '+' : ''}${qqqFinal.toFixed(1)}%` : '—'}
-                </span>
-              </div>
-            </div>
-
-            {/* Hover Tooltip / Stats */}
-            <div className="h-5 flex items-center justify-between text-xs tabular-nums mb-1 font-mono">
+            {/* Hover Tooltip / Indicador Superior */}
+            <div className="h-6 flex items-center justify-between text-xs tabular-nums mb-2">
               {hoveredBar ? (
                 <>
-                  <span className="font-bold text-[#0F172A]">{hoveredBar.label}</span>
-                  <div className="flex items-center gap-2">
-                    <span className={`font-extrabold ${(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? 'text-[#0052FF]' : 'text-[#E11D48]'}`}>
-                      P: {(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? '+' : ''}{(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0).toFixed(1)}%
-                    </span>
-                    <span className="text-[10px] text-[#64748B]">
-                      SPY: {(hoveredBar.sp500 ?? hoveredBar.spy_pct ?? 0) >= 0 ? '+' : ''}{(hoveredBar.sp500 ?? hoveredBar.spy_pct ?? 0).toFixed(1)}%
-                    </span>
-                    <span className="text-[10px] text-[#0284C7]">
-                      QQQ: {(hoveredBar.nasdaq ?? hoveredBar.qqq_pct ?? 0) >= 0 ? '+' : ''}{(hoveredBar.nasdaq ?? hoveredBar.qqq_pct ?? 0).toFixed(1)}%
-                    </span>
-                  </div>
+                  <span className="font-extrabold text-[#0F172A]">{hoveredBar.label}</span>
+                  <span className={`font-extrabold ${
+                    (hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? 'text-[#3F7443]' : 'text-[#B24040]'
+                  }`}>
+                    {(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? '+' : ''}
+                    {(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0).toFixed(2)}%
+                  </span>
                 </>
               ) : (
-                <div className="flex items-center gap-3 text-[10px] text-[#64748B]">
-                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#0052FF]" /> Cartera</span>
-                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#94A3B8]" /> S&P 500</span>
-                  <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#38BDF8]" /> Nasdaq 100</span>
+                <div className="flex items-center justify-between w-full text-[11px] text-[#64748B] font-semibold">
+                  <span>Portfolio acumulado</span>
+                  <span className={`font-extrabold ${portFinal >= 0 ? 'text-[#3F7443]' : 'text-[#B24040]'}`}>
+                    {portFinal >= 0 ? '+' : ''}{portFinal.toFixed(2)}%
+                  </span>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Gráfico de Columnas Triples (Cartera vs SPY vs QQQ) */}
-          <div className="relative h-52 w-full flex items-center pt-2">
+          {/* ── GRÁFICO DE PISTAS VERTICALES CON BARRAS ESTILO eTORO ── */}
+          <div className="relative h-56 w-full flex items-center pt-1">
             {/* Eje Y a la derecha */}
-            <div className="absolute right-0 top-0 bottom-6 flex flex-col justify-between text-[10px] font-mono text-[#64748B] pointer-events-none pr-1">
+            <div className="absolute right-0 top-0 bottom-6 flex flex-col justify-between text-[10px] font-bold text-[#64748B] pointer-events-none pr-1 tabular-nums">
               <span>+{maxBarAbs}%</span>
               <span>0%</span>
               <span>-{maxBarAbs}%</span>
             </div>
 
-            {/* Línea horizontal central 0% */}
-            <div className="absolute left-0 right-7 top-[50%] -translate-y-1/2 border-b border-slate-200 z-0" />
+            {/* Contenedor de Columnas con Pistas Verticales */}
+            <div className="w-[calc(100%-32px)] h-full flex items-stretch gap-1.5 z-10 pb-6 relative">
+              {/* Línea horizontal central 0% */}
+              <div className="absolute left-0 right-0 top-[calc(50%-12px)] -translate-y-1/2 border-b border-[#D8DEE6] z-0" />
 
-            {/* Contenedor de Barras */}
-            <div className="w-[calc(100%-28px)] h-[calc(100%-24px)] flex items-stretch gap-1 z-10">
               {barDataItems.map((bar, idx) => {
                 const retPort = bar.portfolio ?? bar.return_pct ?? 0;
-                const retSpy  = bar.sp500 ?? bar.spy_pct ?? 0;
-                const retQqq  = bar.nasdaq ?? bar.qqq_pct ?? 0;
-
                 const hPort = Math.min(100, (Math.abs(retPort) / maxBarAbs) * 100);
-                const hSpy  = Math.min(100, (Math.abs(retSpy)  / maxBarAbs) * 100);
-                const hQqq  = Math.min(100, (Math.abs(retQqq)  / maxBarAbs) * 100);
 
                 return (
                   <div
@@ -792,34 +716,31 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     onMouseLeave={() => setHoveredBar(null)}
                     className="flex-1 relative flex flex-col items-center group cursor-pointer"
                   >
-                    {/* Mitad Superior (>0%) */}
-                    <div className="h-[50%] w-full flex items-end justify-center gap-0.5">
-                      {retPort >= 0 && (
-                        <div style={{ height: `${hPort}%` }} className="w-2 sm:w-2.5 rounded-t-sm bg-[#0052FF] transition-all group-hover:brightness-110" />
-                      )}
-                      {retSpy >= 0 && (
-                        <div style={{ height: `${hSpy}%` }} className="w-1.5 rounded-t-sm bg-[#94A3B8] transition-all" />
-                      )}
-                      {retQqq >= 0 && (
-                        <div style={{ height: `${hQqq}%` }} className="w-1.5 rounded-t-sm bg-[#38BDF8] transition-all" />
-                      )}
+                    {/* Pista Vertical Fondo sutil eToro */}
+                    <div className="w-full h-full bg-[#EDEFF4]/70 rounded-lg relative flex flex-col items-center overflow-hidden">
+                      {/* Mitad Superior (>0%) */}
+                      <div className="h-[50%] w-full flex items-end justify-center">
+                        {retPort >= 0 && (
+                          <div 
+                            style={{ height: `${hPort}%` }} 
+                            className="w-3 sm:w-5 rounded-t-md bg-gradient-to-b from-[#5B9A5F] to-[#3F7443] transition-all group-hover:brightness-110 shadow-sm" 
+                          />
+                        )}
+                      </div>
+
+                      {/* Mitad Inferior (<0%) */}
+                      <div className="h-[50%] w-full flex items-start justify-center">
+                        {retPort < 0 && (
+                          <div 
+                            style={{ height: `${hPort}%` }} 
+                            className="w-3 sm:w-5 rounded-b-md bg-gradient-to-b from-[#B24040] to-[#892C2C] transition-all group-hover:brightness-110 shadow-sm" 
+                          />
+                        )}
+                      </div>
                     </div>
 
-                    {/* Mitad Inferior (<0%) */}
-                    <div className="h-[50%] w-full flex items-start justify-center gap-0.5">
-                      {retPort < 0 && (
-                        <div style={{ height: `${hPort}%` }} className="w-2 sm:w-2.5 rounded-b-sm bg-[#E11D48] transition-all group-hover:brightness-110" />
-                      )}
-                      {retSpy < 0 && (
-                        <div style={{ height: `${hSpy}%` }} className="w-1.5 rounded-b-sm bg-[#94A3B8] transition-all" />
-                      )}
-                      {retQqq < 0 && (
-                        <div style={{ height: `${hQqq}%` }} className="w-1.5 rounded-b-sm bg-[#38BDF8] transition-all" />
-                      )}
-                    </div>
-
-                    {/* Label del Mes */}
-                    <div className="absolute -bottom-5 text-[9px] font-mono text-[#64748B] truncate max-w-[28px] text-center">
+                    {/* Label del Mes / Año en el Eje Inferior */}
+                    <div className="absolute -bottom-6 text-[10px] font-bold text-[#64748B] truncate max-w-[36px] text-center">
                       {bar.label.split(' ')[0]}
                     </div>
                   </div>
@@ -830,20 +751,20 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         </div>
       </div>
 
-      {/* ── TABLA DE POSICIONES ABIERTAS ── */}
-      <div className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] overflow-hidden">
+      {/* ── TABLA DE POSICIONES ABIERTAS: ALINEACIÓN PERFECTA & FUENTES GRANDES ── */}
+      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] overflow-hidden font-sans">
         {/* Encabezado de la Tabla */}
-        <div className="flex items-center justify-between p-4 border-b border-[#E2E8F0]">
+        <div className="flex items-center justify-between p-4 border-b border-[#D8DEE6]">
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-extrabold text-[#0F172A]">Posiciones</h3>
-            <span className="text-xs font-bold font-mono px-2 py-0.5 rounded-md bg-slate-100 text-[#64748B]">
+            <span className="text-xs font-extrabold px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#64748B]">
               {sortedOpenPositions.length}
             </span>
           </div>
 
           <div className="flex items-center gap-2">
             {/* Input File para CSV */}
-            <label className="flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-[#0F172A] cursor-pointer transition-all">
+            <label className="flex items-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-3 py-1.5 text-xs font-bold text-[#0F172A] cursor-pointer transition-all">
               <UploadCloud className="h-3.5 w-3.5 text-[#0052FF]" />
               <span className="hidden sm:inline">Importar CSV</span>
               <input
@@ -859,8 +780,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           </div>
         </div>
 
-        {/* ── VISTA CELULAR (<768px): 3 COLUMNAS LIMPIAS SIN SCROLL HORIZONTAL ── */}
-        <div className="block md:hidden divide-y divide-[#E2E8F0]">
+        {/* ── VISTA CELULAR (<768px): 3 COLUMNAS CON ALINEACIÓN EXACTA Y FUENTE GRANDE ── */}
+        <div className="block md:hidden divide-y divide-[#D8DEE6]">
           {sortedOpenPositions.map((pos) => {
             const cleanTicker = pos.symbol_ba.replace(/\.BA$/i, '');
             const posVal = currency === 'ARS' ? (pos.current_value_ars ?? 0) : (pos.current_value_usd_ccl ?? pos.current_value_usd ?? 0);
@@ -874,31 +795,43 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <div
                 key={pos.symbol_ba}
                 onClick={() => onSelectAsset(cleanTicker)}
-                className="grid grid-cols-3 items-center p-3.5 hover:bg-slate-50/80 active:bg-slate-100 transition-colors cursor-pointer"
+                className="grid grid-cols-3 items-center p-3.5 hover:bg-[#EDEFF4] active:bg-[#D8DEE6] transition-colors cursor-pointer"
               >
                 {/* 1. Activo */}
                 <div className="flex items-center gap-2.5 min-w-0 pr-1">
-                  <StockLogo ticker={pos.symbol_ba} size="sm" />
+                  <StockLogo ticker={pos.symbol_ba} size="md" />
                   <div className="min-w-0">
-                    <div className="font-extrabold text-[#0F172A] text-xs font-mono truncate">{cleanTicker}</div>
-                    <div className="text-[10px] text-[#64748B] font-semibold tabular-nums">{posWeight.toFixed(1)}% de cartera</div>
+                    <div className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px] tracking-tight truncate leading-tight">
+                      {cleanTicker}
+                    </div>
+                    <div className="text-[13px] md:text-[14px] text-[#64748B] font-semibold tabular-nums leading-tight">
+                      {posWeight.toFixed(1)}% cartera
+                    </div>
                   </div>
                 </div>
 
-                {/* 2. Hoy (En Vivo) */}
-                <div className="text-right px-1">
-                  <div className="text-xs font-extrabold text-[#0F172A] tabular-nums font-mono">{fmt(currPrice)}</div>
-                  <span className={`inline-block text-[10px] font-extrabold px-1.5 py-0.2 rounded-md tabular-nums ${
-                    dayPct >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
-                  }`}>
-                    {dayPct >= 0 ? '+' : ''}{dayPct.toFixed(2)}%
-                  </span>
+                {/* 2. Hoy (En Vivo) - Exactamente alineado verticalmente con columna 3 */}
+                <div className="flex flex-col items-end justify-center gap-0.5 px-1">
+                  <div className="text-[16px] md:text-[17px] font-extrabold text-[#0F172A] tabular-nums tracking-tight leading-tight">
+                    {fmt(currPrice)}
+                  </div>
+                  <div className="text-[13px] md:text-[14px] leading-tight">
+                    <span className={`inline-flex items-center font-bold tabular-nums ${
+                      dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+                    }`}>
+                      {dayPct >= 0 ? '+' : ''}{dayPct.toFixed(2)}%
+                    </span>
+                  </div>
                 </div>
 
-                {/* 3. Total */}
-                <div className="text-right pl-1">
-                  <div className="text-xs font-extrabold text-[#0F172A] tabular-nums font-mono">{fmt(posVal)}</div>
-                  <div className={`text-[10px] font-extrabold tabular-nums ${pnlVal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                {/* 3. Total - Exactamente alineado verticalmente con columna 2 */}
+                <div className="flex flex-col items-end justify-center gap-0.5 pl-1">
+                  <div className="text-[16px] md:text-[17px] font-extrabold text-[#0F172A] tabular-nums tracking-tight leading-tight">
+                    {fmt(posVal)}
+                  </div>
+                  <div className={`text-[13px] md:text-[14px] font-bold tabular-nums leading-tight ${
+                    pnlVal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+                  }`}>
                     {pnlVal >= 0 ? '+' : ''}{fmt(pnlVal)} ({pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(1)}%)
                   </div>
                 </div>
@@ -907,33 +840,33 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           })}
         </div>
 
-        {/* ── VISTA ESCRITORIO (>=768px): TABLA COMPLETA CON LOGOTIPOS ── */}
+        {/* ── VISTA ESCRITORIO (>=768px): TABLA COMPLETA CON LOGOTIPOS Y FUENTES GRANDES ── */}
         <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-[#E2E8F0] bg-slate-50 text-[10px] uppercase font-bold text-[#64748B]">
-                <th className="py-3 px-4">Activo</th>
-                <th onClick={() => handleSort('open_qty')} className="py-3 px-4 text-right cursor-pointer hover:text-[#0F172A]">
-                  <div className="flex items-center justify-end gap-1"><span>Cantidad</span><ArrowUpDown className="h-3 w-3" /></div>
+              <tr className="border-b border-[#D8DEE6] bg-[#EDEFF4] text-xs uppercase font-extrabold text-[#64748B]">
+                <th className="py-3.5 px-4">Activo</th>
+                <th onClick={() => handleSort('open_qty')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                  <div className="flex items-center justify-end gap-1"><span>Cantidad</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('ppc')} className="py-3 px-4 text-right cursor-pointer hover:text-[#0F172A]">
-                  <div className="flex items-center justify-end gap-1"><span>PPC</span><ArrowUpDown className="h-3 w-3" /></div>
+                <th onClick={() => handleSort('ppc')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                  <div className="flex items-center justify-end gap-1"><span>PPC</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('current_price')} className="py-3 px-4 text-right cursor-pointer hover:text-[#0F172A]">
-                  <div className="flex items-center justify-end gap-1"><span>Actual</span><ArrowUpDown className="h-3 w-3" /></div>
+                <th onClick={() => handleSort('current_price')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                  <div className="flex items-center justify-end gap-1"><span>Actual</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('day_change_pct')} className="py-3 px-4 text-right cursor-pointer hover:text-[#0F172A]">
-                  <div className="flex items-center justify-end gap-1"><span>Hoy</span><ArrowUpDown className="h-3 w-3" /></div>
+                <th onClick={() => handleSort('day_change_pct')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                  <div className="flex items-center justify-end gap-1"><span>Hoy</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('unrealized_pnl')} className="py-3 px-4 text-right cursor-pointer hover:text-[#0F172A]">
-                  <div className="flex items-center justify-end gap-1"><span>Ganancia / Pérdida</span><ArrowUpDown className="h-3 w-3" /></div>
+                <th onClick={() => handleSort('unrealized_pnl')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                  <div className="flex items-center justify-end gap-1"><span>Ganancia / Pérdida</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('current_value')} className="py-3 px-4 text-right cursor-pointer hover:text-[#0F172A]">
-                  <div className="flex items-center justify-end gap-1"><span>Total</span><ArrowUpDown className="h-3 w-3" /></div>
+                <th onClick={() => handleSort('current_value')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                  <div className="flex items-center justify-end gap-1"><span>Total</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2E8F0] text-xs font-mono">
+            <tbody className="divide-y divide-[#D8DEE6]">
               {sortedOpenPositions.map((pos) => {
                 const cleanTicker = pos.symbol_ba.replace(/\.BA$/i, '');
                 const posVal = currency === 'ARS' ? (pos.current_value_ars ?? 0) : (pos.current_value_usd_ccl ?? pos.current_value_usd ?? 0);
@@ -947,42 +880,42 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   <tr 
                     key={pos.symbol_ba}
                     onClick={() => onSelectAsset(cleanTicker)}
-                    className="hover:bg-slate-50 transition-colors cursor-pointer"
+                    className="hover:bg-[#EDEFF4] transition-colors cursor-pointer"
                   >
-                    <td className="py-3 px-4">
-                      <div className="flex items-center gap-2.5">
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center gap-3">
                         <StockLogo ticker={pos.symbol_ba} size="md" />
                         <div>
-                          <div className="font-extrabold text-[#0F172A] text-xs">{cleanTicker}</div>
-                          <div className="text-[10px] text-[#64748B] font-sans font-medium">{pos.symbol_ba}</div>
+                          <div className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px]">{cleanTicker}</div>
+                          <div className="text-[13px] text-[#64748B] font-semibold">{pos.symbol_ba}</div>
                         </div>
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-right font-extrabold text-[#0F172A]">
+                    <td className="py-3.5 px-4 text-right font-bold text-[#0F172A] text-[14px] tabular-nums">
                       {pos.open_qty.toLocaleString('es-AR')}
                     </td>
-                    <td className="py-3 px-4 text-right font-semibold text-[#64748B]">
+                    <td className="py-3.5 px-4 text-right font-semibold text-[#64748B] text-[14px] tabular-nums">
                       {fmt(ppcVal)}
                     </td>
-                    <td className="py-3 px-4 text-right font-extrabold text-[#0F172A]">
+                    <td className="py-3.5 px-4 text-right font-extrabold text-[#0F172A] text-[16px] md:text-[17px] tabular-nums">
                       {fmt(currPrice)}
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      <span className={`inline-block text-[10px] font-bold px-1.5 py-0.2 rounded-md ${
+                    <td className="py-3.5 px-4 text-right">
+                      <span className={`inline-block text-[13px] font-extrabold px-2 py-0.5 rounded-md tabular-nums ${
                         dayPct >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
                       }`}>
                         {dayPct >= 0 ? '+' : ''}{dayPct.toFixed(2)}%
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className={`font-extrabold ${pnlVal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                    <td className="py-3.5 px-4 text-right">
+                      <div className={`font-extrabold text-[15px] tabular-nums ${pnlVal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
                         {pnlVal >= 0 ? '+' : ''}{fmt(pnlVal)}
                       </div>
-                      <div className={`text-[10px] font-bold ${pnlPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                      <div className={`text-[13px] font-bold tabular-nums ${pnlPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
                         {pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(1)}%
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-right font-extrabold text-[#0F172A] text-sm">
+                    <td className="py-3.5 px-4 text-right font-extrabold text-[#0F172A] text-[16px] md:text-[17px] tabular-nums">
                       {fmt(posVal)}
                     </td>
                   </tr>
@@ -997,30 +930,30 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
       <div className="space-y-3">
         {/* Toggle Cerradas */}
         {closed_positions.length > 0 && (
-          <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden shadow-sm">
+          <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] overflow-hidden shadow-sm">
             <button
               onClick={() => setShowClosed(!showClosed)}
-              className="w-full flex items-center justify-between p-4 text-xs font-bold text-[#0F172A] hover:bg-slate-50 transition-colors"
+              className="w-full flex items-center justify-between p-4 text-xs font-bold text-[#0F172A] hover:bg-[#EDEFF4] transition-colors"
             >
               <span>Posiciones Cerradas ({closed_positions.length})</span>
               {showClosed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
             {showClosed && (
-              <div className="p-4 border-t border-[#E2E8F0] overflow-x-auto">
-                <table className="w-full text-left text-xs font-mono">
+              <div className="p-4 border-t border-[#D8DEE6] overflow-x-auto">
+                <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-[#E2E8F0] text-[10px] text-[#64748B] font-bold">
-                      <th className="py-2">Activo</th>
-                      <th className="py-2 text-right">P&L Realizado</th>
+                    <tr className="border-b border-[#D8DEE6] text-xs text-[#64748B] font-extrabold">
+                      <th className="py-2.5">Activo</th>
+                      <th className="py-2.5 text-right">P&L Realizado</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
+                  <tbody className="divide-y divide-[#D8DEE6]">
                     {closed_positions.map((cp) => {
                       const pnl = currency === 'ARS' ? cp.realized_pnl_ars : (cp.realized_pnl_usd ?? cp.realized_pnl_usd_ccl ?? 0);
                       return (
-                        <tr key={cp.symbol_ba} className="hover:bg-slate-50">
-                          <td className="py-2 font-bold text-[#0F172A]">{cp.symbol_ba}</td>
-                          <td className={`py-2 text-right font-extrabold ${pnl >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                        <tr key={cp.symbol_ba} className="hover:bg-[#EDEFF4]">
+                          <td className="py-2.5 font-bold text-[#0F172A]">{cp.symbol_ba}</td>
+                          <td className={`py-2.5 text-right font-extrabold tabular-nums ${pnl >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
                             {pnl >= 0 ? '+' : ''}{fmt(pnl)}
                           </td>
                         </tr>
@@ -1035,45 +968,48 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
 
         {/* Toggle Transacciones */}
         {transactions.length > 0 && (
-          <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden shadow-sm">
+          <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] overflow-hidden shadow-sm">
             <button
               onClick={() => setShowTransactions(!showTransactions)}
-              className="w-full flex items-center justify-between p-4 text-xs font-bold text-[#0F172A] hover:bg-slate-50 transition-colors"
+              className="w-full flex items-center justify-between p-4 text-xs font-bold text-[#0F172A] hover:bg-[#EDEFF4] transition-colors"
             >
               <span>Historial de Transacciones ({transactions.length})</span>
               {showTransactions ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
             {showTransactions && (
-              <div className="p-4 border-t border-[#E2E8F0] overflow-x-auto max-h-96">
-                <table className="w-full text-left text-xs font-mono">
+              <div className="p-4 border-t border-[#D8DEE6] overflow-x-auto max-h-96">
+                <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-[#E2E8F0] text-[10px] text-[#64748B] font-bold">
-                      <th className="py-2">Fecha</th>
-                      <th className="py-2">Tipo</th>
-                      <th className="py-2">Símbolo</th>
-                      <th className="py-2 text-right">Cantidad</th>
-                      <th className="py-2 text-right">Precio</th>
-                      <th className="py-2 text-right">Acción</th>
+                    <tr className="border-b border-[#D8DEE6] text-xs text-[#64748B] font-extrabold">
+                      <th className="py-2.5">Fecha</th>
+                      <th className="py-2.5">Activo</th>
+                      <th className="py-2.5">Tipo</th>
+                      <th className="py-2.5 text-right">Cantidad</th>
+                      <th className="py-2.5 text-right">Precio</th>
+                      <th className="py-2.5 text-right">Acción</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
-                    {transactions.map((tx: any) => (
-                      <tr key={tx.id} className="hover:bg-slate-50">
-                        <td className="py-2 text-[#64748B]">{tx.trade_date}</td>
-                        <td className="py-2">
-                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${tx.transaction_type === 'BUY' ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'}`}>
+                  <tbody className="divide-y divide-[#D8DEE6]">
+                    {transactions.map((tx) => (
+                      <tr key={tx.id} className="hover:bg-[#EDEFF4]">
+                        <td className="py-2.5 text-[#64748B]">{tx.trade_date}</td>
+                        <td className="py-2.5 font-bold text-[#0F172A]">{tx.symbol}</td>
+                        <td className="py-2.5">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                            tx.transaction_type === 'BUY' ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                          }`}>
                             {tx.transaction_type}
                           </span>
                         </td>
-                        <td className="py-2 font-bold text-[#0F172A]">{tx.symbol}</td>
-                        <td className="py-2 text-right text-[#0F172A] font-semibold">{tx.quantity}</td>
-                        <td className="py-2 text-right text-[#0F172A] font-semibold">{fmt(tx.purchase_price)}</td>
-                        <td className="py-2 text-right">
+                        <td className="py-2.5 text-right font-bold tabular-nums text-[#0F172A]">{tx.quantity}</td>
+                        <td className="py-2.5 text-right font-bold tabular-nums text-[#0F172A]">${tx.purchase_price.toLocaleString('es-AR')}</td>
+                        <td className="py-2.5 text-right">
                           <button
                             onClick={() => handleDeleteTransaction(tx.id)}
-                            className="text-[#64748B] hover:text-[#E11D48] transition-colors"
+                            className="p-1 text-[#64748B] hover:text-[#E11D48] transition-colors"
+                            title="Eliminar"
                           >
-                            <Trash2 className="h-3.5 w-3.5 inline" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </td>
                       </tr>
@@ -1086,96 +1022,101 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         )}
       </div>
 
-      {/* ── MODAL AGREGAR TRANSACCIÓN (COCOS LIGHT MODE) ── */}
+      {/* ── MODAL AGREGAR TRANSACCIÓN ── */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-3xl border border-[#E2E8F0] bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3 mb-4">
-              <h3 className="text-sm font-extrabold text-[#0F172A]">Nueva Transacción</h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-[#64748B] hover:text-[#0F172A]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-3xl border border-[#D8DEE6] bg-[#F7F8FA] p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-4">
+              <h3 className="text-base font-extrabold text-[#0F172A]">Registrar Operación</h3>
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="p-1 rounded-xl text-[#64748B] hover:bg-[#EDEFF4] hover:text-[#0F172A]"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {txError && (
-              <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-800">
-                {txError}
+              <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{txError}</span>
               </div>
             )}
 
-            <form onSubmit={handleCreateTransaction} className="space-y-4 text-xs font-semibold">
+            <form onSubmit={handleCreateTransaction} className="space-y-4 text-xs font-bold">
               <div>
-                <label className="block text-[#64748B] mb-1">Símbolo (ej. NVDA o NVDA.BA)</label>
+                <label className="text-[#64748B] block mb-1">Ticker CEDEAR</label>
                 <input
                   type="text"
                   required
+                  placeholder="ej. NVDA.BA"
                   value={formData.symbol}
                   onChange={(e) => setFormData({ ...formData, symbol: e.target.value })}
-                  className="w-full rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-[#0F172A] font-mono focus:border-[#0052FF] focus:outline-none"
+                  className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[#64748B] mb-1">Tipo</label>
-                  <select
-                    value={formData.transaction_type}
-                    onChange={(e) => setFormData({ ...formData, transaction_type: e.target.value as any })}
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-[#0F172A] focus:border-[#0052FF] focus:outline-none"
-                  >
-                    <option value="BUY">BUY (Compra)</option>
-                    <option value="SELL">SELL (Venta)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[#64748B] mb-1">Fecha (YYYYMMDD)</label>
+                  <label className="text-[#64748B] block mb-1">Fecha (YYYYMMDD)</label>
                   <input
                     type="text"
                     required
                     value={formData.trade_date}
                     onChange={(e) => setFormData({ ...formData, trade_date: e.target.value })}
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-[#0F172A] font-mono focus:border-[#0052FF] focus:outline-none"
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
                   />
+                </div>
+                <div>
+                  <label className="text-[#64748B] block mb-1">Tipo de Operación</label>
+                  <select
+                    value={formData.transaction_type}
+                    onChange={(e) => setFormData({ ...formData, transaction_type: e.target.value as 'BUY' | 'SELL' })}
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
+                  >
+                    <option value="BUY">COMPRA (BUY)</option>
+                    <option value="SELL">VENTA (SELL)</option>
+                  </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[#64748B] mb-1">Cantidad</label>
+                  <label className="text-[#64748B] block mb-1">Cantidad</label>
                   <input
                     type="number"
                     step="any"
                     required
                     value={formData.quantity}
                     onChange={(e) => setFormData({ ...formData, quantity: Number(e.target.value) })}
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-[#0F172A] font-mono focus:border-[#0052FF] focus:outline-none"
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[#64748B] mb-1">Precio Unitario ARS</label>
+                  <label className="text-[#64748B] block mb-1">Precio Unitario ARS</label>
                   <input
                     type="number"
                     step="any"
                     required
                     value={formData.purchase_price}
                     onChange={(e) => setFormData({ ...formData, purchase_price: Number(e.target.value) })}
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-[#0F172A] font-mono focus:border-[#0052FF] focus:outline-none"
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
                   />
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 font-bold text-[#64748B] hover:text-[#0F172A]"
+                  className="rounded-xl border border-[#D8DEE6] bg-white px-4 py-2 text-xs font-bold text-[#64748B] hover:bg-[#EDEFF4]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={submittingTx}
-                  className="rounded-xl bg-[#0052FF] hover:bg-[#0052FF]/90 px-4 py-2 font-bold text-white shadow-sm"
+                  className="rounded-xl bg-[#0052FF] hover:bg-[#0042D0] px-5 py-2 text-xs font-extrabold text-white shadow-sm disabled:opacity-50"
                 >
                   {submittingTx ? 'Guardando...' : 'Guardar'}
                 </button>

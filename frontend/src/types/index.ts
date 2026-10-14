@@ -384,6 +384,18 @@ export interface MarketSummaryResponse {
     compra: number;
     fecha?: string;
   };
+  ccl?: {
+    name: string;
+    venta: number;
+    change_pct: string;
+    is_pos: boolean;
+  };
+  mep?: {
+    name: string;
+    venta: number;
+    change_pct: string;
+    is_pos: boolean;
+  };
   spy: {
     name: string;
     price: number;

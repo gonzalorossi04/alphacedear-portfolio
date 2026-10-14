@@ -5,10 +5,10 @@ import {
   Briefcase, 
   BarChart2, 
   Cpu, 
-  TrendingUp, 
-  RefreshCw 
+  TrendingUp 
 } from 'lucide-react';
 import { fetchMarketSummary } from '../services/api';
+import { AppLogo } from './common/AppLogo';
 
 interface HeaderProps {
   activeTab: 'portfolio' | 'screener' | 'deepdive' | 'swing';
@@ -16,17 +16,14 @@ interface HeaderProps {
   medianCcl?: number;
   dolarOficial?: number;
   backendOnline: boolean;
-  isRefreshing: boolean;
-  onRefresh: () => void;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
-  dolarOficial,
   backendOnline,
-  isRefreshing,
-  onRefresh,
 }) => {
   const tabs = [
     { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
@@ -35,83 +32,75 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'swing', label: 'Swing', icon: TrendingUp },
   ] as const;
 
-  // Consulta React Query para cotizaciones en vivo (SPY, QQQ, Oficial BNA)
+  // Consulta React Query para cotizaciones e indicadores de mercado en vivo
   const { data: marketData } = useQuery({
     queryKey: ['market-summary'],
     queryFn: fetchMarketSummary,
-    refetchInterval: 10000,
+    refetchInterval: 8000,
   });
 
-  const spy = marketData?.spy || { name: 'SPY', price: 585.20, change_pct: '+0.38%', is_pos: true };
-  const qqq = marketData?.qqq || { name: 'QQQ', price: 498.40, change_pct: '+0.52%', is_pos: true };
-  const oficialBnaVal = marketData?.oficial_bna?.venta || dolarOficial || 1535.00;
+  const spy = marketData?.spy || { name: 'S&P 500', change_pct: '+0.38%', is_pos: true };
+  const qqq = marketData?.qqq || { name: 'QQQ', change_pct: '+0.52%', is_pos: true };
+  const ccl = marketData?.ccl || { name: 'CCL', change_pct: '+0.42%', is_pos: true };
+  const mep = marketData?.mep || { name: 'MEP', change_pct: '+0.31%', is_pos: true };
+
+  // Ítems para el carrusel continuo (Marquee)
+  const tickerItems = [
+    { name: 'S&P 500', change: spy.change_pct, isPos: spy.is_pos },
+    { name: 'QQQ', change: qqq.change_pct, isPos: qqq.is_pos },
+    { name: 'CCL', change: ccl.change_pct, isPos: ccl.is_pos },
+    { name: 'MEP', change: mep.change_pct, isPos: mep.is_pos },
+  ];
+
+  // Duplicar ítems para que el loop infinito nunca deje huecos vacíos
+  const marqueeItems = [...tickerItems, ...tickerItems, ...tickerItems];
 
   return (
-    <header className="sticky top-0 z-50 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-md shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
-      {/* ── BARRA PRINCIPAL: LOGO + COTIZACIONES COMPACTAS + CONTROLES ── */}
-      <div className="flex h-16 items-center justify-between px-4 sm:px-6">
-        {/* Identidad de Marca y Cotizaciones Integradas */}
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#0052FF] text-white font-mono font-bold text-lg shadow-sm">
-            α
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-base font-extrabold tracking-tight text-[#0F172A] whitespace-nowrap">
-                AlphaCEDEAR <span className="text-[#0052FF]">Pro</span>
-              </span>
-            </div>
+    <header className="sticky top-0 z-50 border-b border-[#D8DEE6] bg-[#F7F8FA]/95 backdrop-blur-md shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] font-sans">
+      {/* ── BARRA PRINCIPAL: LOGO + MARQUEE CONTINUO + STATUS ONLINE ── */}
+      <div className="flex h-16 items-center justify-between px-4 sm:px-6 gap-3">
+        {/* Identidad de Marca "Portfolio" */}
+        <div className="flex items-center gap-3 shrink-0">
+          <AppLogo size={36} />
+          <span className="text-lg font-extrabold tracking-tight text-[#0F172A] whitespace-nowrap">
+            Portfolio
+          </span>
+        </div>
 
-            {/* Cotizaciones en Vivo */}
-            <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pt-0.5 text-xs font-mono">
-              {/* SPY */}
-              <div className="flex items-center gap-1 whitespace-nowrap shrink-0">
-                <span className="text-[#64748B] text-[10px] font-semibold">SPY:</span>
-                <span className="text-[#0F172A] font-extrabold tabular-nums text-[11px]">${spy.price.toFixed(2)}</span>
-                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-md tabular-nums ${
-                  spy.is_pos ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
-                }`}>
-                  {spy.change_pct}
+        {/* ── BANNER CONTINUO (MARQUEE) SOLO VARIACIÓN PORCENTUAL ── */}
+        <div className="flex-1 overflow-hidden relative mx-2 sm:mx-6 mask-fade">
+          <div className="animate-marquee flex items-center gap-6 select-none py-1">
+            {marqueeItems.map((item, idx) => (
+              <div
+                key={idx}
+                className="flex items-center gap-1.5 shrink-0 text-xs font-bold whitespace-nowrap"
+              >
+                <span className="text-[#64748B] text-[11px] font-semibold">{item.name}</span>
+                <span
+                  className={`text-[11px] font-extrabold px-1.5 py-0.5 rounded-md tabular-nums ${
+                    item.isPos
+                      ? 'bg-[#ECFDF5] text-[#059669]'
+                      : 'bg-[#FFF1F2] text-[#E11D48]'
+                  }`}
+                >
+                  {item.change}
                 </span>
+                <span className="text-[#CBD5E1] text-[10px] ml-1">•</span>
               </div>
-
-              <span className="text-slate-300 text-[10px] shrink-0">•</span>
-
-              {/* QQQ */}
-              <div className="flex items-center gap-1 whitespace-nowrap shrink-0">
-                <span className="text-[#64748B] text-[10px] font-semibold">QQQ:</span>
-                <span className="text-[#0F172A] font-extrabold tabular-nums text-[11px]">${qqq.price.toFixed(2)}</span>
-                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-md tabular-nums ${
-                  qqq.is_pos ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
-                }`}>
-                  {qqq.change_pct}
-                </span>
-              </div>
-
-              <span className="text-slate-300 text-[10px] shrink-0">•</span>
-
-              {/* Dólar Oficial Minorista BNA */}
-              <div className="flex items-center gap-1 whitespace-nowrap shrink-0">
-                <span className="text-[#64748B] text-[10px] font-semibold">BNA:</span>
-                <span className="text-[#0052FF] font-extrabold tabular-nums text-[11px]">
-                  ${oficialBnaVal.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              </div>
-            </div>
+            ))}
           </div>
         </div>
 
-        {/* Controles de Estado y Refresh */}
-        <div className="flex items-center gap-2.5 shrink-0 pl-2">
-          {/* Badge de Estado Backend */}
-          <div className="flex items-center gap-1.5 rounded-2xl border border-[#E2E8F0] bg-slate-50 px-2.5 py-1 text-xs">
+        {/* Control de Estado Backend (Sin botón actualizar) */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 rounded-full border border-[#D8DEE6] bg-[#EDEFF4] px-2.5 py-1 text-xs">
             {backendOnline ? (
               <>
                 <span className="relative flex h-2 w-2">
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#059669] opacity-75"></span>
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-[#059669]"></span>
                 </span>
-                <span className="text-[#059669] text-[10px] font-bold">Online</span>
+                <span className="text-[#059669] text-[10px] font-bold">En vivo</span>
               </>
             ) : (
               <>
@@ -120,22 +109,11 @@ export const Header: React.FC<HeaderProps> = ({
               </>
             )}
           </div>
-
-          {/* Botón de Actualizar */}
-          <button
-            onClick={onRefresh}
-            disabled={isRefreshing}
-            className="flex items-center gap-1.5 rounded-2xl border border-[#0052FF]/20 bg-[#0052FF]/10 hover:bg-[#0052FF]/20 px-3 py-1.5 text-xs font-bold text-[#0052FF] transition-all active:scale-95 disabled:opacity-50"
-            title="Recargar cotizaciones y portafolio en tiempo real"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Actualizar</span>
-          </button>
         </div>
       </div>
 
-      {/* ── BARRA DE PESTAÑAS ESCRITORIO (SEGMENTED PILL NAV ESTILO COCOS) ── */}
-      <div className="hidden md:flex items-center border-t border-[#E2E8F0] bg-[#FFFFFF] px-4 sm:px-6">
+      {/* ── BARRA DE PESTAÑAS ESCRITORIO (SEGMENTED PILL NAV) ── */}
+      <div className="hidden md:flex items-center border-t border-[#D8DEE6] bg-[#F7F8FA] px-4 sm:px-6">
         <nav className="flex space-x-1 sm:space-x-2 py-1.5 overflow-x-auto no-scrollbar">
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -144,10 +122,10 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 rounded-2xl px-4 py-1.5 text-xs transition-all ${
+                className={`flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-all ${
                   isActive
-                    ? 'bg-[#0052FF] text-white shadow-sm font-bold'
-                    : 'text-[#64748B] hover:bg-slate-100 hover:text-[#0F172A] font-semibold'
+                    ? 'bg-[#0052FF] text-white shadow-sm'
+                    : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#EDEFF4]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />

@@ -26,23 +26,23 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
     : data.assets.slice(0, 10);
 
   return (
-    <div className="space-y-5">
+    <div className="pt-5 mt-2 md:pt-7 space-y-5 font-sans">
       {/* ── HEADER MINIMALISTA ── */}
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-extrabold tracking-tight text-[#0F172A]">
           10 Oportunidades
         </h2>
-        <span className="inline-flex items-center rounded-full bg-[#0052FF]/10 px-2.5 py-0.5 text-xs font-bold text-[#0052FF] tabular-nums">
+        <span className="inline-flex items-center rounded-full bg-[#0052FF]/10 px-2.5 py-0.5 text-xs font-extrabold text-[#0052FF] tabular-nums">
           Top 10
         </span>
       </div>
 
-      {/* ── TABLA RANKING COCOS LIGHT FINTECH ── */}
-      <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
+      {/* ── TABLA RANKING BLANCO MATE ── */}
+      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] overflow-hidden shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
         {/* Vista Desktop / Tablet */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#F8FAFC] text-[#64748B] border-b border-[#E2E8F0] uppercase text-[10px] tracking-wider font-semibold">
+            <thead className="bg-[#EDEFF4] text-[#64748B] border-b border-[#D8DEE6] uppercase text-xs tracking-wider font-extrabold">
               <tr>
                 <th className="py-3 px-4">#</th>
                 <th className="py-3 px-4">Activo</th>
@@ -55,7 +55,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                 <th className="py-3 px-4 text-right">Acción</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#F1F5F9]">
+            <tbody className="divide-y divide-[#D8DEE6]">
               {top10.map((asset, index) => {
                 const dayChange = asset.day_change_pct ?? 0;
                 const isDayPos = dayChange >= 0;
@@ -67,11 +67,11 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                   <tr
                     key={asset.ticker_ba}
                     onClick={() => onSelectAsset(asset.ticker_ba)}
-                    className="hover:bg-[#F8FAFC] transition-colors cursor-pointer group"
+                    className="hover:bg-[#EDEFF4] transition-colors cursor-pointer group"
                   >
                     {/* Rank */}
                     <td className="py-3.5 px-4 font-bold text-[#64748B] tabular-nums">
-                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#F1F5F9] text-xs font-extrabold text-[#0F172A]">
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#EDEFF4] text-xs font-extrabold text-[#0F172A]">
                         #{index + 1}
                       </span>
                     </td>
@@ -84,7 +84,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                           <div className="font-extrabold text-[#0F172A] text-sm group-hover:text-[#0052FF] transition-colors">
                             {asset.ticker_ba}
                           </div>
-                          <span className="text-[11px] text-[#64748B] font-medium">
+                          <span className="text-xs text-[#64748B] font-semibold">
                             {asset.ticker_usd} • {asset.ratio}:1
                           </span>
                         </div>
@@ -93,10 +93,10 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
 
                     {/* Empresa y Sector */}
                     <td className="py-3.5 px-3">
-                      <div className="font-semibold text-[#0F172A] max-w-[170px] truncate" title={asset.company_name}>
+                      <div className="font-semibold text-[#0F172A] text-xs max-w-[170px] truncate" title={asset.company_name}>
                         {asset.company_name}
                       </div>
-                      <span className="text-[11px] text-[#64748B]">{asset.sector}</span>
+                      <span className="text-xs text-[#64748B]">{asset.sector}</span>
                     </td>
 
                     {/* Precio USD */}
@@ -106,7 +106,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
 
                     {/* Cambio Hoy */}
                     <td className="py-3.5 px-3">
-                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-extrabold tabular-nums ${
+                      <span className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-extrabold tabular-nums ${
                         isDayPos
                           ? 'bg-[#ECFDF5] text-[#059669]'
                           : 'bg-[#FFF1F2] text-[#E11D48]'
@@ -117,20 +117,20 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
 
                     {/* Score */}
                     <td className="py-3.5 px-3">
-                      <span className="inline-flex items-center rounded-full bg-[#0052FF]/10 px-2.5 py-0.5 text-xs font-extrabold text-[#0052FF] tabular-nums">
+                      <span className="inline-flex items-center rounded-md bg-[#0052FF]/10 px-2.5 py-0.5 text-xs font-extrabold text-[#0052FF] tabular-nums">
                         {score.toFixed(0)}
                       </span>
                     </td>
 
                     {/* RSI */}
-                    <td className="py-3.5 px-3 font-semibold tabular-nums text-xs">
-                      <span className={rsi <= 35 ? 'text-[#059669] font-bold' : rsi >= 70 ? 'text-[#E11D48] font-bold' : 'text-[#64748B]'}>
+                    <td className="py-3.5 px-3 font-bold tabular-nums text-xs">
+                      <span className={rsi <= 35 ? 'text-[#059669]' : rsi >= 70 ? 'text-[#E11D48]' : 'text-[#64748B]'}>
                         {rsi.toFixed(1)}
                       </span>
                     </td>
 
                     {/* Dist. SMA 200 */}
-                    <td className="py-3.5 px-3 font-semibold tabular-nums text-xs">
+                    <td className="py-3.5 px-3 font-bold tabular-nums text-xs">
                       {distSma200 !== undefined && distSma200 !== null ? (
                         <span className={distSma200 >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
                           {distSma200 >= 0 ? '+' : ''}{distSma200.toFixed(1)}%
@@ -147,10 +147,10 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                           e.stopPropagation();
                           onSelectAsset(asset.ticker_ba);
                         }}
-                        className="inline-flex items-center gap-1 rounded-xl bg-[#F1F5F9] hover:bg-[#0052FF]/10 hover:text-[#0052FF] px-2.5 py-1 text-xs font-bold text-[#64748B] transition-colors"
+                        className="inline-flex items-center gap-1 rounded-xl bg-[#EDEFF4] hover:bg-[#0052FF]/10 hover:text-[#0052FF] px-2.5 py-1 text-xs font-extrabold text-[#0F172A] transition-colors"
                       >
                         <span>360°</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        <ArrowUpRight className="h-3.5 w-3.5 text-[#0052FF]" />
                       </button>
                     </td>
                   </tr>

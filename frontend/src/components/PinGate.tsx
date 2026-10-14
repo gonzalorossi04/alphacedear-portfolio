@@ -1,6 +1,7 @@
 // src/components/PinGate.tsx
 import React, { useState, useEffect, useCallback } from 'react';
-import { Lock, Delete } from 'lucide-react';
+import { Delete } from 'lucide-react';
+import { AppLogo } from './common/AppLogo';
 
 interface PinGateProps {
   children: React.ReactNode;
@@ -75,16 +76,16 @@ export const PinGate: React.FC<PinGateProps> = ({ children }) => {
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#F4F6F9] text-[#0F172A] p-4 select-none">
-      <div className="w-full max-w-sm flex flex-col items-center bg-white border border-[#E2E8F0] p-8 rounded-3xl shadow-[0_4px_20px_-4px_rgba(15,23,42,0.06)] relative z-10">
-        <div className="w-14 h-14 rounded-2xl bg-[#0052FF]/10 border border-[#0052FF]/20 flex items-center justify-center mb-4">
-          <Lock className="w-6 h-6 text-[#0052FF]" />
+    <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#E6E9EF] text-[#0F172A] p-4 select-none font-sans">
+      <div className="w-full max-w-sm flex flex-col items-center bg-[#F7F8FA] border border-[#D8DEE6] p-8 rounded-3xl shadow-[0_4px_20px_-4px_rgba(15,23,42,0.06)] relative z-10">
+        <div className="mb-4">
+          <AppLogo size={48} />
         </div>
 
         <h1 className="text-xl font-extrabold tracking-tight text-[#0F172A] mb-1">
           Portfolio
         </h1>
-        <p className="text-xs text-[#64748B] mb-6 font-medium">
+        <p className="text-xs text-[#64748B] mb-6 font-semibold">
           PIN de Acceso
         </p>
 
@@ -104,7 +105,7 @@ export const PinGate: React.FC<PinGateProps> = ({ children }) => {
                     ? 'bg-[#E11D48] scale-110 shadow-sm shadow-[#E11D48]/30'
                     : filled
                     ? 'bg-[#0052FF] scale-110 shadow-sm shadow-[#0052FF]/30'
-                    : 'bg-slate-200'
+                    : 'bg-[#D8DEE6]'
                 }`}
               />
             );
@@ -117,7 +118,7 @@ export const PinGate: React.FC<PinGateProps> = ({ children }) => {
             <button
               key={num}
               onClick={() => handleKeyPress(num.toString())}
-              className="h-14 rounded-2xl border border-[#E2E8F0] bg-slate-50/70 hover:bg-slate-100/90 active:scale-95 text-lg font-bold text-[#0F172A] font-mono transition-all flex items-center justify-center shadow-sm"
+              className="h-14 rounded-2xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] active:scale-95 text-lg font-extrabold text-[#0F172A] tabular-nums transition-all flex items-center justify-center shadow-sm"
             >
               {num}
             </button>
@@ -125,13 +126,13 @@ export const PinGate: React.FC<PinGateProps> = ({ children }) => {
           <div className="h-14" />
           <button
             onClick={() => handleKeyPress('0')}
-            className="h-14 rounded-2xl border border-[#E2E8F0] bg-slate-50/70 hover:bg-slate-100/90 active:scale-95 text-lg font-bold text-[#0F172A] font-mono transition-all flex items-center justify-center shadow-sm"
+            className="h-14 rounded-2xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] active:scale-95 text-lg font-extrabold text-[#0F172A] tabular-nums transition-all flex items-center justify-center shadow-sm"
           >
             0
           </button>
           <button
             onClick={handleDelete}
-            className="h-14 rounded-2xl border border-[#E2E8F0] bg-slate-50/70 hover:bg-slate-100/90 active:scale-95 text-[#64748B] hover:text-[#0F172A] transition-all flex items-center justify-center shadow-sm"
+            className="h-14 rounded-2xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] active:scale-95 text-[#64748B] hover:text-[#0F172A] transition-all flex items-center justify-center shadow-sm"
           >
             <Delete className="w-5 h-5" />
           </button>

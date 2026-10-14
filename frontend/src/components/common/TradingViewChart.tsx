@@ -100,20 +100,20 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
       width: lightweightContainerRef.current.clientWidth,
       height: height,
       layout: {
-        background: { color: '#FFFFFF' },
+        background: { color: '#F7F8FA' },
         textColor: '#64748B',
         fontSize: 12,
         fontFamily: 'Inter, sans-serif',
       },
       grid: {
-        vertLines: { color: '#F1F5F9' },
-        horzLines: { color: '#F1F5F9' },
+        vertLines: { color: '#E6E9EF' },
+        horzLines: { color: '#E6E9EF' },
       },
       rightPriceScale: {
-        borderColor: '#E2E8F0',
+        borderColor: '#D8DEE6',
       },
       timeScale: {
-        borderColor: '#E2E8F0',
+        borderColor: '#D8DEE6',
         timeVisible: true,
       },
     });
@@ -154,26 +154,26 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
   }, [useWidget, candles, height]);
 
   return (
-    <div className="relative w-full rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
+    <div className="relative w-full rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] overflow-hidden shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] font-sans">
       {/* Barra de cabecera con control de modo */}
-      <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 bg-[#F8FAFC]">
+      <div className="flex items-center justify-between border-b border-[#D8DEE6] px-4 py-3 bg-[#EDEFF4]">
         <div className="flex items-center gap-2">
           <BarChart2 className="h-4 w-4 text-[#0052FF]" />
-          <span className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
+          <span className="text-xs font-extrabold text-[#0F172A] uppercase tracking-wider">
             {cleanSymbol}
           </span>
         </div>
 
         <button
           onClick={() => setUseWidget(!useWidget)}
-          className="text-xs font-semibold text-[#64748B] hover:text-[#0052FF] transition-colors"
+          className="text-xs font-bold text-[#64748B] hover:text-[#0052FF] transition-colors"
         >
           {useWidget ? 'Gráfico Local (yfinance)' : 'TradingView Oficial'}
         </button>
       </div>
 
       {/* Contenedor del gráfico */}
-      <div style={{ height: `${height}px` }} className="w-full relative bg-white">
+      <div style={{ height: `${height}px` }} className="w-full relative bg-[#F7F8FA]">
         {useWidget ? (
           <div id={containerId} style={{ height: '100%', width: '100%' }} />
         ) : (
