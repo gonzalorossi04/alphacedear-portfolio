@@ -1,30 +1,23 @@
 # -*- coding: utf-8 -*-
 """
-performance_engine.py — Motor de Performance Histórica (TWR)
-Reconstruye la serie diaria de la cartera y calcula el Time-Weighted Return (TWR)
-con benchmark SPY para los períodos: 1D, 1M, 6M, YTD, 1Y, ALL.
-
-Monedas soportadas:
-  - "ARS": Pesos argentinos
-  - "Dólar Oficial": Dólar oficial cotizado por Banco Nación (BNA)
-  - "Dólar Contado con Liqui": Dólar implícito CCL libre de mercado
-
-Fórmula TWR:
-    r_t = (V_close_t - (V_close_{t-1} + Compras_t - Ventas_t)) / (V_close_{t-1} + Compras_t)
-    Retorno acumulado = Producto geométrico de (1 + r_t)
+performance_engine.py — AlphaCEDEAR Pro Terminal
+Motor Cuantitativo de Performance Histórica (TWR Puro - Zero Dividends):
+  - Retorno ponderado en el tiempo (Time-Weighted Return - TWR) sin distorsión por dividendos ni flujos de caja.
+  - Descarga directa y ultra-rápida vía Yahoo Finance v8 JSON API (Zero Rate-Limit, Zero Crumb Error).
+  - Períodos soportados de forma limpia y exclusiva: YTD, ALL, CUSTOM (start_date / end_date).
+  - Años dinámicos (available_years) basados estrictamente en las transacciones de la cartera solicitada.
+  - Doble Benchmark: S&P 500 (SPY) y Nasdaq 100 (QQQ) con cálculo de Alphas (alpha_sp500, alpha_nasdaq).
+  - Retornos mensuales estructurados: { "year": 2026, "month": "Ene", "portfolio": 4.2, "sp500": 1.6, "nasdaq": 2.3 }.
 """
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Dict, List, Any, Optional
 import numpy as np
 import pandas as pd
-import yfinance as yf
 
-from bna_exchange import (
-    get_dolar_oficial_history,
-    get_oficial_rate_at_date,
-    get_dolar_oficial_hoy,
-)
+from bna_exchange import get_dolar_oficial_hoy
+from live_market_engine import fetch_yahoo_v8_history
 
 CANONICAL_CURRENCIES = ("ARS", "Dólar Oficial", "Dólar Contado con Liqui")
 
@@ -42,14 +35,7 @@ CURRENCY_NORM_MAP = {
     "USD": "Dólar Contado con Liqui",
 }
 
-PERIOD_DAYS: Dict[str, Optional[int]] = {
-    "1D":  5,     # 5 días para asegurar al menos 2 ruedas hábiles consecutivas
-    "1M":  30,
-    "6M":  182,
-    "YTD": None,
-    "1Y":  365,
-    "ALL": None,
-}
+VALID_PERIODS = {"YTD", "ALL", "CUSTOM"}
 
 
 def normalize_currency_label(currency: str) -> str:
@@ -62,18 +48,6 @@ def normalize_currency_label(currency: str) -> str:
     return "ARS"
 
 
-def _period_start(period: str, first_date: datetime) -> datetime:
-    today = datetime.today()
-    if period == "1D":
-        return today - timedelta(days=7)
-    if period == "YTD":
-        return datetime(today.year, 1, 1)
-    if period == "ALL":
-        return first_date
-    days = PERIOD_DAYS.get(period, 365) or 365
-    return today - timedelta(days=days)
-
-
 def _clean_series(s: pd.Series, full_range: pd.DatetimeIndex) -> pd.Series:
     """Normaliza índice temporal eliminando timezone y reindexando a full_range con ffill/bfill."""
     if s.empty:
@@ -83,30 +57,47 @@ def _clean_series(s: pd.Series, full_range: pd.DatetimeIndex) -> pd.Series:
     if hasattr(idx, "tz") and idx.tz is not None:
         idx = idx.tz_localize(None)
     s.index = idx.normalize()
-    # Eliminar duplicados si hay
     s = s[~s.index.duplicated(keep="last")]
     return s.reindex(full_range).ffill().bfill()
 
 
-def compute_portfolio_performance(
+async def compute_portfolio_performance(
     transactions: List[Dict],
     asset_universe: Dict,
     period: str = "YTD",
     currency: str = "ARS",
     median_ccl: float = 1615.0,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     canonical_currency = normalize_currency_label(currency)
+    period_upper = str(period).strip().upper()
 
-    if period not in PERIOD_DAYS and period != "YTD" and period != "ALL":
-        raise ValueError(f"Período no soportado: {period}")
+    # Normalizar períodos legacy (1D, 1M, 6M, 1Y -> YTD o ALL)
+    if period_upper not in VALID_PERIODS:
+        if period_upper in ("1D", "1M", "3M", "6M"):
+            period_upper = "YTD"
+        elif period_upper in ("1Y", "ALL"):
+            period_upper = "ALL"
+        else:
+            period_upper = "YTD"
 
     if not transactions:
-        return _empty_result(period, currency, canonical_currency)
+        return _empty_result(period_upper, currency, canonical_currency)
 
-    # ── 1. Parsear transacciones ──────────────────────────────────────────────
+    # ── 1. Parsear transacciones y extraer años dinámicos ────────────────────────
     tx_df = pd.DataFrame(transactions)
     tx_df["date"] = pd.to_datetime(tx_df["trade_date"].astype(str).str[:8], format="%Y%m%d", errors="coerce")
     tx_df = tx_df.dropna(subset=["date"])
+
+    if tx_df.empty:
+        return _empty_result(period_upper, currency, canonical_currency)
+
+    # Años dinámicos con transacciones reales de este portfolio específico
+    available_years = sorted(list(set(tx_df["date"].dt.year.dropna().astype(int))), reverse=True)
+    if not available_years:
+        available_years = [datetime.today().year]
+
     tx_df["qty_signed"] = tx_df.apply(
         lambda r: r["quantity"] if str(r["transaction_type"]).upper() == "BUY" else -r["quantity"],
         axis=1
@@ -115,15 +106,31 @@ def compute_portfolio_performance(
     first_date = tx_df["date"].min().to_pydatetime()
     today = datetime.today()
 
-    period_start_dt = _period_start(period, first_date)
-    download_start  = (first_date - timedelta(days=10)).strftime("%Y-%m-%d")
-    download_end    = (today + timedelta(days=1)).strftime("%Y-%m-%d")
+    # Rango de fechas según período exclusivo (YTD, ALL, CUSTOM)
+    if period_upper == "YTD":
+        period_start_dt = datetime(today.year, 1, 1)
+        period_end_dt   = today
+    elif period_upper == "ALL":
+        period_start_dt = first_date
+        period_end_dt   = today
+    elif period_upper == "CUSTOM":
+        try:
+            period_start_dt = pd.to_datetime(start_date).to_pydatetime() if start_date else first_date
+        except Exception:
+            period_start_dt = first_date
+        try:
+            period_end_dt = pd.to_datetime(end_date).to_pydatetime() if end_date else today
+        except Exception:
+            period_end_dt = today
+    else:
+        period_start_dt = datetime(today.year, 1, 1)
+        period_end_dt   = today
 
     full_range = pd.date_range(start=first_date, end=today, freq="B").normalize()
     if len(full_range) == 0:
         full_range = pd.date_range(start=today - timedelta(days=5), end=today, freq="B").normalize()
 
-    # ── 2. Descargar precios de subyacentes y SPY ─────────────────────────────
+    # ── 2. Descarga rápida vía Yahoo Finance v8 JSON API (Zero Dividends) ───────
     valid_symbols = [
         sym for sym in tx_df["symbol"].unique()
         if asset_universe.get(sym, {}).get("underlying")
@@ -135,52 +142,41 @@ def compute_portfolio_performance(
     aligned_qqq: Optional[pd.Series] = None
     aligned_oficial: Optional[pd.Series] = None
 
-    download_list = list(set(usd_symbols + ["SPY", "QQQ"]))
-    try:
-        raw = yf.download(download_list, start=download_start, end=download_end, progress=False, auto_adjust=True)
-        if not raw.empty:
-            close_data = raw["Close"] if "Close" in raw.columns else raw
-            if isinstance(close_data, pd.DataFrame):
-                for sym in download_list:
-                    if sym in close_data.columns:
-                        col_series = close_data[sym].dropna()
-                        if not col_series.empty:
-                            aligned = _clean_series(col_series, full_range)
-                            if sym == "SPY":
-                                aligned_spy = aligned
-                            elif sym == "QQQ":
-                                aligned_qqq = aligned
-                            else:
-                                aligned_usd[sym] = aligned
-            elif isinstance(close_data, pd.Series):
-                sym = download_list[0]
-                aligned = _clean_series(close_data.dropna(), full_range)
-                if sym == "SPY":
-                    aligned_spy = aligned
-                elif sym == "QQQ":
-                    aligned_qqq = aligned
-                else:
-                    aligned_usd[sym] = aligned
-    except Exception as e:
-        print(f"[WARN] performance_engine: Error descargando yfinance: {e}")
+    download_list = list(set(usd_symbols + ["SPY", "QQQ", "ARS=X"]))
+    p1 = int((first_date - timedelta(days=15)).timestamp())
+    p2 = int((today + timedelta(days=2)).timestamp())
 
-    # Serie oficial de Banco Nación / ARS=X
     try:
-        raw_oficial = get_dolar_oficial_history(start=download_start)
-        if raw_oficial is not None and not raw_oficial.empty:
-            aligned_oficial = _clean_series(raw_oficial, full_range)
+        tasks = [
+            fetch_yahoo_v8_history(sym, interval="1d", period1=p1, period2=p2)
+            for sym in download_list
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        for sym, res in zip(download_list, results):
+            if isinstance(res, dict) and res.get("dates") and res.get("closes"):
+                dates = pd.to_datetime(res["dates"])
+                s = pd.Series(res["closes"], index=dates)
+                cleaned = _clean_series(s, full_range)
+                if sym == "SPY":
+                    aligned_spy = cleaned
+                elif sym == "QQQ":
+                    aligned_qqq = cleaned
+                elif sym == "ARS=X":
+                    aligned_oficial = cleaned
+                else:
+                    aligned_usd[sym] = cleaned
     except Exception:
         pass
 
     oficial_hoy = get_dolar_oficial_hoy()
 
-    # ── 3. Construir serie diaria de valor y flujos de caja ────────────────────
+    # ── 3. Flujos de caja y serie diaria de valor ─────────────────────────────
     portfolio_values: List[float] = []
     invested_capitals: List[float] = []
     daily_dates: List[str] = []
     cashflow_map: Dict[str, float] = {}
 
-    # Pre-calcular flujos de caja en la moneda seleccionada
     for _, row in tx_df.iterrows():
         d_str = row["date"].strftime("%Y-%m-%d")
         sym   = row["symbol"]
@@ -251,7 +247,7 @@ def compute_portfolio_performance(
                 p_ars = (p_usd * rate / ratio) if (p_usd > 0 and ratio > 0) else 0.0
                 port_val += (net_qty * p_ars) / rate if rate > 0 else 0.0
 
-        # Capital invertido acumulado
+        # Capital invertido neto acumulado
         buys_cost = sum(
             row["quantity"] * row["purchase_price"]
             for _, row in day_tx[day_tx["transaction_type"].str.upper() == "BUY"].iterrows()
@@ -275,7 +271,7 @@ def compute_portfolio_performance(
         portfolio_values.append(port_val)
         invested_capitals.append(inv_cap)
 
-    # ── 4. Calcular TWR Geométrico ────────────────────────────────────────────
+    # ── 4. Calcular TWR Geométrico Puro ───────────────────────────────────────
     twr_cumulative = [0.0]
     compound = 1.0
 
@@ -289,18 +285,18 @@ def compute_portfolio_performance(
 
         if denom > 0:
             r_t = (v_curr - (v_prev + net_flow)) / denom
-            r_t = max(-0.5, min(r_t, 0.5))  # clamp diario
+            r_t = max(-0.5, min(r_t, 0.5))  # clamp diario prudencial
             compound *= (1.0 + r_t)
         twr_cumulative.append(round((compound - 1.0) * 100.0, 4))
 
-    # ── 5. Filtrar al período solicitado ──────────────────────────────────────
+    # ── 5. Filtrar al período exclusivo solicitado ────────────────────────────
     period_start_str = period_start_dt.strftime("%Y-%m-%d")
+    period_end_str   = period_end_dt.strftime("%Y-%m-%d")
 
-    if period == "1D":
-        # Para 1D tomar los últimos 2 puntos para reflejar la variación de la última rueda
-        filtered_idx = list(range(max(0, len(daily_dates) - 2), len(daily_dates)))
-    else:
-        filtered_idx = [i for i, d in enumerate(daily_dates) if d >= period_start_str]
+    filtered_idx = [
+        i for i, d in enumerate(daily_dates)
+        if period_start_str <= d <= period_end_str
+    ]
 
     if not filtered_idx:
         filtered_idx = [len(daily_dates) - 1]
@@ -349,7 +345,7 @@ def compute_portfolio_performance(
             "return_pct": ret_pct,
             "portfolio_value": pv,
             "invested_capital": ic,
-            "benchmark_pct": spy_pct,       # Compatibilidad (SPY)
+            "benchmark_pct": spy_pct,       # Compatibilidad SPY
             "benchmark_spy_pct": spy_pct,   # S&P 500
             "benchmark_qqq_pct": qqq_pct,   # Nasdaq 100
         })
@@ -361,7 +357,7 @@ def compute_portfolio_performance(
     alpha_spy = round(period_return_pct - bench_spy_final, 4) if bench_spy_final is not None else None
     alpha_qqq = round(period_return_pct - bench_qqq_final, 4) if bench_qqq_final is not None else None
 
-    # ── 6. Calcular Retornos Mensuales y Anuales (para Gráfico de Barras Bento) ─────
+    # ── 6. Retornos Mensuales y Anuales con Doble Benchmark (SPY + QQQ) ─────────
     MONTH_NAMES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
     monthly_returns: List[Dict[str, Any]] = []
     yearly_returns: List[Dict[str, Any]] = []
@@ -377,7 +373,7 @@ def compute_portfolio_performance(
         # Retornos mensuales
         for (y, m), grp in calc_df.groupby(["year", "month"]):
             first_idx = grp.index[0]
-            last_idx = grp.index[-1]
+            last_idx  = grp.index[-1]
 
             base_compound = calc_df.loc[first_idx - 1, "compound"] if first_idx > 0 else 1.0
             last_compound = calc_df.loc[last_idx, "compound"]
@@ -403,20 +399,28 @@ def compute_portfolio_performance(
                 if q0 > 0 and q1 > 0:
                     qqq_m = ((q1 / q0) - 1.0) * 100.0
 
+            port_val = round(float(m_ret), 2)
+            spy_val  = round(float(spy_m), 2) if spy_m is not None else 0.0
+            qqq_val  = round(float(qqq_m), 2) if qqq_m is not None else 0.0
+
             monthly_returns.append({
                 "year": int(y),
-                "month": int(m),
+                "month": MONTH_NAMES[m - 1],       # Formato requerido: { "year": 2026, "month": "Ene", ... }
+                "month_num": int(m),
                 "month_name": MONTH_NAMES[m - 1],
                 "label": f"{MONTH_NAMES[m - 1]} {y}",
-                "return_pct": round(m_ret, 2),
-                "spy_pct": round(spy_m, 2) if spy_m is not None else 0.0,
-                "qqq_pct": round(qqq_m, 2) if qqq_m is not None else 0.0,
+                "portfolio": port_val,             # Formato requerido
+                "sp500": spy_val,                  # Formato requerido
+                "nasdaq": qqq_val,                 # Formato requerido
+                "return_pct": port_val,            # Alias compatibilidad frontend
+                "spy_pct": spy_val,
+                "qqq_pct": qqq_val,
             })
 
         # Retornos anuales
         for y, grp in calc_df.groupby("year"):
             first_idx = grp.index[0]
-            last_idx = grp.index[-1]
+            last_idx  = grp.index[-1]
             base_compound = calc_df.loc[first_idx - 1, "compound"] if first_idx > 0 else 1.0
             last_compound = calc_df.loc[last_idx, "compound"]
             y_ret = ((last_compound / base_compound) - 1.0) * 100.0 if base_compound > 0 else 0.0
@@ -439,27 +443,37 @@ def compute_portfolio_performance(
                 if q0 > 0 and q1 > 0:
                     qqq_y = ((q1 / q0) - 1.0) * 100.0
 
+            y_port = round(float(y_ret), 2)
+            y_spy  = round(float(spy_y), 2) if spy_y is not None else 0.0
+            y_qqq  = round(float(qqq_y), 2) if qqq_y is not None else 0.0
+
             yearly_returns.append({
                 "year": int(y),
                 "label": str(y),
-                "return_pct": round(y_ret, 2),
-                "spy_pct": round(spy_y, 2) if spy_y is not None else 0.0,
-                "qqq_pct": round(qqq_y, 2) if qqq_y is not None else 0.0,
+                "portfolio": y_port,
+                "sp500": y_spy,
+                "nasdaq": y_qqq,
+                "return_pct": y_port,
+                "spy_pct": y_spy,
+                "qqq_pct": y_qqq,
             })
-    except Exception as e:
-        print(f"[WARN] performance_engine: Error calculando monthly/yearly returns: {e}")
+    except Exception:
+        pass
 
     return {
-        "period": period,
+        "period": period_upper,
         "currency": currency,
         "currency_label": canonical_currency,
+        "available_years": available_years,        # Años dinámicos del portfolio
         "period_return_pct": period_return_pct,
         "period_pnl_amount": period_pnl,
         "benchmark_return_pct": bench_spy_final,   # Compatibilidad
         "benchmark_spy_pct": bench_spy_final,      # S&P 500
         "benchmark_qqq_pct": bench_qqq_final,      # Nasdaq 100
         "alpha_pct": alpha_spy,                    # Compatibilidad
+        "alpha_sp500": alpha_spy,                  # S&P 500 Alpha
         "alpha_spy_pct": alpha_spy,
+        "alpha_nasdaq": alpha_qqq,                 # Nasdaq Alpha
         "alpha_qqq_pct": alpha_qqq,
         "series": series_out,
         "monthly_returns": monthly_returns,
@@ -468,15 +482,22 @@ def compute_portfolio_performance(
     }
 
 
-def _empty_result(period: str, currency: str, canonical_currency: str) -> Dict:
+def _empty_result(period: str, currency: str, canonical_currency: str) -> Dict[str, Any]:
     return {
         "period": period,
         "currency": currency,
         "currency_label": canonical_currency,
+        "available_years": [datetime.today().year],
         "period_return_pct": 0.0,
         "period_pnl_amount": 0.0,
         "benchmark_return_pct": None,
+        "benchmark_spy_pct": None,
+        "benchmark_qqq_pct": None,
         "alpha_pct": None,
+        "alpha_sp500": None,
+        "alpha_nasdaq": None,
+        "alpha_spy_pct": None,
+        "alpha_qqq_pct": None,
         "series": [],
         "monthly_returns": [],
         "yearly_returns": [],

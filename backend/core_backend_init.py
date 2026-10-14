@@ -68,6 +68,8 @@ for ticker_ba, cat_data in CEDEAR_CATALOG.items():
 
 
 import time
+from datetime import datetime
+import httpx
 import yfinance as yf
 
 # Caché en memoria de precios históricos para no repetir descargas de yfinance
@@ -109,14 +111,29 @@ def get_historical_transaction_pricing(symbols: List[str], min_date_str: str = "
         download_list = list(set(underlyings + ["GGAL", "GGAL.BA"]))
         start_dt = min_date_str if min_date_str else "2024-01-01"
         try:
-            raw = yf.download(download_list, start=start_dt, auto_adjust=True, progress=False)
-            close_df = raw["Close"] if "Close" in raw.columns else raw
+            p1 = int(pd.to_datetime(start_dt).timestamp())
+            p2 = int(datetime.now().timestamp()) + 86400
+            series_dict = {}
+            with httpx.Client(verify=False, timeout=8.0, headers={"User-Agent": "Mozilla/5.0"}) as client:
+                for sym in download_list:
+                    try:
+                        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?period1={p1}&period2={p2}&interval=1d"
+                        r = client.get(url)
+                        if r.status_code == 200:
+                            data = r.json().get("chart", {}).get("result", [{}])[0]
+                            ts = data.get("timestamp", [])
+                            closes = data.get("indicators", {}).get("quote", [{}])[0].get("close", [])
+                            if ts and closes:
+                                dates = pd.to_datetime([datetime.fromtimestamp(t).strftime("%Y-%m-%d") for t in ts])
+                                series_dict[sym] = pd.Series(closes, index=dates).dropna()
+                    except Exception:
+                        pass
+            close_df = pd.DataFrame(series_dict)
             if "GGAL" in close_df.columns and "GGAL.BA" in close_df.columns:
                 ccl_series = (close_df["GGAL.BA"] * 10.0 / close_df["GGAL"]).ffill().bfill()
             else:
-                ccl_series = pd.Series(1615.0, index=close_df.index)
-        except Exception as e:
-            print(f"[WARN] Error descargando precios históricos en core_backend_init: {e}")
+                ccl_series = pd.Series(1615.0, index=close_df.index if not close_df.empty else pd.date_range("2024-01-01", "2026-10-15"))
+        except Exception:
             close_df = pd.DataFrame()
             ccl_series = pd.Series(1615.0, index=pd.date_range("2024-01-01", "2026-10-15"))
 

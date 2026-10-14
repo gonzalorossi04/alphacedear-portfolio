@@ -30,9 +30,9 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const tabs = [
     { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
-    { id: 'screener', label: 'Ranking de Acciones', icon: BarChart2 },
-    { id: 'deepdive', label: 'Deep Dive 360°', icon: Cpu },
-    { id: 'swing', label: 'Swing Scanner', icon: TrendingUp },
+    { id: 'screener', label: '10 Oportunidades', icon: BarChart2 },
+    { id: 'deepdive', label: '360°', icon: Cpu },
+    { id: 'swing', label: 'Swing', icon: TrendingUp },
   ] as const;
 
   // Consulta React Query para cotizaciones en vivo (SPY, QQQ, Oficial BNA)
@@ -44,56 +44,56 @@ export const Header: React.FC<HeaderProps> = ({
 
   const spy = marketData?.spy || { name: 'SPY', price: 585.20, change_pct: '+0.38%', is_pos: true };
   const qqq = marketData?.qqq || { name: 'QQQ', price: 498.40, change_pct: '+0.52%', is_pos: true };
-  const oficialBnaVal = marketData?.oficial_bna?.venta || dolarOficial || 1020.50;
+  const oficialBnaVal = marketData?.oficial_bna?.venta || dolarOficial || 1535.00;
 
   return (
-    <header className="sticky top-0 z-50 border-b border-white/5 bg-[#000000]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-50 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-md shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
       {/* ── BARRA PRINCIPAL: LOGO + COTIZACIONES COMPACTAS + CONTROLES ── */}
       <div className="flex h-16 items-center justify-between px-4 sm:px-6">
-        {/* Identidad de Marca y Cotizaciones Integradas (Sin subtítulo largo) */}
+        {/* Identidad de Marca y Cotizaciones Integradas */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#00E56A]/15 border border-[#00E56A]/30 text-[#00E56A] font-mono font-bold text-lg shadow-sm">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#0052FF] text-white font-mono font-bold text-lg shadow-sm">
             α
           </div>
           <div className="min-w-0">
-            {/* Título de la Terminal */}
             <div className="flex items-center gap-2">
-              <span className="text-base font-bold tracking-tight text-white whitespace-nowrap">
-                AlphaCEDEAR <span className="text-[#00E56A]">Pro</span>
-              </span>
-              <span className="rounded-md bg-[#141414] border border-white/5 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-[#8E8E93]">
-                TERMINAL
+              <span className="text-base font-extrabold tracking-tight text-[#0F172A] whitespace-nowrap">
+                AlphaCEDEAR <span className="text-[#0052FF]">Pro</span>
               </span>
             </div>
 
-            {/* Nueva Botonera de Cotizaciones (Reubica SPY, QQQ y Oficial BNA en el lugar del subtítulo) */}
+            {/* Cotizaciones en Vivo */}
             <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pt-0.5 text-xs font-mono">
               {/* SPY */}
               <div className="flex items-center gap-1 whitespace-nowrap shrink-0">
-                <span className="text-[#8E8E93] text-[10px] font-medium">SPY:</span>
-                <span className="text-white font-semibold tabular-nums text-[11px]">${spy.price.toFixed(2)}</span>
-                <span className={`text-[10px] font-bold tabular-nums ${spy.is_pos ? 'text-[#00E56A]' : 'text-[#FF3B30]'}`}>
+                <span className="text-[#64748B] text-[10px] font-semibold">SPY:</span>
+                <span className="text-[#0F172A] font-extrabold tabular-nums text-[11px]">${spy.price.toFixed(2)}</span>
+                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-md tabular-nums ${
+                  spy.is_pos ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                }`}>
                   {spy.change_pct}
                 </span>
               </div>
 
-              <span className="text-white/10 text-[10px] shrink-0">•</span>
+              <span className="text-slate-300 text-[10px] shrink-0">•</span>
 
               {/* QQQ */}
               <div className="flex items-center gap-1 whitespace-nowrap shrink-0">
-                <span className="text-[#8E8E93] text-[10px] font-medium">QQQ:</span>
-                <span className="text-white font-semibold tabular-nums text-[11px]">${qqq.price.toFixed(2)}</span>
-                <span className={`text-[10px] font-bold tabular-nums ${qqq.is_pos ? 'text-[#00E56A]' : 'text-[#FF3B30]'}`}>
+                <span className="text-[#64748B] text-[10px] font-semibold">QQQ:</span>
+                <span className="text-[#0F172A] font-extrabold tabular-nums text-[11px]">${qqq.price.toFixed(2)}</span>
+                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-md tabular-nums ${
+                  qqq.is_pos ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                }`}>
                   {qqq.change_pct}
                 </span>
               </div>
 
-              <span className="text-white/10 text-[10px] shrink-0">•</span>
+              <span className="text-slate-300 text-[10px] shrink-0">•</span>
 
               {/* Dólar Oficial Minorista BNA */}
               <div className="flex items-center gap-1 whitespace-nowrap shrink-0">
-                <span className="text-[#8E8E93] text-[10px] font-medium">Oficial BNA:</span>
-                <span className="text-[#00E56A] font-bold tabular-nums text-[11px]">
+                <span className="text-[#64748B] text-[10px] font-semibold">BNA:</span>
+                <span className="text-[#0052FF] font-extrabold tabular-nums text-[11px]">
                   ${oficialBnaVal.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
@@ -104,19 +104,19 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Controles de Estado y Refresh */}
         <div className="flex items-center gap-2.5 shrink-0 pl-2">
           {/* Badge de Estado Backend */}
-          <div className="flex items-center gap-1.5 rounded-2xl border border-white/5 bg-[#141414] px-2.5 py-1 text-xs">
+          <div className="flex items-center gap-1.5 rounded-2xl border border-[#E2E8F0] bg-slate-50 px-2.5 py-1 text-xs">
             {backendOnline ? (
               <>
                 <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#00E56A] opacity-75"></span>
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#00E56A]"></span>
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#059669] opacity-75"></span>
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#059669]"></span>
                 </span>
-                <span className="text-[#8E8E93] text-[10px] font-medium">Online</span>
+                <span className="text-[#059669] text-[10px] font-bold">Online</span>
               </>
             ) : (
               <>
-                <span className="h-2 w-2 rounded-full bg-[#FF3B30]"></span>
-                <span className="text-[#FF3B30] text-[10px] font-medium">Offline</span>
+                <span className="h-2 w-2 rounded-full bg-[#E11D48]"></span>
+                <span className="text-[#E11D48] text-[10px] font-bold">Offline</span>
               </>
             )}
           </div>
@@ -125,7 +125,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={onRefresh}
             disabled={isRefreshing}
-            className="flex items-center gap-1.5 rounded-2xl border border-[#00E56A]/30 bg-[#00E56A]/10 hover:bg-[#00E56A]/20 px-3 py-1.5 text-xs font-semibold text-[#00E56A] transition-all active:scale-95 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-2xl border border-[#0052FF]/20 bg-[#0052FF]/10 hover:bg-[#0052FF]/20 px-3 py-1.5 text-xs font-bold text-[#0052FF] transition-all active:scale-95 disabled:opacity-50"
             title="Recargar cotizaciones y portafolio en tiempo real"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
@@ -135,7 +135,7 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* ── BARRA DE PESTAÑAS ESCRITORIO (SEGMENTED PILL NAV ESTILO COCOS) ── */}
-      <div className="hidden md:flex items-center border-t border-white/5 bg-[#000000] px-4 sm:px-6">
+      <div className="hidden md:flex items-center border-t border-[#E2E8F0] bg-[#FFFFFF] px-4 sm:px-6">
         <nav className="flex space-x-1 sm:space-x-2 py-1.5 overflow-x-auto no-scrollbar">
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -144,13 +144,13 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 rounded-2xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                className={`flex items-center gap-2 rounded-2xl px-4 py-1.5 text-xs transition-all ${
                   isActive
-                    ? 'bg-[#00E56A] text-black shadow-md shadow-[#00E56A]/20 font-bold'
-                    : 'text-[#8E8E93] hover:bg-[#141414] hover:text-white'
+                    ? 'bg-[#0052FF] text-white shadow-sm font-bold'
+                    : 'text-[#64748B] hover:bg-slate-100 hover:text-[#0F172A] font-semibold'
                 }`}
               >
-                <Icon className={`h-4 w-4 ${isActive ? 'text-black' : 'text-[#8E8E93]'}`} />
+                <Icon className="h-3.5 w-3.5" />
                 <span>{tab.label}</span>
               </button>
             );

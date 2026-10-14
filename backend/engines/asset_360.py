@@ -24,7 +24,7 @@ BULLISH_WORDS = {
     "strong", "upgrade", "buy", "outperform", "bullish", "gains", "soars",
     "exceed", "exceeds", "positive", "boost", "raises", "guidance", "raised",
     "top", "tops", "recovery", "breakout", "expands", "higher", "momentum",
-    "opportunity", "demand", "rises", "rebound", "accelerates", "dividend",
+    "opportunity", "demand", "rises", "rebound", "accelerates",
     "innovative", "partnership", "award", "approved", "acquisition", "revenue",
     "record high", "all-time high", "ath"
 }
@@ -438,9 +438,9 @@ def get_asset_360(ba_symbol: str, period: str = "5y", interval: str = "1d") -> D
 
 
 def get_historical_ohlcv(ticker_usd: str, period: str = "6mo", interval: str = "1d") -> List[Dict[str, Any]]:
-    """Descarga velas OHLCV formateadas para TradingView Lightweight Charts."""
+    """Descarga velas OHLCV formateadas para TradingView Lightweight Charts con precios de cierre puros sin dividendos."""
     try:
-        df = yf.download(ticker_usd, period=period, interval=interval, auto_adjust=True, progress=False)
+        df = yf.download(ticker_usd, period=period, interval=interval, auto_adjust=False, progress=False)
         if df is None or df.empty:
             return []
         if isinstance(df.columns, pd.MultiIndex):

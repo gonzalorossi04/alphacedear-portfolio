@@ -1,6 +1,6 @@
 // src/components/PinGate.tsx
 import React, { useState, useEffect, useCallback } from 'react';
-import { Lock, Delete, ShieldCheck } from 'lucide-react';
+import { Lock, Delete } from 'lucide-react';
 
 interface PinGateProps {
   children: React.ReactNode;
@@ -53,7 +53,6 @@ export const PinGate: React.FC<PinGateProps> = ({ children }) => {
     setPin((prev) => prev.slice(0, -1));
   }, []);
 
-  // Keyboard support for desktop / mobile soft keyboards
   useEffect(() => {
     if (isUnlocked) return;
 
@@ -76,30 +75,23 @@ export const PinGate: React.FC<PinGateProps> = ({ children }) => {
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#000000] text-white p-4 select-none">
-      {/* Background glow effects */}
-      <div className="absolute top-1/4 -left-20 w-80 h-80 bg-[#00E56A]/10 rounded-full blur-[100px] pointer-events-none" />
-      <div className="absolute bottom-1/4 -right-20 w-80 h-80 bg-[#00E56A]/5 rounded-full blur-[100px] pointer-events-none" />
-
-      <div className="w-full max-w-sm flex flex-col items-center relative z-10">
-        {/* Brand Icon & Title */}
-        <div className="w-16 h-16 rounded-3xl bg-gradient-to-tr from-[#00E56A] to-[#00E56A]/40 p-[1px] shadow-lg shadow-[#00E56A]/20 mb-5">
-          <div className="w-full h-full bg-[#141414] rounded-3xl flex items-center justify-center">
-            <Lock className="w-7 h-7 text-[#00E56A]" />
-          </div>
+    <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#F4F6F9] text-[#0F172A] p-4 select-none">
+      <div className="w-full max-w-sm flex flex-col items-center bg-white border border-[#E2E8F0] p-8 rounded-3xl shadow-[0_4px_20px_-4px_rgba(15,23,42,0.06)] relative z-10">
+        <div className="w-14 h-14 rounded-2xl bg-[#0052FF]/10 border border-[#0052FF]/20 flex items-center justify-center mb-4">
+          <Lock className="w-6 h-6 text-[#0052FF]" />
         </div>
 
-        <h1 className="text-xl font-bold tracking-tight text-white mb-1">
-          Portfolio Terminal
+        <h1 className="text-xl font-extrabold tracking-tight text-[#0F172A] mb-1">
+          Portfolio
         </h1>
-        <p className="text-xs text-[#8E8E93] mb-8 font-medium">
-          Ingresá el PIN de 6 dígitos para acceder
+        <p className="text-xs text-[#64748B] mb-6 font-medium">
+          PIN de Acceso
         </p>
 
         {/* PIN Dots Display */}
         <div
           className={`flex items-center gap-3 mb-8 transition-transform ${
-            shake ? 'animate-bounce text-[#FF3B30]' : ''
+            shake ? 'animate-shake' : ''
           }`}
         >
           {[0, 1, 2, 3, 4, 5].map((idx) => {
@@ -108,64 +100,41 @@ export const PinGate: React.FC<PinGateProps> = ({ children }) => {
               <div
                 key={idx}
                 className={`w-3.5 h-3.5 rounded-full transition-all duration-200 ${
-                  filled
-                    ? error
-                      ? 'bg-[#FF3B30] shadow-md shadow-[#FF3B30]/50 scale-110'
-                      : 'bg-[#00E56A] shadow-md shadow-[#00E56A]/50 scale-110'
-                    : error
-                    ? 'border border-[#FF3B30]/50 bg-[#FF3B30]/10'
-                    : 'border border-white/20 bg-white/5'
+                  error
+                    ? 'bg-[#E11D48] scale-110 shadow-sm shadow-[#E11D48]/30'
+                    : filled
+                    ? 'bg-[#0052FF] scale-110 shadow-sm shadow-[#0052FF]/30'
+                    : 'bg-slate-200'
                 }`}
               />
             );
           })}
         </div>
 
-        {error && (
-          <p className="text-xs font-semibold text-[#FF3B30] mb-4 animate-fade-in">
-            PIN incorrecto. Reintentá.
-          </p>
-        )}
-
-        {/* Numpad */}
-        <div className="grid grid-cols-3 gap-3 w-full px-4 mb-4">
+        {/* Keypad */}
+        <div className="grid grid-cols-3 gap-3 w-full max-w-[260px]">
           {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
             <button
               key={num}
-              type="button"
-              onClick={() => handleKeyPress(String(num))}
-              className="h-14 rounded-2xl bg-[#141414] border border-white/5 hover:bg-white/[0.08] active:scale-95 active:bg-[#00E56A]/20 text-xl font-semibold text-white transition-all flex items-center justify-center touch-manipulation focus:outline-none shadow-sm"
+              onClick={() => handleKeyPress(num.toString())}
+              className="h-14 rounded-2xl border border-[#E2E8F0] bg-slate-50/70 hover:bg-slate-100/90 active:scale-95 text-lg font-bold text-[#0F172A] font-mono transition-all flex items-center justify-center shadow-sm"
             >
               {num}
             </button>
           ))}
+          <div className="h-14" />
           <button
-            type="button"
-            onClick={() => setPin('')}
-            className="h-14 rounded-2xl bg-[#141414]/50 border border-white/5 hover:bg-white/[0.06] active:scale-95 text-xs font-medium text-[#8E8E93] transition-all flex items-center justify-center touch-manipulation focus:outline-none uppercase tracking-wider"
-          >
-            Limpiar
-          </button>
-          <button
-            type="button"
             onClick={() => handleKeyPress('0')}
-            className="h-14 rounded-2xl bg-[#141414] border border-white/5 hover:bg-white/[0.08] active:scale-95 active:bg-[#00E56A]/20 text-xl font-semibold text-white transition-all flex items-center justify-center touch-manipulation focus:outline-none shadow-sm"
+            className="h-14 rounded-2xl border border-[#E2E8F0] bg-slate-50/70 hover:bg-slate-100/90 active:scale-95 text-lg font-bold text-[#0F172A] font-mono transition-all flex items-center justify-center shadow-sm"
           >
             0
           </button>
           <button
-            type="button"
             onClick={handleDelete}
-            className="h-14 rounded-2xl bg-[#141414]/50 border border-white/5 hover:bg-white/[0.06] active:scale-95 text-[#8E8E93] transition-all flex items-center justify-center touch-manipulation focus:outline-none"
-            aria-label="Borrar"
+            className="h-14 rounded-2xl border border-[#E2E8F0] bg-slate-50/70 hover:bg-slate-100/90 active:scale-95 text-[#64748B] hover:text-[#0F172A] transition-all flex items-center justify-center shadow-sm"
           >
-            <Delete className="w-5 h-5 text-[#8E8E93]" />
+            <Delete className="w-5 h-5" />
           </button>
-        </div>
-
-        <div className="flex items-center gap-1.5 text-[11px] text-[#8E8E93] font-medium">
-          <ShieldCheck className="w-3.5 h-3.5 text-[#00E56A]" />
-          <span>Acceso seguro cifrado y local</span>
         </div>
       </div>
     </div>

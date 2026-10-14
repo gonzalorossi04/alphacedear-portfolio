@@ -63,10 +63,10 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
           symbol: cleanSymbol,
           interval: 'D',
           timezone: 'America/Argentina/Buenos_Aires',
-          theme: 'dark',
+          theme: 'light',
           style: '1',
           locale: 'es',
-          toolbar_bg: '#1E222D',
+          toolbar_bg: '#FFFFFF',
           enable_publishing: false,
           allow_symbol_change: true,
           hide_side_toolbar: false,      // BARRA LATERAL IZQUIERDA DE DIBUJO HABILITADA
@@ -100,30 +100,30 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
       width: lightweightContainerRef.current.clientWidth,
       height: height,
       layout: {
-        background: { color: '#131722' },
-        textColor: '#D1D4DC',
+        background: { color: '#FFFFFF' },
+        textColor: '#64748B',
         fontSize: 12,
         fontFamily: 'Inter, sans-serif',
       },
       grid: {
-        vertLines: { color: '#2A2E39' },
-        horzLines: { color: '#2A2E39' },
+        vertLines: { color: '#F1F5F9' },
+        horzLines: { color: '#F1F5F9' },
       },
       rightPriceScale: {
-        borderColor: '#2A2E39',
+        borderColor: '#E2E8F0',
       },
       timeScale: {
-        borderColor: '#2A2E39',
+        borderColor: '#E2E8F0',
         timeVisible: true,
       },
     });
 
     const candleSeries = chart.addCandlestickSeries({
-      upColor: '#089981',
-      downColor: '#F23645',
+      upColor: '#059669',
+      downColor: '#E11D48',
       borderVisible: false,
-      wickUpColor: '#089981',
-      wickDownColor: '#F23645',
+      wickUpColor: '#059669',
+      wickDownColor: '#E11D48',
     });
 
     candleSeries.setData(
@@ -154,29 +154,26 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
   }, [useWidget, candles, height]);
 
   return (
-    <div className="relative w-full rounded-xl border border-[#2A2E39] bg-[#1E222D] overflow-hidden shadow-sm">
+    <div className="relative w-full rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
       {/* Barra de cabecera con control de modo */}
-      <div className="flex items-center justify-between border-b border-[#2A2E39] px-4 py-2.5 bg-[#131722]/80">
+      <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 bg-[#F8FAFC]">
         <div className="flex items-center gap-2">
-          <BarChart2 className="h-4 w-4 text-[#2962FF]" />
-          <span className="text-xs font-bold text-white uppercase tracking-wider">
-            {cleanSymbol} • Gráfico Interactivo TradingView
-          </span>
-          <span className="text-[10px] text-[#787B86] border border-[#2A2E39] px-1.5 py-0.5 rounded">
-            Herramientas de dibujo + 1D/1S + 5 Años
+          <BarChart2 className="h-4 w-4 text-[#0052FF]" />
+          <span className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
+            {cleanSymbol}
           </span>
         </div>
 
         <button
           onClick={() => setUseWidget(!useWidget)}
-          className="text-[11px] font-semibold text-[#787B86] hover:text-[#2962FF] transition-colors"
+          className="text-xs font-semibold text-[#64748B] hover:text-[#0052FF] transition-colors"
         >
-          {useWidget ? 'Cambiar a Gráfico Local (yfinance)' : 'Cambiar a TradingView Avanzado'}
+          {useWidget ? 'Gráfico Local (yfinance)' : 'TradingView Oficial'}
         </button>
       </div>
 
       {/* Contenedor del gráfico */}
-      <div style={{ height: `${height}px` }} className="w-full relative bg-[#131722]">
+      <div style={{ height: `${height}px` }} className="w-full relative bg-white">
         {useWidget ? (
           <div id={containerId} style={{ height: '100%', width: '100%' }} />
         ) : (

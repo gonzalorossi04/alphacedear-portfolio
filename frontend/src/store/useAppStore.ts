@@ -1,11 +1,11 @@
 // src/store/useAppStore.ts
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
 
 export type TabType = 'portfolio' | 'screener' | 'deepdive' | 'swing';
 export type CurrencyType = 'ARS' | 'USD';
-export type Timeframe = '1D' | '1M' | '6M' | 'YTD' | '1Y' | 'ALL';
-export type RendimientoView = 'Todo' | '2026' | '2025' | '2024' | 'year';
+export type Timeframe = 'YTD' | 'ALL' | 'CUSTOM';
+export type RendimientoView = string;
 export type CompareMode = 'solo' | 'spy' | 'qqq' | 'todos';
 
 interface AppState {
@@ -22,6 +22,11 @@ interface AppState {
   // Gráficos y Métricas de Rendimiento
   timeframe: Timeframe;
   setTimeframe: (timeframe: Timeframe) => void;
+  customStartDate?: string;
+  setCustomStartDate: (date?: string) => void;
+  customEndDate?: string;
+  setCustomEndDate: (date?: string) => void;
+
   rendimientoView: RendimientoView;
   setRendimientoView: (view: RendimientoView) => void;
   compareMode: CompareMode;
@@ -35,7 +40,6 @@ interface AppState {
 export const useAppStore = create<AppState>()(
   persist(
     (set) => ({
-      // Valores por defecto
       activeTab: 'portfolio',
       setActiveTab: (activeTab) => set({ activeTab }),
 
@@ -47,6 +51,10 @@ export const useAppStore = create<AppState>()(
 
       timeframe: 'YTD',
       setTimeframe: (timeframe) => set({ timeframe }),
+      customStartDate: '',
+      setCustomStartDate: (customStartDate) => set({ customStartDate }),
+      customEndDate: '',
+      setCustomEndDate: (customEndDate) => set({ customEndDate }),
 
       rendimientoView: 'Todo',
       setRendimientoView: (rendimientoView) => set({ rendimientoView }),
@@ -58,8 +66,7 @@ export const useAppStore = create<AppState>()(
       setSelectedTicker: (selectedTicker) => set({ selectedTicker }),
     }),
     {
-      name: 'alphacedear-app-store',
-      storage: createJSONStorage(() => localStorage),
+      name: 'alphacedear_app_store_v3',
     }
   )
 );

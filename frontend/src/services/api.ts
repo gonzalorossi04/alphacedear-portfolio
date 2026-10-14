@@ -71,9 +71,13 @@ export async function fetchPerformance(
   portfolioId = 'portfolio_1',
   period = 'YTD',
   currency = 'ARS',
-  refresh = false
+  refresh = false,
+  startDate?: string,
+  endDate?: string
 ): Promise<PerformanceResponse> {
-  const url = `${API_BASE}/portfolio/performance?portfolio_id=${encodeURIComponent(portfolioId)}&period=${encodeURIComponent(period)}&currency=${encodeURIComponent(currency)}${refresh ? '&refresh=true' : ''}`;
+  let url = `${API_BASE}/portfolio/performance?portfolio_id=${encodeURIComponent(portfolioId)}&period=${encodeURIComponent(period)}&currency=${encodeURIComponent(currency)}${refresh ? '&refresh=true' : ''}`;
+  if (startDate) url += `&start_date=${encodeURIComponent(startDate)}`;
+  if (endDate) url += `&end_date=${encodeURIComponent(endDate)}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
   return res.json();

@@ -92,6 +92,7 @@ export interface ClosedPosition {
   asset_type: string;
   sector: string;
   realized_pnl_ars: number;
+  realized_pnl_usd?: number;
   realized_pnl_usd_ccl?: number;
 }
 
@@ -148,10 +149,14 @@ export interface PerformancePoint {
 
 export interface MonthlyReturnItem {
   year: number;
-  month: number;
-  month_name: string;
+  month: number | string;
+  month_num?: number;
+  month_name?: string;
   label: string;
   return_pct: number;
+  portfolio?: number;
+  sp500?: number;
+  nasdaq?: number;
   spy_pct?: number;
   qqq_pct?: number;
 }
@@ -160,6 +165,9 @@ export interface YearlyReturnItem {
   year: number;
   label: string;
   return_pct: number;
+  portfolio?: number;
+  sp500?: number;
+  nasdaq?: number;
   spy_pct?: number;
   qqq_pct?: number;
 }
@@ -168,12 +176,15 @@ export interface PerformanceResponse {
   period: string;
   currency: string;
   currency_label?: string;
+  available_years?: number[];
   period_return_pct: number;
   period_pnl_amount: number;
   benchmark_return_pct?: number | null;
   benchmark_spy_pct?: number | null;
   benchmark_qqq_pct?: number | null;
   alpha_pct?: number | null;
+  alpha_sp500?: number | null;
+  alpha_nasdaq?: number | null;
   alpha_spy_pct?: number | null;
   alpha_qqq_pct?: number | null;
   series: PerformancePoint[];
@@ -195,21 +206,26 @@ export interface ScreenerAsset {
   math_intrinsic?: number;
   composite_fair_value?: number;
   upside_pct: number;
-  margin_of_safety_pct: number;
-  drawdown_52w_pct: number;
+  margin_of_safety_pct?: number;
+  drawdown_52w_pct?: number;
   valuation_status: string;
-  ccl_spread_pct: number;
-  cedear_arbitrage_status: string;
+  ccl_spread_pct?: number;
+  cedear_arbitrage_status?: string;
   hybrid_score: number;
-  fundamental_pts: number;
-  technical_pts: number;
+  opportunity_score?: number;
+  rsi?: number;
+  dist_sma200_pct?: number;
+  dist_sma50_pct?: number;
+  fundamental_pts?: number;
+  technical_pts?: number;
   signal: string;
-  superinvestors: string[];
+  superinvestors?: string[];
 }
 
 export interface ScreenerResponse {
   total_assets: number;
   median_ccl: number;
+  top_10?: ScreenerAsset[];
   top_20?: ScreenerAsset[];
   assets: ScreenerAsset[];
   updated_at: string;

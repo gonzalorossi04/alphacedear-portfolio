@@ -5,13 +5,13 @@ import {
   Building2, 
   Users, 
   Newspaper, 
-  ExternalLink, 
-  Sparkles,
-  ArrowUpRight
+  ExternalLink
 } from 'lucide-react';
 import { Asset360Response } from '../../types';
 import { fetchAsset360 } from '../../services/api';
 import { TradingViewChart } from '../common/TradingViewChart';
+import { StockLogo } from '../common/StockLogo';
+import { LoadingSpinner } from '../common/LoadingSpinner';
 
 interface DeepDiveTabProps {
   initialTicker: string;
@@ -68,21 +68,18 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   };
 
   if (loading) {
-    return (
-      <div className="flex h-96 flex-col items-center justify-center gap-3 font-mono text-[#64748B]">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#2962FF] border-t-transparent" />
-        <span className="text-sm">Analizando inteligencia 360° para {selectedTicker}...</span>
-      </div>
-    );
+    return <LoadingSpinner />;
   }
 
   if (error || !data) {
     return (
-      <div className="flex h-96 flex-col items-center justify-center gap-4 text-center font-mono">
-        <div className="text-[#FF3B30] text-sm">❌ {error || 'No se encontraron datos'}</div>
+      <div className="flex h-96 flex-col items-center justify-center gap-4 text-center">
+        <div className="text-[#E11D48] text-sm font-bold">
+          {error || 'No se encontraron datos'}
+        </div>
         <button
           onClick={() => handleTickerChange('NVDA')}
-          className="rounded-2xl border border-white/5 bg-[#141414] px-4 py-2 text-xs text-white hover:bg-white/5"
+          className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-bold text-[#0F172A] hover:bg-[#F8FAFC] shadow-sm transition-all"
         >
           Volver a NVDA
         </button>
@@ -91,45 +88,42 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   }
 
   const { company_name, sector, valuation, score, earnings, smart_money, news, chart_candles } = data;
-  const initials = data.usd_ticker.slice(0, 2);
 
   return (
-    <div className="space-y-6 p-4 sm:p-6 text-white bg-[#000000]">
-      {/* ── SELECTOR UNIVERSAL DE ACTIVO Y ENCABEZADO BENTO ── */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#141414] border border-white/5 p-4 sm:p-5 rounded-3xl shadow-sm">
+    <div className="space-y-6">
+      {/* ── SELECTOR UNIVERSAL DE ACTIVO Y ENCABEZADO COCOS LIGHT ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-[#E2E8F0] p-4 sm:p-5 rounded-2xl shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
         <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#00E56A]/10 border border-[#00E56A]/20 text-[#00E56A] font-mono font-bold text-xl shadow-inner">
-            {initials}
-          </div>
+          <StockLogo ticker={data.usd_ticker} size="lg" />
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-xl font-bold text-white tracking-tight">{data.usd_ticker}</h2>
-              <span className="text-xs text-[#8E8E93] border border-white/10 px-2 py-0.5 rounded-lg font-mono">
-                CEDEAR: {data.ba_symbol}
+              <h2 className="text-xl font-extrabold text-[#0F172A] tracking-tight">{data.usd_ticker}</h2>
+              <span className="text-xs text-[#64748B] bg-[#F1F5F9] px-2 py-0.5 rounded-lg font-bold">
+                {data.ba_symbol}
               </span>
             </div>
-            <p className="text-xs text-[#8E8E93]">{company_name} • {sector}</p>
+            <p className="text-xs text-[#64748B] font-medium">{company_name} • {sector}</p>
           </div>
         </div>
 
         {/* Buscador Universal + Dropdown rápido */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
             <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#8E8E93]" />
+              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#94A3B8]" />
               <input
                 type="text"
-                placeholder="Buscar (ej. AAPL, PBR, GGAL)..."
+                placeholder="Buscar (ej. AAPL, PBR)..."
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                className="w-48 rounded-2xl border border-white/10 bg-[#0A0A0A] pl-8 pr-3 py-1.5 text-xs text-white placeholder-[#8E8E93] focus:border-[#00E56A] focus:outline-none font-mono"
+                className="w-44 sm:w-48 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-3 py-1.5 text-xs text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all"
               />
             </div>
             <button
               type="submit"
-              className="rounded-2xl bg-[#00E56A] hover:bg-[#00E56A]/90 px-3.5 py-1.5 text-xs font-bold text-black transition-all shadow-md shadow-[#00E56A]/20"
+              className="rounded-xl bg-[#0052FF] hover:bg-[#0042D0] px-3.5 py-1.5 text-xs font-bold text-white transition-all shadow-sm"
             >
-              Cargar
+              Buscar
             </button>
           </form>
 
@@ -137,7 +131,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <select
             value={selectedTicker}
             onChange={(e) => handleTickerChange(e.target.value)}
-            className="rounded-2xl border border-white/10 bg-[#0A0A0A] px-3 py-1.5 text-xs font-semibold text-white focus:border-[#00E56A] focus:outline-none"
+            className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-bold text-[#0F172A] focus:border-[#0052FF] focus:outline-none"
           >
             {availableTickers.map((t) => (
               <option key={t.ticker_usd} value={t.ticker_usd}>
@@ -148,119 +142,123 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         </div>
       </div>
 
-      {/* ── GRÁFICO OFICIAL AVANZADO TRADINGVIEW CON DIBUJO Y 5 AÑOS ── */}
-      <div className="rounded-3xl border border-white/5 bg-[#141414] overflow-hidden shadow-sm">
-        <TradingViewChart
-          candles={chart_candles}
-          ticker={data.usd_ticker}
-          height={500}
-        />
-      </div>
-
-      {/* ── KPI GRID: VALUACIÓN Y SCORE 50/50 ── */}
+      {/* ── KPI GRID: VALUACIÓN Y SCORE ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Precio y Fair Value */}
-        <div className="rounded-3xl border border-white/5 bg-[#141414] p-5 shadow-sm flex flex-col justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-[#8E8E93]">Precio USA vs. Fair Value</span>
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">Precio USA vs Fair Value</span>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-bold tracking-tighter text-white tabular-nums">${(valuation?.current_price_usd ?? 0).toFixed(2)}</span>
-            <span className="text-xs text-[#8E8E93]">USD</span>
+            <span className="text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+              ${(valuation?.current_price_usd ?? 0).toFixed(2)}
+            </span>
+            <span className="text-xs font-semibold text-[#64748B]">USD</span>
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-xs tabular-nums">
-            <span className="text-[#8E8E93]">Fair Value:</span>
-            <span className="font-bold text-white">${typeof valuation?.composite_fair_value_usd === 'number' ? valuation.composite_fair_value_usd.toFixed(2) : '—'}</span>
-            <span className={`text-[10px] font-bold ${(valuation?.upside_potential_pct ?? 0) >= 0 ? 'text-[#00E56A]' : 'text-[#FF3B30]'}`}>
+            <span className="text-[#64748B]">Fair Value:</span>
+            <span className="font-bold text-[#0F172A]">
+              ${typeof valuation?.composite_fair_value_usd === 'number' ? valuation.composite_fair_value_usd.toFixed(2) : '—'}
+            </span>
+            <span className={`text-[10px] font-extrabold ${
+              (valuation?.upside_potential_pct ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+            }`}>
               ({(valuation?.upside_potential_pct ?? 0) >= 0 ? '+' : ''}{(valuation?.upside_potential_pct ?? 0).toFixed(1)}%)
             </span>
           </div>
         </div>
 
         {/* Estado de Valuación */}
-        <div className="rounded-3xl border border-white/5 bg-[#141414] p-5 shadow-sm flex flex-col justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-[#8E8E93]">Diagnóstico de Valuación</span>
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">Diagnóstico Valuación</span>
           <div className="mt-2">
-            <span className={`inline-block rounded-lg px-2.5 py-1 text-xs font-bold ${
+            <span className={`inline-block rounded-lg px-2.5 py-1 text-xs font-extrabold ${
               valuation?.valuation_status === 'SUBVALUADO'
-                ? 'bg-[#00E56A]/15 text-[#00E56A] border border-[#00E56A]/30'
+                ? 'bg-[#ECFDF5] text-[#059669]'
                 : valuation?.valuation_status === 'SOBREVALUADO'
-                ? 'bg-[#FF3B30]/15 text-[#FF3B30] border border-[#FF3B30]/30'
-                : 'bg-white/5 text-[#8E8E93] border border-white/10'
+                ? 'bg-[#FFF1F2] text-[#E11D48]'
+                : 'bg-[#F1F5F9] text-[#64748B]'
             }`}>
-              {valuation?.valuation_status || 'EN PRECIO JUSTO'}
+              {valuation?.valuation_status || 'PRECIO JUSTO'}
             </span>
           </div>
-          <span className="text-[11px] text-[#8E8E93] block mt-2 tabular-nums">
-            Margen de Seguridad: {(valuation?.margin_of_safety_pct ?? 0).toFixed(1)}%
+          <span className="text-xs font-semibold text-[#64748B] block mt-2 tabular-nums">
+            Margen: {(valuation?.margin_of_safety_pct ?? 0).toFixed(1)}%
           </span>
         </div>
 
-        {/* Score Cuantitativo 50/50 */}
-        <div className="rounded-3xl border border-white/5 bg-[#141414] p-5 shadow-sm flex flex-col justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-[#8E8E93]">Score Cuantitativo 50/50</span>
+        {/* Score Cuantitativo */}
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">Score de Oportunidad</span>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className={`text-3xl font-bold tracking-tighter tabular-nums ${
-              (score?.hybrid_score ?? 0) >= 80 ? 'text-[#00E56A]' :
-              (score?.hybrid_score ?? 0) >= 65 ? 'text-[#00E56A]/80' :
-              (score?.hybrid_score ?? 0) >= 45 ? 'text-[#8E8E93]' : 'text-[#FF3B30]'
-            }`}>
+            <span className="text-3xl font-extrabold tracking-tight tabular-nums text-[#0052FF]">
               {(score?.hybrid_score ?? 0).toFixed(0)}/100
             </span>
-            <span className="text-xs font-bold text-[#8E8E93]">{score?.signal || 'NEUTRAL'}</span>
+            <span className="text-xs font-bold text-[#64748B]">{score?.signal || 'NEUTRAL'}</span>
           </div>
-          <span className="text-[11px] text-[#8E8E93] block mt-2 tabular-nums">
-            Fundamental: {score?.fundamental_pts ?? 0}/50 • Técnico: {score?.technical_pts ?? 0}/50
+          <span className="text-xs font-semibold text-[#64748B] block mt-2 tabular-nums">
+            F: {score?.fundamental_pts ?? 0}/50 • T: {score?.technical_pts ?? 0}/50
           </span>
         </div>
 
-        {/* Drawdown y Consenso */}
-        <div className="rounded-3xl border border-white/5 bg-[#141414] p-5 shadow-sm flex flex-col justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-[#8E8E93]">Máximo 52 Semanas</span>
-          <div className="mt-2 text-3xl font-bold tracking-tighter text-white tabular-nums">
+        {/* Máximo 52 Semanas */}
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">Máximo 52 Semanas</span>
+          <div className="mt-2 text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {(valuation?.drawdown_52w_pct ?? 0).toFixed(1)}%
           </div>
-          <span className="text-[11px] text-[#8E8E93] block mt-2">
-            Distancia respecto a máximos anuales
+          <span className="text-xs font-semibold text-[#64748B] block mt-2">
+            Distancia a pico anual
           </span>
         </div>
       </div>
 
-      {/* ── BALANCES, GUIDANCE Y SMART MONEY ── */}
+      {/* ── GRÁFICO INTERACTIVO TRADINGVIEW ── */}
+      <TradingViewChart
+        candles={chart_candles}
+        ticker={data.usd_ticker}
+        height={480}
+      />
+
+      {/* ── BALANCES & SMART MONEY ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Balances & Earnings */}
-        <div className="rounded-3xl border border-white/5 bg-[#141414] p-5 shadow-sm space-y-4">
-          <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <Building2 className="h-4 w-4 text-[#00E56A]" />
-            Reportes Trimestrales (Últimos 4 Trimestres)
-          </h3>
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-[#0052FF]" />
+            <h3 className="text-sm font-extrabold text-[#0F172A]">
+              Reportes Trimestrales (Últimos 4 Trimestres)
+            </h3>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#181818] text-[#8E8E93] text-[10px] uppercase rounded-xl">
+              <thead className="bg-[#F8FAFC] text-[#64748B] text-[10px] uppercase font-semibold border-b border-[#E2E8F0]">
                 <tr>
                   <th className="py-2.5 px-3">Trimestre</th>
-                  <th className="py-2.5 px-3">EPS Estimado</th>
+                  <th className="py-2.5 px-3">EPS Est.</th>
                   <th className="py-2.5 px-3">EPS Real</th>
                   <th className="py-2.5 px-3">Sorpresa</th>
                   <th className="py-2.5 px-3">Resultado</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5">
+              <tbody className="divide-y divide-[#F1F5F9]">
                 {earnings.last_4_quarters.map((q, idx) => (
-                  <tr key={idx} className="hover:bg-white/[0.03]">
-                    <td className="py-2.5 px-3 font-semibold text-white">{q.quarter}</td>
-                    <td className="py-2.5 px-3 text-[#8E8E93] tabular-nums">{q.eps_estimate ?? '—'}</td>
-                    <td className="py-2.5 px-3 font-medium text-white tabular-nums">{q.eps_actual ?? '—'}</td>
-                    <td className="py-2.5 px-3 tabular-nums">
+                  <tr key={idx} className="hover:bg-[#F8FAFC] transition-colors">
+                    <td className="py-2.5 px-3 font-bold text-[#0F172A]">{q.quarter}</td>
+                    <td className="py-2.5 px-3 text-[#64748B] tabular-nums">{q.eps_estimate ?? '—'}</td>
+                    <td className="py-2.5 px-3 font-semibold text-[#0F172A] tabular-nums">{q.eps_actual ?? '—'}</td>
+                    <td className="py-2.5 px-3 tabular-nums font-bold">
                       {q.surprise_pct !== null && q.surprise_pct !== undefined ? (
-                        <span className={`font-bold ${q.surprise_pct >= 0 ? 'text-[#00E56A]' : 'text-[#FF3B30]'}`}>
+                        <span className={q.surprise_pct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
                           {q.surprise_pct >= 0 ? '+' : ''}{q.surprise_pct.toFixed(1)}%
                         </span>
                       ) : '—'}
                     </td>
                     <td className="py-2.5 px-3">
-                      <span className={`inline-block rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
-                        q.beat_miss === 'BEAT' ? 'bg-[#00E56A]/15 text-[#00E56A]' :
-                        q.beat_miss === 'MISS' ? 'bg-[#FF3B30]/15 text-[#FF3B30]' :
-                        'bg-white/5 text-[#8E8E93]'
+                      <span className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
+                        q.beat_miss === 'BEAT'
+                          ? 'bg-[#ECFDF5] text-[#059669]'
+                          : q.beat_miss === 'MISS'
+                          ? 'bg-[#FFF1F2] text-[#E11D48]'
+                          : 'bg-[#F1F5F9] text-[#64748B]'
                       }`}>
                         {q.beat_miss}
                       </span>
@@ -273,34 +271,36 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         </div>
 
         {/* Smart Money & Superinversores */}
-        <div className="rounded-3xl border border-white/5 bg-[#141414] p-5 shadow-sm space-y-4">
-          <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <Users className="h-4 w-4 text-[#00E56A]" />
-            Smart Money & Grandes Fondos (13F)
-          </h3>
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+          <div className="flex items-center gap-2">
+            <Users className="h-4 w-4 text-[#0052FF]" />
+            <h3 className="text-sm font-extrabold text-[#0F172A]">
+              Smart Money & Fondos 13F
+            </h3>
+          </div>
           <div className="space-y-3">
             <div>
-              <span className="text-xs text-[#8E8E93]">Superinversores Posicionados:</span>
-              <div className="mt-1 flex flex-wrap gap-1.5">
+              <span className="text-xs font-semibold text-[#64748B]">Superinversores Posicionados:</span>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {(smart_money?.superinvestors_13f ?? []).length > 0 ? (
                   (smart_money?.superinvestors_13f ?? []).map((inv, idx) => (
-                    <span key={idx} className="rounded-lg border border-white/10 bg-[#0A0A0A] px-2 py-1 text-xs font-semibold text-white">
+                    <span key={idx} className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-xs font-bold text-[#0F172A]">
                       ★ {inv}
                     </span>
                   ))
                 ) : (
-                  <span className="text-xs text-[#8E8E93] italic">Sin superinversores clave registrados en este activo</span>
+                  <span className="text-xs text-[#94A3B8]">Sin superinversores clave registrados</span>
                 )}
               </div>
             </div>
 
-            <div className="pt-2 border-t border-white/5">
-              <span className="text-xs text-[#8E8E93]">Top 5 Fondos Institucionales:</span>
-              <div className="mt-1 space-y-1.5">
+            <div className="pt-2 border-t border-[#F1F5F9]">
+              <span className="text-xs font-semibold text-[#64748B]">Top Fondos Institucionales:</span>
+              <div className="mt-1.5 space-y-1.5">
                 {(smart_money?.top10_funds ?? []).slice(0, 5).map((fund, idx) => (
-                  <div key={idx} className="flex items-center justify-between text-xs py-1.5 px-3 rounded-xl bg-[#0A0A0A]">
-                    <span className="font-medium text-white truncate max-w-[200px]">{fund.holder}</span>
-                    <span className="font-bold text-[#8E8E93] tabular-nums">{(fund.pct_out ?? 0).toFixed(2)}% capital</span>
+                  <div key={idx} className="flex items-center justify-between text-xs py-1.5 px-3 rounded-xl bg-[#F8FAFC]">
+                    <span className="font-semibold text-[#0F172A] truncate max-w-[200px]">{fund.holder}</span>
+                    <span className="font-bold text-[#64748B] tabular-nums">{(fund.pct_out ?? 0).toFixed(2)}%</span>
                   </div>
                 ))}
               </div>
@@ -310,16 +310,18 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
       </div>
 
       {/* ── NOTICIAS CON SENTIMIENTO ── */}
-      <div className="rounded-3xl border border-white/5 bg-[#141414] p-5 shadow-sm space-y-4">
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <Newspaper className="h-4 w-4 text-[#00E56A]" />
-            Flujo de Noticias y Análisis de Sentimiento
-          </h3>
-          <span className={`rounded-lg px-2.5 py-0.5 text-xs font-bold ${
-            news?.sentiment_summary?.flow === 'ALCISTA' ? 'bg-[#00E56A]/15 text-[#00E56A] border border-[#00E56A]/30' :
-            news?.sentiment_summary?.flow === 'BAJISTA' ? 'bg-[#FF3B30]/15 text-[#FF3B30] border border-[#FF3B30]/30' :
-            'bg-white/5 text-[#8E8E93]'
+          <div className="flex items-center gap-2">
+            <Newspaper className="h-4 w-4 text-[#0052FF]" />
+            <h3 className="text-sm font-extrabold text-[#0F172A]">
+              Flujo de Noticias y Sentimiento
+            </h3>
+          </div>
+          <span className={`rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
+            news?.sentiment_summary?.flow === 'ALCISTA' ? 'bg-[#ECFDF5] text-[#059669]' :
+            news?.sentiment_summary?.flow === 'BAJISTA' ? 'bg-[#FFF1F2] text-[#E11D48]' :
+            'bg-[#F1F5F9] text-[#64748B]'
           }`}>
             Flujo: {news?.sentiment_summary?.flow || 'NEUTRAL'}
           </span>
@@ -327,29 +329,29 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {(news?.articles ?? []).map((item, idx) => (
-            <div key={idx} className="rounded-2xl border border-white/5 bg-[#0A0A0A] p-4 flex flex-col justify-between space-y-2">
+            <div key={idx} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 flex flex-col justify-between space-y-2">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className={`rounded-md px-2 py-0.5 text-[9px] font-bold ${
-                    item.sentiment === 'ALCISTA' ? 'bg-[#00E56A]/15 text-[#00E56A]' :
-                    item.sentiment === 'BAJISTA' ? 'bg-[#FF3B30]/15 text-[#FF3B30]' :
-                    'bg-white/5 text-[#8E8E93]'
+                  <span className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
+                    item.sentiment === 'ALCISTA' ? 'bg-[#ECFDF5] text-[#059669]' :
+                    item.sentiment === 'BAJISTA' ? 'bg-[#FFF1F2] text-[#E11D48]' :
+                    'bg-[#E2E8F0] text-[#64748B]'
                   }`}>
                     {item.sentiment}
                   </span>
-                  <span className="text-[10px] text-[#8E8E93]">{item.published}</span>
+                  <span className="text-[10px] font-semibold text-[#94A3B8]">{item.published}</span>
                 </div>
-                <h4 className="text-xs font-semibold text-white line-clamp-2">{item.title}</h4>
-                <p className="text-[11px] text-[#8E8E93] line-clamp-2 mt-1">{item.summary}</p>
+                <h4 className="text-xs font-bold text-[#0F172A] line-clamp-2">{item.title}</h4>
+                <p className="text-[11px] text-[#64748B] line-clamp-2 mt-1">{item.summary}</p>
               </div>
               {item.url && (
                 <a
                   href={item.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[10px] font-bold text-[#00E56A] hover:underline pt-1"
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0052FF] hover:underline pt-1"
                 >
-                  Leer fuente <ExternalLink className="h-2.5 w-2.5" />
+                  Leer fuente <ExternalLink className="h-3 w-3" />
                 </a>
               )}
             </div>
