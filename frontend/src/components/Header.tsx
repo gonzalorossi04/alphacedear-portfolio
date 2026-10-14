@@ -44,12 +44,19 @@ export const Header: React.FC<HeaderProps> = ({
   const ccl = marketData?.ccl || { name: 'CCL', change_pct: '+0.42%', is_pos: true };
   const mep = marketData?.mep || { name: 'MEP', change_pct: '+0.31%', is_pos: true };
 
+  const formatChange = (chg: string | undefined | null, isPos: boolean) => {
+    if (!chg) return '+0.00%';
+    const clean = String(chg).trim();
+    if (clean.startsWith('+') || clean.startsWith('-')) return clean;
+    return isPos ? `+${clean}` : `-${clean}`;
+  };
+
   // Ítems para el carrusel continuo (Marquee)
   const tickerItems = [
-    { name: 'S&P 500', change: spy.change_pct, isPos: spy.is_pos },
-    { name: 'QQQ', change: qqq.change_pct, isPos: qqq.is_pos },
-    { name: 'CCL', change: ccl.change_pct, isPos: ccl.is_pos },
-    { name: 'MEP', change: mep.change_pct, isPos: mep.is_pos },
+    { name: 'S&P 500', change: formatChange(spy.change_pct, spy.is_pos), isPos: spy.is_pos },
+    { name: 'QQQ', change: formatChange(qqq.change_pct, qqq.is_pos), isPos: qqq.is_pos },
+    { name: 'CCL', change: formatChange(ccl.change_pct, ccl.is_pos), isPos: ccl.is_pos },
+    { name: 'MEP', change: formatChange(mep.change_pct, mep.is_pos), isPos: mep.is_pos },
   ];
 
   // Duplicar ítems para que el loop infinito nunca deje huecos vacíos

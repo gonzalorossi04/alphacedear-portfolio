@@ -106,8 +106,8 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           </div>
         </div>
 
-        {/* Buscador Universal + Dropdown rápido */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        {/* Buscador Universal (Sin Dropdown) */}
+        <div className="flex items-center gap-2.5">
           <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
             <div className="relative">
               <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#94A3B8]" />
@@ -116,94 +116,119 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                 placeholder="Buscar (ej. AAPL, PBR)..."
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                className="w-44 sm:w-48 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] pl-8 pr-3 py-1.5 text-xs text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:bg-[#F7F8FA] focus:outline-none transition-all font-bold"
+                className="w-52 sm:w-60 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] pl-8 pr-3 py-1.5 text-xs text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:bg-[#F7F8FA] focus:outline-none transition-all font-bold"
               />
             </div>
             <button
               type="submit"
-              className="rounded-xl bg-[#0052FF] hover:bg-[#0042D0] px-3.5 py-1.5 text-xs font-extrabold text-white transition-all shadow-sm"
+              className="rounded-xl bg-[#0052FF] hover:bg-[#0042D0] px-4 py-1.5 text-xs font-extrabold text-white transition-all shadow-sm"
             >
               Buscar
             </button>
           </form>
-
-          {/* Desplegable de favoritos */}
-          <select
-            value={selectedTicker}
-            onChange={(e) => handleTickerChange(e.target.value)}
-            className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-3 py-1.5 text-xs font-extrabold text-[#0F172A] focus:border-[#0052FF] focus:outline-none cursor-pointer"
-          >
-            {availableTickers.map((t) => (
-              <option key={t.ticker_usd} value={t.ticker_usd}>
-                {t.ticker_usd} - {t.name}
-              </option>
-            ))}
-          </select>
         </div>
       </div>
 
       {/* ── KPI GRID: VALUACIÓN Y SCORE (Mismo tamaño y jerarquía que Pestaña 1) ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* Precio y Fair Value */}
+        {/* 1. Precio y Fair Value */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Precio USA vs Fair Value</span>
+          <div className="flex items-center justify-between">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">PRECIO USA VS FAIR VALUE</span>
+            <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#0052FF]">
+              USD
+            </span>
+          </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
               ${(valuation?.current_price_usd ?? 0).toFixed(2)}
             </span>
-            <span className="text-xs font-bold text-[#64748B]">USD</span>
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-xs tabular-nums">
             <span className="text-[#64748B] font-semibold">Fair Value:</span>
             <span className="font-extrabold text-[#0F172A]">
               ${typeof valuation?.composite_fair_value_usd === 'number' ? valuation.composite_fair_value_usd.toFixed(2) : '—'}
             </span>
-            <span className={`text-[11px] font-extrabold ${
-              (valuation?.upside_potential_pct ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
-            }`}>
-              ({(valuation?.upside_potential_pct ?? 0) >= 0 ? '+' : ''}{(valuation?.upside_potential_pct ?? 0).toFixed(1)}%)
-            </span>
+            {typeof valuation?.upside_potential_pct === 'number' && (
+              <span className={`text-[11px] font-extrabold ${
+                valuation.upside_potential_pct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+              }`}>
+                ({valuation.upside_potential_pct < 0 ? `-${Math.abs(valuation.upside_potential_pct).toFixed(1)}%` : `+${valuation.upside_potential_pct.toFixed(1)}%`})
+              </span>
+            )}
           </div>
         </div>
 
-        {/* Estado de Valuación */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Diagnóstico Valuación</span>
-          <div className="mt-3">
-            <span className={`inline-block rounded-lg px-2.5 py-1 text-xs font-extrabold ${
-              valuation?.valuation_status === 'SUBVALUADO'
-                ? 'bg-[#ECFDF5] text-[#059669]'
-                : valuation?.valuation_status === 'SOBREVALUADO'
-                ? 'bg-[#FFF1F2] text-[#E11D48]'
-                : 'bg-[#EDEFF4] text-[#64748B]'
-            }`}>
-              {valuation?.valuation_status || 'PRECIO JUSTO'}
-            </span>
-          </div>
-          <span className="text-xs font-semibold text-[#64748B] block mt-2 tabular-nums">
-            Margen: {(valuation?.margin_of_safety_pct ?? 0).toFixed(1)}%
-          </span>
-        </div>
+        {/* 2. VALUACIÓN */}
+        {(() => {
+          const valStatus = valuation?.valuation_status || 'EN PRECIO JUSTO';
+          const isCheap = valStatus.includes('SUBVALUAD') || valStatus.includes('BARAT');
+          const isExp = valStatus.includes('SOBREVALUAD') || valStatus.includes('CAR');
+          const upside = valuation?.upside_potential_pct ?? 0;
+          return (
+            <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+              <div className="flex items-center justify-between">
+                <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">VALUACIÓN</span>
+                <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                  isCheap
+                    ? 'bg-[#ECFDF5] text-[#059669]'
+                    : isExp
+                    ? 'bg-[#FFF1F2] text-[#E11D48]'
+                    : 'bg-[#FFFBEB] text-[#D97706]'
+                }`}>
+                  {valStatus}
+                </span>
+              </div>
+              <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+                ${typeof valuation?.composite_fair_value_usd === 'number' ? valuation.composite_fair_value_usd.toFixed(2) : '—'}
+              </div>
+              <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums">
+                Upside: <span className={`font-extrabold ${upside >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                  {upside < 0 ? `-${Math.abs(upside).toFixed(1)}%` : `+${upside.toFixed(1)}%`}
+                </span> • Margen: {(valuation?.margin_of_safety_pct ?? 0).toFixed(1)}%
+              </div>
+            </div>
+          );
+        })()}
 
-        {/* Score de Oportunidad */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Score de Oportunidad</span>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-sans font-extrabold tracking-tight tabular-nums text-[#0052FF]">
-              {(score?.hybrid_score ?? 0).toFixed(0)}/100
-            </span>
-            <span className="text-xs font-extrabold text-[#64748B]">{score?.signal || 'NEUTRAL'}</span>
-          </div>
-          <span className="text-xs font-semibold text-[#64748B] block mt-2 tabular-nums">
-            F: {score?.fundamental_pts ?? 0}/50 • T: {score?.technical_pts ?? 0}/50
-          </span>
-        </div>
+        {/* 3. SCORE DE OPORTUNIDAD */}
+        {(() => {
+          const scoreVal = score?.hybrid_score ?? 0;
+          const sig = score?.signal || 'NEUTRAL';
+          const isBull = scoreVal >= 65 || sig.includes('COMPRA') || sig.includes('BUY');
+          const isBear = scoreVal <= 35 || sig.includes('VENTA') || sig.includes('SELL');
+          return (
+            <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+              <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">SCORE DE OPORTUNIDAD</span>
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <span className="text-2xl sm:text-3xl font-sans font-extrabold tracking-tight tabular-nums text-[#0052FF]">
+                  {scoreVal.toFixed(0)}/100
+                </span>
+                <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                  isBull
+                    ? 'bg-[#ECFDF5] text-[#059669]'
+                    : isBear
+                    ? 'bg-[#FFF1F2] text-[#E11D48]'
+                    : 'bg-[#FFFBEB] text-[#D97706]'
+                }`}>
+                  {sig}
+                </span>
+              </div>
+              <span className="text-xs font-semibold text-[#64748B] block mt-2 tabular-nums">
+                F: {score?.fundamental_pts ?? 0}/50 • T: {score?.technical_pts ?? 0}/50
+              </span>
+            </div>
+          );
+        })()}
 
-        {/* Máximo 52 Semanas */}
+        {/* 4. Máximo 52 Semanas */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">Máximo 52 Semanas</span>
+          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">MÁXIMO 52 SEMANAS</span>
           <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
-            {(valuation?.drawdown_52w_pct ?? 0).toFixed(1)}%
+            {(() => {
+              const dd = valuation?.drawdown_52w_pct ?? 0;
+              return dd < 0 ? `-${Math.abs(dd).toFixed(1)}%` : `${dd.toFixed(1)}%`;
+            })()}
           </div>
           <span className="text-xs font-semibold text-[#64748B] block mt-2">
             Distancia a pico anual

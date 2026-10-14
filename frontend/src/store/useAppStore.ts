@@ -4,7 +4,7 @@ import { persist } from 'zustand/middleware';
 
 export type TabType = 'portfolio' | 'screener' | 'deepdive' | 'swing';
 export type CurrencyType = 'ARS' | 'USD';
-export type Timeframe = 'YTD' | 'ALL' | 'CUSTOM';
+export type Timeframe = 'YTD' | 'ALL';
 export type RendimientoView = string;
 export type CompareMode = 'todos' | 'spy' | 'qqq';
 
@@ -19,13 +19,13 @@ interface AppState {
   currency: CurrencyType;
   setCurrency: (currency: CurrencyType) => void;
 
+  // Modo Privacidad ("Ojito")
+  isPrivateMode: boolean;
+  togglePrivateMode: () => void;
+
   // Gráficos y Métricas de Rendimiento
   timeframe: Timeframe;
   setTimeframe: (timeframe: Timeframe) => void;
-  customStartDate?: string;
-  setCustomStartDate: (date?: string) => void;
-  customEndDate?: string;
-  setCustomEndDate: (date?: string) => void;
 
   rendimientoView: RendimientoView;
   setRendimientoView: (view: RendimientoView) => void;
@@ -49,12 +49,11 @@ export const useAppStore = create<AppState>()(
       currency: 'ARS',
       setCurrency: (currency) => set({ currency }),
 
+      isPrivateMode: false,
+      togglePrivateMode: () => set((state) => ({ isPrivateMode: !state.isPrivateMode })),
+
       timeframe: 'YTD',
       setTimeframe: (timeframe) => set({ timeframe }),
-      customStartDate: '',
-      setCustomStartDate: (customStartDate) => set({ customStartDate }),
-      customEndDate: '',
-      setCustomEndDate: (customEndDate) => set({ customEndDate }),
 
       rendimientoView: 'Todo',
       setRendimientoView: (rendimientoView) => set({ rendimientoView }),
@@ -66,7 +65,7 @@ export const useAppStore = create<AppState>()(
       setSelectedTicker: (selectedTicker) => set({ selectedTicker }),
     }),
     {
-      name: 'alphacedear_app_store_v3',
+      name: 'alphacedear_app_store_v4',
     }
   )
 );

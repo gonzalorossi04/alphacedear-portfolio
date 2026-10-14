@@ -94,6 +94,8 @@ export interface ClosedPosition {
   realized_pnl_ars: number;
   realized_pnl_usd?: number;
   realized_pnl_usd_ccl?: number;
+  realized_pct_ars?: number;
+  realized_pct_usd?: number;
 }
 
 export interface Anomaly {

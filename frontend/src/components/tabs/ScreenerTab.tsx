@@ -77,14 +77,15 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                     </td>
 
                     {/* Activo con StockLogo */}
+                    {/* Ticker */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
                         <StockLogo ticker={asset.ticker_usd} size="sm" />
                         <div>
-                          <div className="font-extrabold text-[#0F172A] text-sm group-hover:text-[#0052FF] transition-colors">
+                          <div className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px] group-hover:text-[#0052FF] transition-colors">
                             {asset.ticker_ba}
                           </div>
-                          <span className="text-xs text-[#64748B] font-semibold">
+                          <span className="text-[13px] md:text-[14px] text-[#64748B] font-semibold">
                             {asset.ticker_usd} • {asset.ratio}:1
                           </span>
                         </div>
@@ -100,40 +101,40 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                     </td>
 
                     {/* Precio USD */}
-                    <td className="py-3.5 px-3 font-extrabold text-[#0F172A] tabular-nums text-sm">
+                    <td className="py-3.5 px-3 font-extrabold text-[#0F172A] tabular-nums text-[16px] md:text-[17px]">
                       ${(asset.price_usd ?? 0).toFixed(2)}
                     </td>
 
                     {/* Cambio Hoy */}
                     <td className="py-3.5 px-3">
-                      <span className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-extrabold tabular-nums ${
+                      <span className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-[16px] md:text-[17px] font-extrabold tabular-nums ${
                         isDayPos
                           ? 'bg-[#ECFDF5] text-[#059669]'
                           : 'bg-[#FFF1F2] text-[#E11D48]'
                       }`}>
-                        {isDayPos ? '+' : ''}{dayChange.toFixed(2)}%
+                        {dayChange < 0 ? `-${Math.abs(dayChange).toFixed(2)}%` : `+${dayChange.toFixed(2)}%`}
                       </span>
                     </td>
 
                     {/* Score */}
                     <td className="py-3.5 px-3">
-                      <span className="inline-flex items-center rounded-md bg-[#0052FF]/10 px-2.5 py-0.5 text-xs font-extrabold text-[#0052FF] tabular-nums">
+                      <span className="inline-flex items-center rounded-md bg-[#0052FF]/10 px-2.5 py-0.5 text-[16px] md:text-[17px] font-extrabold text-[#0052FF] tabular-nums">
                         {score.toFixed(0)}
                       </span>
                     </td>
 
                     {/* RSI */}
-                    <td className="py-3.5 px-3 font-bold tabular-nums text-xs">
+                    <td className="py-3.5 px-3 font-extrabold tabular-nums text-[16px] md:text-[17px]">
                       <span className={rsi <= 35 ? 'text-[#059669]' : rsi >= 70 ? 'text-[#E11D48]' : 'text-[#64748B]'}>
                         {rsi.toFixed(1)}
                       </span>
                     </td>
 
                     {/* Dist. SMA 200 */}
-                    <td className="py-3.5 px-3 font-bold tabular-nums text-xs">
+                    <td className="py-3.5 px-3 font-extrabold tabular-nums text-[16px] md:text-[17px]">
                       {distSma200 !== undefined && distSma200 !== null ? (
                         <span className={distSma200 >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
-                          {distSma200 >= 0 ? '+' : ''}{distSma200.toFixed(1)}%
+                          {distSma200 < 0 ? `-${Math.abs(distSma200).toFixed(1)}%` : `+${distSma200.toFixed(1)}%`}
                         </span>
                       ) : (
                         <span className="text-[#94A3B8]">—</span>

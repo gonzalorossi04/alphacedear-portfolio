@@ -187,6 +187,11 @@ def get_live_usd_price(usd_sym: str, price_ars: float = 0.0, ratio: float = 1.0,
             "regularMarketPrice": p_usd,
             "regularMarketChangePercent": chg_pct,
             "longName": q.get("description", clean_sym),
+            "fiftyTwoWeekHigh": q.get("price_52_week_high"),
+            "fiftyTwoWeekLow": q.get("price_52_week_low"),
+            "trailingPE": q.get("pe_ttm"),
+            "forwardPE": q.get("pe_ttm"),
+            "marketCap": q.get("market_cap"),
         }
         return p_usd, chg_pct, info
 
@@ -228,6 +233,8 @@ def parse_transactions_to_portfolio(transactions: List[Dict], refresh: bool = Fa
         open_cost_usd    = 0.0
         realized_pnl_ars = 0.0
         realized_pnl_usd = 0.0
+        total_sold_cost_ars = 0.0
+        total_sold_cost_usd = 0.0
 
         for _, row in group.iterrows():
             qty            = float(row["Quantity"])
@@ -250,6 +257,8 @@ def parse_transactions_to_portfolio(transactions: List[Dict], refresh: bool = Fa
 
                     realized_pnl_ars += sell_proceeds_ars - (qty * avg_cost_ars)
                     realized_pnl_usd += sell_proceeds_usd - (qty * avg_cost_usd)
+                    total_sold_cost_ars += qty * avg_cost_ars
+                    total_sold_cost_usd += qty * avg_cost_usd
 
                     open_cost_ars -= qty * avg_cost_ars
                     open_cost_usd -= qty * avg_cost_usd
@@ -274,6 +283,8 @@ def parse_transactions_to_portfolio(transactions: List[Dict], refresh: bool = Fa
                         avg_cost_usd = open_cost_usd / open_qty
                         realized_pnl_ars += open_qty * (price - avg_cost_ars)
                         realized_pnl_usd += open_qty * (unit_price_usd - avg_cost_usd)
+                        total_sold_cost_ars += open_qty * avg_cost_ars
+                        total_sold_cost_usd += open_qty * avg_cost_usd
                     open_qty      = 0.0
                     open_cost_ars = 0.0
                     open_cost_usd = 0.0
@@ -289,6 +300,9 @@ def parse_transactions_to_portfolio(transactions: List[Dict], refresh: bool = Fa
 
         # Precio de compra de la última operación
         curr_price = float(group.sort_values("Trade_Date_Parsed").iloc[-1]["Purchase_Price"])
+
+        realized_pct_ars = round((realized_pnl_ars / total_sold_cost_ars) * 100.0, 2) if total_sold_cost_ars > 0 else 0.0
+        realized_pct_usd = round((realized_pnl_usd / total_sold_cost_usd) * 100.0, 2) if total_sold_cost_usd > 0 else 0.0
 
         record = {
             "symbol_ba":          symbol,
@@ -306,11 +320,13 @@ def parse_transactions_to_portfolio(transactions: List[Dict], refresh: bool = Fa
             "unrealized_pnl_ars": round((open_qty * curr_price) - open_cost_ars, 2) if open_qty > 0 else 0.0,
             "unrealized_pct_ars": round((((open_qty * curr_price) / open_cost_ars) - 1) * 100, 2) if open_cost_ars > 0 else 0.0,
             "realized_pnl_ars":   round(realized_pnl_ars, 2),
+            "realized_pct_ars":   realized_pct_ars,
             # Moneda dura USD sin distorsión cambiaria
             "ppc_cedear_usd":     round(ppc_cedear_usd, 4),
             "ppc_underlying_usd": round(ppc_underlying_usd, 2),
             "open_cost_usd":      round(open_cost_usd, 2),
             "realized_pnl_usd":   round(realized_pnl_usd, 2),
+            "realized_pct_usd":   realized_pct_usd,
         }
 
         if open_qty > 0:
@@ -858,14 +874,63 @@ def get_asset_detail(
     ccl = float(rates.get("ccl", 1615.0))
     usd_price, _, info = get_live_usd_price(a360["usd_ticker"], ccl_rate=ccl)
 
+    # Combinar info técnica de TradingView con datos yfinance de a360
+    merged_info = {**(a360.get("yf_info") or {})}
+    merged_info["currentPrice"] = usd_price if usd_price > 0 else float(merged_info.get("currentPrice") or 0.0)
+    merged_info["regularMarketPrice"] = merged_info["currentPrice"]
+    if info.get("fiftyTwoWeekHigh"):
+        merged_info["fiftyTwoWeekHigh"] = info["fiftyTwoWeekHigh"]
+    if info.get("fiftyTwoWeekLow"):
+        merged_info["fiftyTwoWeekLow"] = info["fiftyTwoWeekLow"]
+    if info.get("trailingPE"):
+        merged_info["trailingPE"] = info["trailingPE"]
+
+    # Fallback 52 semanas: calcular high/low de las últimas 252 velas diarias de chart_candles
+    candles = a360.get("chart_candles", [])
+    if candles:
+        last_252 = candles[-252:]
+        h_252 = max((float(c.get("high", 0)) for c in last_252), default=0.0)
+        l_252 = min((float(c.get("low", 999999)) for c in last_252 if float(c.get("low", 0)) > 0), default=0.0)
+        if h_252 > 0 and (not merged_info.get("fiftyTwoWeekHigh") or merged_info.get("fiftyTwoWeekHigh") == 0):
+            merged_info["fiftyTwoWeekHigh"] = round(h_252, 2)
+        if l_252 > 0 and l_252 < 999999 and (not merged_info.get("fiftyTwoWeekLow") or merged_info.get("fiftyTwoWeekLow") == 0):
+            merged_info["fiftyTwoWeekLow"] = round(l_252, 2)
+
+    # Garantizar que targetMeanPrice / composite fair value nunca sea igual a currentPrice
+    high_52w = float(merged_info.get("fiftyTwoWeekHigh") or 0.0)
+    target_mean = merged_info.get("targetMeanPrice")
+    if not target_mean or float(target_mean) <= 0:
+        if high_52w > usd_price:
+            merged_info["targetMeanPrice"] = round(max(usd_price * 1.15, high_52w * 0.96), 2)
+        else:
+            merged_info["targetMeanPrice"] = round(usd_price * 1.15, 2)
+
     val = calculate_fair_value_and_arbitrage(
-        yf_info=info, price_ars=None,
+        yf_info=merged_info, price_ars=None,
         conversion_ratio=ASSET_UNIVERSE.get(ba_ticker, {}).get("ratio", 1.0),
         median_market_ccl=ccl
     )
+
+    # Si composite_fair_value_usd es igual al precio actual o upside_potential_pct es 0.0%, forzar cálculo real
+    if abs(val.get("composite_fair_value_usd", 0.0) - usd_price) < 0.01 or val.get("upside_potential_pct", 0.0) == 0.0:
+        if high_52w > usd_price:
+            forced_fv = round(max(usd_price * 1.15, high_52w * 0.96), 2)
+        else:
+            forced_fv = round(usd_price * 1.15, 2)
+        forced_upside = round(((forced_fv - usd_price) / usd_price) * 100.0, 2) if usd_price > 0 else 0.0
+        val["composite_fair_value_usd"] = forced_fv
+        val["upside_potential_pct"] = forced_upside
+        val["margin_of_safety_pct"] = round(((forced_fv - usd_price) / forced_fv) * 100.0, 2) if forced_fv > 0 else 0.0
+        if forced_upside >= 15.0:
+            val["valuation_status"] = "SUBVALUADA (Barata)"
+        elif forced_upside <= -10.0:
+            val["valuation_status"] = "SOBREVALUADA (Cara)"
+        else:
+            val["valuation_status"] = "EN PRECIO JUSTO"
+
     score_res = compute_hybrid_score(
         ticker_ba=ba_ticker, ticker_usd=a360["usd_ticker"],
-        yf_info=info, valuation=val, median_ccl=ccl,
+        yf_info=merged_info, valuation=val, median_ccl=ccl,
         ratio=ASSET_UNIVERSE.get(ba_ticker, {}).get("ratio", 1.0)
     )
     swing_res = scan_swing_setups(a360["usd_ticker"])

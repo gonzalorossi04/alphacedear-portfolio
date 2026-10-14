@@ -73,11 +73,16 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
           hide_top_toolbar: false,       // BARRA SUPERIOR (1D, 1S, Indicadores)
           withdateranges: true,          // BOTONES DE RANGO (1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y, ALL)
           save_image: true,
+          hide_volume: true,             // OCULTAR VOLUMEN
           container_id: containerId,
           studies: [
-            'MASimple@tv-basicstudies',
-            'RSI@tv-basicstudies'
+            'MAExp@tv-basicstudies',
+            'MAExp@tv-basicstudies',
+            'MAExp@tv-basicstudies',
           ],
+          studies_overrides: {
+            "moving average exponential.length": 21,
+          },
         });
       } catch (err) {
         console.error('Error instanciando TradingView widget:', err);
@@ -88,7 +93,7 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
     return () => clearTimeout(timer);
   }, [tvLoaded, useWidget, cleanSymbol, containerId]);
 
-  // 3. Fallback: Lightweight Charts local si el usuario prefiere o si falla el widget
+  // 3. Fallback: Lightweight Charts local si el usuario prefiere o si falla el widget (con 3 EMAs: 21, 52, 200)
   useEffect(() => {
     if (useWidget || !lightweightContainerRef.current || candles.length === 0) return;
 
@@ -135,6 +140,34 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
         close: c.close,
       }))
     );
+
+    // Función auxiliar para calcular Media Móvil Exponencial (EMA)
+    const calcEMA = (data: Candle[], period: number) => {
+      const k = 2 / (period + 1);
+      const res: Array<{ time: Time; value: number }> = [];
+      let ema = 0;
+      data.forEach((d, idx) => {
+        if (idx === 0) {
+          ema = d.close;
+        } else {
+          ema = d.close * k + ema * (1 - k);
+        }
+        if (idx >= period - 1) {
+          res.push({ time: d.time as Time, value: Number(ema.toFixed(2)) });
+        }
+      });
+      return res;
+    };
+
+    // Agregar las 3 EMAs requeridas: 21 (Azul), 52 (Ámbar), 200 (Púrpura)
+    const ema21 = chart.addLineSeries({ color: '#2563EB', lineWidth: 1, title: 'EMA 21' });
+    ema21.setData(calcEMA(candles, 21));
+
+    const ema52 = chart.addLineSeries({ color: '#D97706', lineWidth: 1, title: 'EMA 52' });
+    ema52.setData(calcEMA(candles, 52));
+
+    const ema200 = chart.addLineSeries({ color: '#7C3AED', lineWidth: 2, title: 'EMA 200' });
+    ema200.setData(calcEMA(candles, 200));
 
     chartInstanceRef.current = chart;
 

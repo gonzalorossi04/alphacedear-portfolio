@@ -70,7 +70,8 @@ TRADINGVIEW_SCAN_URL = "https://scanner.tradingview.com/america/scan"
 TRADINGVIEW_COLUMNS = [
     "name", "description", "close", "change", "RSI",
     "SMA20", "SMA50", "SMA200", "EMA200", "Recommend.All",
-    "volume", "market_cap_basic", "price_earnings_ttm"
+    "volume", "market_cap_basic", "price_earnings_ttm",
+    "price_52_week_high", "price_52_week_low"
 ]
 
 async def fetch_tradingview_batch(symbols: List[str]) -> Dict[str, Dict[str, Any]]:
@@ -99,7 +100,7 @@ async def fetch_tradingview_batch(symbols: List[str]) -> Dict[str, Dict[str, Any
             data = resp.json()
             for row in data.get("data", []):
                 vals = row.get("d", [])
-                if len(vals) >= len(TRADINGVIEW_COLUMNS):
+                if len(vals) >= 13:
                     name = vals[0]
                     close_val = float(vals[2]) if vals[2] is not None else 0.0
                     change_pct = float(vals[3]) if vals[3] is not None else 0.0
@@ -112,6 +113,8 @@ async def fetch_tradingview_batch(symbols: List[str]) -> Dict[str, Dict[str, Any
                     volume = float(vals[10]) if vals[10] is not None else 0.0
                     mcap = float(vals[11]) if vals[11] is not None else 0.0
                     pe_ttm = float(vals[12]) if vals[12] is not None else None
+                    high_52w = float(vals[13]) if len(vals) > 13 and vals[13] is not None else None
+                    low_52w = float(vals[14]) if len(vals) > 14 and vals[14] is not None else None
 
                     results[name] = {
                         "ticker": name,
@@ -127,6 +130,8 @@ async def fetch_tradingview_batch(symbols: List[str]) -> Dict[str, Dict[str, Any
                         "volume": volume,
                         "market_cap": mcap,
                         "pe_ttm": round(pe_ttm, 2) if pe_ttm is not None else None,
+                        "price_52_week_high": round(high_52w, 2) if high_52w is not None and high_52w > 0 else None,
+                        "price_52_week_low": round(low_52w, 2) if low_52w is not None and low_52w > 0 else None,
                         "updated_at": datetime.now().isoformat()
                     }
     except Exception as e:

@@ -434,6 +434,7 @@ def get_asset_360(ba_symbol: str, period: str = "5y", interval: str = "1d") -> D
             }
         },
         "chart_candles": candles,
+        "yf_info":       info,
     }
 
 
