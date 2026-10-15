@@ -142,3 +142,16 @@ export async function fetchMarketSummary(): Promise<MarketSummaryResponse> {
   }
 }
 
+export async function triggerIebSync(): Promise<any> {
+  const res = await fetch(`${API_BASE}/ieb/sync`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function fetchIebStatus(): Promise<any> {
+  const res = await fetch(`${API_BASE}/ieb/status`);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+

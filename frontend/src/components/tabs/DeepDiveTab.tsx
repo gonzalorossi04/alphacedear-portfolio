@@ -5,7 +5,11 @@ import {
   Building2, 
   Users, 
   Newspaper, 
-  ExternalLink
+  ExternalLink,
+  Activity,
+  Layers,
+  TrendingUp,
+  BarChart2
 } from 'lucide-react';
 import { Asset360Response } from '../../types';
 import { fetchAsset360 } from '../../services/api';
@@ -22,9 +26,8 @@ interface DeepDiveTabProps {
 export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   initialTicker,
   onSelectTicker,
-  availableTickers,
 }) => {
-  const [selectedTicker, setSelectedTicker] = useState(initialTicker || 'NVDA');
+  const [selectedTicker, setSelectedTicker] = useState((initialTicker || 'NVDA').replace(/\.BA$/i, '').toUpperCase());
   const [searchInput, setSearchInput] = useState('');
   const [data, setData] = useState<Asset360Response | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,7 +58,8 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   }, [selectedTicker]);
 
   const handleTickerChange = (ticker: string) => {
-    const clean = ticker.trim().toUpperCase();
+    const clean = ticker.trim().replace(/\.BA$/i, '').replace(/<GO>/i, '').trim().toUpperCase();
+    if (!clean) return;
     setSelectedTicker(clean);
     onSelectTicker(clean);
   };
@@ -75,7 +79,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     return (
       <div className="flex h-96 flex-col items-center justify-center gap-4 text-center font-sans">
         <div className="text-[#E11D48] text-sm font-bold">
-          {error || 'No se encontraron datos'}
+          {error || 'No se encontraron datos para el activo'}
         </div>
         <button
           onClick={() => handleTickerChange('NVDA')}
@@ -87,163 +91,432 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     );
   }
 
-  const { company_name, sector, valuation, score, earnings, smart_money, news, chart_candles } = data;
+  const { company_name, sector, valuation, score, earnings, smart_money, news, chart_candles, bloomberg } = data;
+  const cleanTicker = data.usd_ticker.replace(/\.BA$/i, '').toUpperCase();
+  const displaySymbol = bloomberg?.profile?.display_symbol || `${cleanTicker} US EQUITY`;
+  const exchange = bloomberg?.profile?.exchange || (['AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL', 'META', 'TSLA'].includes(cleanTicker) ? 'NASDAQ' : 'NYSE');
+
+  const priceUsd = Number(bloomberg?.profile?.price_usd ?? valuation?.current_price_usd ?? 0);
+  const dayChangePct = Number(bloomberg?.profile?.day_change_pct ?? 0);
+  const isDayPos = dayChangePct >= 0;
+
+  const high52w = Number(bloomberg?.profile?.high_52w ?? 0);
+  const low52w = Number(bloomberg?.profile?.low_52w ?? 0);
+  const distHigh52w = Number(bloomberg?.profile?.dist_high_52w_pct ?? valuation?.drawdown_52w_pct ?? 0);
+
+  // Posición visual en el rango 52 semanas
+  const rangeSpan = high52w - low52w;
+  const posInRange = rangeSpan > 0 ? Math.max(0, Math.min(100, ((priceUsd - low52w) / rangeSpan) * 100)) : 50;
+
+  // Métricas de Valuación
+  const fairValueUsd = Number(bloomberg?.valuation?.fair_value_usd ?? valuation?.composite_fair_value_usd ?? (priceUsd * 1.15));
+  const upsidePct = Number(bloomberg?.valuation?.upside_potential_pct ?? valuation?.upside_potential_pct ?? 15.0);
+  const marginOfSafety = Number(bloomberg?.valuation?.margin_of_safety_pct ?? valuation?.margin_of_safety_pct ?? 13.0);
+  const valStatus = bloomberg?.valuation?.valuation_status || valuation?.valuation_status || 'EN PRECIO JUSTO';
+
+  const isCheap = valStatus.includes('SUBVALUAD') || valStatus.includes('BARAT') || upsidePct >= 15;
+  const isExp = valStatus.includes('SOBREVALUAD') || valStatus.includes('CAR') || upsidePct <= -10;
+
+  // Score de Oportunidad
+  const scoreVal = score?.hybrid_score ?? 75;
+  const signal = score?.signal || (scoreVal >= 65 ? 'OPORTUNIDAD' : scoreVal <= 35 ? 'CAUTELA' : 'NEUTRAL');
+  const isScoreBull = scoreVal >= 65 || signal.includes('OPORTUNIDAD') || signal.includes('COMPRA');
+  const isScoreBear = scoreVal <= 35 || signal.includes('CAUTELA') || signal.includes('VENTA');
+
+  // Multiples y Profitability
+  const mCapRaw = bloomberg?.profile?.market_cap;
+  const formatMCap = (v?: number) => {
+    if (!v || v <= 0) return '—';
+    if (v >= 1e12) return `$${(v / 1e12).toFixed(2)}T`;
+    if (v >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
+    if (v >= 1e6) return `$${(v / 1e6).toFixed(2)}M`;
+    return `$${v.toLocaleString()}`;
+  };
+
+  const tech: Record<string, any> = bloomberg?.technicals || {};
+  const prof: Record<string, any> = bloomberg?.profitability || {};
+  const valMeta: Record<string, any> = bloomberg?.valuation || {};
 
   return (
     <div className="space-y-6 font-sans">
-      {/* ── SELECTOR UNIVERSAL DE ACTIVO Y ENCABEZADO BLANCO MATE ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#F7F8FA] border border-[#D8DEE6] p-4 sm:p-5 rounded-2xl shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
-        <div className="flex items-center gap-3">
-          <StockLogo ticker={data.usd_ticker} size="lg" />
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-[#0F172A] tracking-tight">{data.usd_ticker}</h2>
-              <span className="text-xs text-[#64748B] bg-[#EDEFF4] px-2.5 py-0.5 rounded-lg font-bold">
-                {data.ba_symbol}
-              </span>
+      {/* ── 1. BLOOMBERG COMMAND BAR OSCURA (bg-[#0B0F19] text-white) ── */}
+      <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-4 sm:p-5 shadow-xl text-white">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+          {/* Símbolo Institucional + Exchange + Nombre */}
+          <div className="flex items-center gap-3.5 min-w-0">
+            <StockLogo ticker={cleanTicker} size="lg" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xl sm:text-2xl font-black tracking-wider text-white">
+                  {displaySymbol}
+                </span>
+                <span className="rounded bg-[#0052FF]/30 border border-[#0052FF]/50 px-2 py-0.5 text-[11px] font-extrabold uppercase text-[#38BDF8]">
+                  {exchange}
+                </span>
+                <span className="rounded bg-white/10 px-2 py-0.5 text-[11px] font-bold text-slate-300">
+                  USD
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-400 font-medium truncate mt-0.5">
+                {company_name} • {sector}
+              </p>
             </div>
-            <p className="text-xs sm:text-sm text-[#64748B] font-medium">{company_name} • {sector}</p>
           </div>
-        </div>
 
-        {/* Buscador Universal (Sin Dropdown) */}
-        <div className="flex items-center gap-2.5">
-          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#94A3B8]" />
-              <input
-                type="text"
-                placeholder="Buscar (ej. AAPL, PBR)..."
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                className="w-52 sm:w-60 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] pl-8 pr-3 py-1.5 text-xs text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:bg-[#F7F8FA] focus:outline-none transition-all font-bold"
-              />
+          {/* Precio en Vivo + Rango 52 Semanas Interactivo */}
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-8 w-full lg:w-auto justify-between lg:justify-end">
+            <div className="flex flex-col items-start sm:items-end">
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-white">
+                  ${priceUsd.toFixed(2)}
+                </span>
+                <span className={`text-xs sm:text-sm font-extrabold tabular-nums px-2 py-0.5 rounded-md ${
+                  isDayPos ? 'bg-[#00E56A]/20 text-[#00E56A]' : 'bg-[#FF3B30]/20 text-[#FF3B30]'
+                }`}>
+                  {isDayPos ? `+${dayChangePct.toFixed(2)}%` : `-${Math.abs(dayChangePct).toFixed(2)}%`}
+                </span>
+              </div>
+
+              {/* Barra Visual Rango 52 Semanas */}
+              {high52w > 0 && low52w > 0 && (
+                <div className="mt-1.5 flex items-center gap-2 text-[11px] font-semibold text-slate-400 tabular-nums">
+                  <span className="text-slate-500">${low52w.toFixed(2)}</span>
+                  <div className="w-24 sm:w-32 h-1.5 bg-slate-800 rounded-full relative overflow-hidden">
+                    <div 
+                      className="absolute top-0 bottom-0 left-0 bg-gradient-to-r from-[#0052FF] to-[#38BDF8] rounded-full"
+                      style={{ width: `${posInRange}%` }}
+                    />
+                  </div>
+                  <span className="text-slate-300 font-bold">${high52w.toFixed(2)}</span>
+                </div>
+              )}
             </div>
-            <button
-              type="submit"
-              className="rounded-xl bg-[#0052FF] hover:bg-[#0042D0] px-4 py-1.5 text-xs font-extrabold text-white transition-all shadow-sm"
-            >
-              Buscar
-            </button>
-          </form>
+
+            {/* Input de Comando Terminal Bloomberg con Botón <GO> */}
+            <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-48">
+                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+                <input
+                  type="text"
+                  placeholder="CMD (ej. AAPL <GO>)..."
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-white/5 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-[#FF8C00] focus:bg-white/10 focus:outline-none transition-all font-bold uppercase tracking-wider"
+                />
+              </div>
+              <button
+                type="submit"
+                className="rounded-xl bg-[#FF8C00] hover:bg-[#E07B00] px-3.5 py-1.5 text-xs font-black text-black transition-all shadow-md active:scale-95 uppercase tracking-wider"
+                title="Ejecutar comando <GO>"
+              >
+                &lt;GO&gt;
+              </button>
+            </form>
+          </div>
         </div>
       </div>
 
-      {/* ── KPI GRID: VALUACIÓN Y SCORE (Mismo tamaño y jerarquía que Pestaña 1) ── */}
+      {/* ── 2. 4 TARJETAS KPIS SUPERIORES COMPACTAS BLANCO MATE ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* 1. Precio y Fair Value */}
+        {/* Card 1: Precio USA vs Fair Value */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">PRECIO USA VS FAIR VALUE</span>
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">PRECIO & FAIR VALUE</span>
             <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#0052FF]">
               USD
             </span>
           </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
-              ${(valuation?.current_price_usd ?? 0).toFixed(2)}
-            </span>
+          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+            ${priceUsd.toFixed(2)}
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-xs tabular-nums">
             <span className="text-[#64748B] font-semibold">Fair Value:</span>
-            <span className="font-extrabold text-[#0F172A]">
-              ${typeof valuation?.composite_fair_value_usd === 'number' ? valuation.composite_fair_value_usd.toFixed(2) : '—'}
+            <span className="font-extrabold text-[#0F172A]">${fairValueUsd.toFixed(2)}</span>
+            <span className={`text-[11px] font-extrabold ${upsidePct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+              ({upsidePct >= 0 ? `+${upsidePct.toFixed(1)}%` : `-${Math.abs(upsidePct).toFixed(1)}%`})
             </span>
-            {typeof valuation?.upside_potential_pct === 'number' && (
-              <span className={`text-[11px] font-extrabold ${
-                valuation.upside_potential_pct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
-              }`}>
-                ({valuation.upside_potential_pct < 0 ? `-${Math.abs(valuation.upside_potential_pct).toFixed(1)}%` : `+${valuation.upside_potential_pct.toFixed(1)}%`})
-              </span>
-            )}
           </div>
         </div>
 
-        {/* 2. VALUACIÓN */}
-        {(() => {
-          const valStatus = valuation?.valuation_status || 'EN PRECIO JUSTO';
-          const isCheap = valStatus.includes('SUBVALUAD') || valStatus.includes('BARAT');
-          const isExp = valStatus.includes('SOBREVALUAD') || valStatus.includes('CAR');
-          const upside = valuation?.upside_potential_pct ?? 0;
-          return (
-            <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">VALUACIÓN</span>
-                <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                  isCheap
-                    ? 'bg-[#ECFDF5] text-[#059669]'
-                    : isExp
-                    ? 'bg-[#FFF1F2] text-[#E11D48]'
-                    : 'bg-[#FFFBEB] text-[#D97706]'
-                }`}>
-                  {valStatus}
-                </span>
-              </div>
-              <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
-                ${typeof valuation?.composite_fair_value_usd === 'number' ? valuation.composite_fair_value_usd.toFixed(2) : '—'}
-              </div>
-              <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums">
-                Upside: <span className={`font-extrabold ${upside >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
-                  {upside < 0 ? `-${Math.abs(upside).toFixed(1)}%` : `+${upside.toFixed(1)}%`}
-                </span> • Margen: {(valuation?.margin_of_safety_pct ?? 0).toFixed(1)}%
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* 3. SCORE DE OPORTUNIDAD */}
-        {(() => {
-          const scoreVal = score?.hybrid_score ?? 0;
-          const sig = score?.signal || 'NEUTRAL';
-          const isBull = scoreVal >= 65 || sig.includes('COMPRA') || sig.includes('BUY');
-          const isBear = scoreVal <= 35 || sig.includes('VENTA') || sig.includes('SELL');
-          return (
-            <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-              <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">SCORE DE OPORTUNIDAD</span>
-              <div className="mt-3 flex items-center justify-between gap-2">
-                <span className="text-2xl sm:text-3xl font-sans font-extrabold tracking-tight tabular-nums text-[#0052FF]">
-                  {scoreVal.toFixed(0)}/100
-                </span>
-                <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                  isBull
-                    ? 'bg-[#ECFDF5] text-[#059669]'
-                    : isBear
-                    ? 'bg-[#FFF1F2] text-[#E11D48]'
-                    : 'bg-[#FFFBEB] text-[#D97706]'
-                }`}>
-                  {sig}
-                </span>
-              </div>
-              <span className="text-xs font-semibold text-[#64748B] block mt-2 tabular-nums">
-                F: {score?.fundamental_pts ?? 0}/50 • T: {score?.technical_pts ?? 0}/50
-              </span>
-            </div>
-          );
-        })()}
-
-        {/* 4. Máximo 52 Semanas */}
+        {/* Card 2: Semáforo de Valuación */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">MÁXIMO 52 SEMANAS</span>
-          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
-            {(() => {
-              const dd = valuation?.drawdown_52w_pct ?? 0;
-              return dd < 0 ? `-${Math.abs(dd).toFixed(1)}%` : `${dd.toFixed(1)}%`;
-            })()}
+          <div className="flex items-center justify-between">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">VALUACIÓN</span>
+            <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+              isCheap ? 'bg-[#ECFDF5] text-[#059669]' : isExp ? 'bg-[#FFF1F2] text-[#E11D48]' : 'bg-[#FFFBEB] text-[#D97706]'
+            }`}>
+              {valStatus}
+            </span>
           </div>
-          <span className="text-xs font-semibold text-[#64748B] block mt-2">
-            Distancia a pico anual
-          </span>
+          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+            {valMeta.pe_ttm ? `${Number(valMeta.pe_ttm).toFixed(1)}x` : (upsidePct >= 0 ? `+${upsidePct.toFixed(1)}%` : `-${Math.abs(upsidePct).toFixed(1)}%`)}
+          </div>
+          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums">
+            Fwd P/E: <span className="font-bold text-[#0F172A]">{valMeta.forward_pe ? `${Number(valMeta.forward_pe).toFixed(1)}x` : '—'}</span> • Margen: <span className="font-bold text-[#0F172A]">{marginOfSafety.toFixed(1)}%</span>
+          </div>
+        </div>
+
+        {/* Card 3: Score de Oportunidad */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">SCORE OPORTUNIDAD</span>
+            <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+              isScoreBull ? 'bg-[#ECFDF5] text-[#059669]' : isScoreBear ? 'bg-[#FFF1F2] text-[#E11D48]' : 'bg-[#FFFBEB] text-[#D97706]'
+            }`}>
+              {signal}
+            </span>
+          </div>
+          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0052FF] tabular-nums">
+            {scoreVal.toFixed(0)}/100
+          </div>
+          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums">
+            Fundamental: <span className="font-bold text-[#0F172A]">{score?.fundamental_pts ?? 0}/50</span> • Técnico: <span className="font-bold text-[#0F172A]">{score?.technical_pts ?? 0}/50</span>
+          </div>
+        </div>
+
+        {/* Card 4: Distancia Máximo 52 Semanas */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">DISTANCIA MÁXIMO 52S</span>
+            <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#64748B]">
+              BETA: {bloomberg?.profile?.beta ? Number(bloomberg.profile.beta).toFixed(2) : '1.00'}
+            </span>
+          </div>
+          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+            {distHigh52w < 0 ? `-${Math.abs(distHigh52w).toFixed(1)}%` : `${distHigh52w.toFixed(1)}%`}
+          </div>
+          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums">
+            High: <span className="font-bold text-[#0F172A]">${high52w.toFixed(2)}</span> • Low: <span className="font-bold text-[#0F172A]">${low52w.toFixed(2)}</span>
+          </div>
         </div>
       </div>
 
-      {/* ── GRÁFICO INTERACTIVO TRADINGVIEW ── */}
+      {/* ── 3. GRÁFICO OFICIAL TRADINGVIEW (NYSE/NASDAQ SIN VOLUMEN CON EMAS 21-52-200) ── */}
       <TradingViewChart
         candles={chart_candles}
-        ticker={data.usd_ticker}
-        height={480}
+        ticker={cleanTicker}
+        height={500}
       />
 
-      {/* ── BALANCES & SMART MONEY ── */}
+      {/* ── 4. GRILLA INSTITUCIONAL: PANEL FA <GO> Y PANEL TECH <GO> ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* PANEL FA <GO>: MÚLTIPLOS Y RENTABILIDAD */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-[#FF8C00]" />
+              <h3 className="text-sm font-extrabold text-[#0F172A]">
+                PANEL FA &lt;GO&gt; • MÚLTIPLOS Y RENTABILIDAD
+              </h3>
+            </div>
+            <span className="rounded bg-[#FF8C00]/10 border border-[#FF8C00]/30 px-2 py-0.5 text-[10px] font-black text-[#FF8C00] uppercase">
+              FA &lt;GO&gt;
+            </span>
+          </div>
+
+          {/* Sub-grid Múltiplos */}
+          <div>
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#64748B]">Múltiplos de Valuación</span>
+            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">Market Cap</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{formatMCap(mCapRaw)}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">P/E (TTM)</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.pe_ttm ? `${Number(valMeta.pe_ttm).toFixed(1)}x` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">Forward P/E</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.forward_pe ? `${Number(valMeta.forward_pe).toFixed(1)}x` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">EV / EBITDA</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.ev_ebitda ? `${Number(valMeta.ev_ebitda).toFixed(1)}x` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">P/S (Ventas)</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.ps_ratio ? `${Number(valMeta.ps_ratio).toFixed(1)}x` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">P/B (Libros)</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.pb_ratio ? `${Number(valMeta.pb_ratio).toFixed(1)}x` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">PEG Ratio</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.peg_ratio ? Number(valMeta.peg_ratio).toFixed(2) : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">Beta (1Y)</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{bloomberg?.profile?.beta ? Number(bloomberg.profile.beta).toFixed(2) : '—'}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Sub-grid Márgenes y Rentabilidad */}
+          <div className="pt-2 border-t border-[#D8DEE6]">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#64748B]">Rentabilidad & Márgenes</span>
+            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">Margen Bruto</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.gross_margin !== null && prof.gross_margin !== undefined ? `${Number(prof.gross_margin).toFixed(1)}%` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">Margen Operativo</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.operating_margin !== null && prof.operating_margin !== undefined ? `${Number(prof.operating_margin).toFixed(1)}%` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">Margen Neto</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.net_margin !== null && prof.net_margin !== undefined ? `${Number(prof.net_margin).toFixed(1)}%` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">ROE (Capital)</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.roe !== null && prof.roe !== undefined ? `${Number(prof.roe).toFixed(1)}%` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">ROA / ROIC</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.roic !== null && prof.roic !== undefined ? `${Number(prof.roic).toFixed(1)}%` : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">Deuda / Equity</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.debt_to_equity ? (Number(prof.debt_to_equity) / 100).toFixed(2) : '—'}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">Ventas YoY</div>
+                <div className="text-[15px] font-extrabold tabular-nums mt-0.5">
+                  {prof.revenue_growth_yoy !== null && prof.revenue_growth_yoy !== undefined ? (
+                    <span className={prof.revenue_growth_yoy >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                      {prof.revenue_growth_yoy >= 0 ? '+' : ''}{Number(prof.revenue_growth_yoy).toFixed(1)}%
+                    </span>
+                  ) : '—'}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">EPS YoY</div>
+                <div className="text-[15px] font-extrabold tabular-nums mt-0.5">
+                  {prof.earnings_growth_yoy !== null && prof.earnings_growth_yoy !== undefined ? (
+                    <span className={prof.earnings_growth_yoy >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                      {prof.earnings_growth_yoy >= 0 ? '+' : ''}{Number(prof.earnings_growth_yoy).toFixed(1)}%
+                    </span>
+                  ) : '—'}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* PANEL TECH <GO>: CONFLUENCIA TÉCNICA Y DISTANCIAS EMA */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-[#0052FF]" />
+              <h3 className="text-sm font-extrabold text-[#0F172A]">
+                PANEL TECH &lt;GO&gt; • MEDIAS MÓVILES Y MOMENTO
+              </h3>
+            </div>
+            <span className="rounded bg-[#0052FF]/10 border border-[#0052FF]/30 px-2 py-0.5 text-[10px] font-black text-[#0052FF] uppercase">
+              TECH &lt;GO&gt;
+            </span>
+          </div>
+
+          {/* Tabla de Medias Móviles y Distancias */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#EDEFF4] text-[#64748B] text-xs uppercase font-extrabold border-b border-[#D8DEE6]">
+                <tr>
+                  <th className="py-2.5 px-3">Indicador</th>
+                  <th className="py-2.5 px-3 text-right">Nivel ($)</th>
+                  <th className="py-2.5 px-3 text-right">Distancia %</th>
+                  <th className="py-2.5 px-3 text-right">Tendencia</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#D8DEE6] font-semibold">
+                <tr>
+                  <td className="py-2.5 px-3 font-extrabold text-[#0F172A]">EMA 21 (Corto Plazo)</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-[#0F172A] font-extrabold">
+                    ${Number(tech.ema_21 ?? priceUsd).toFixed(2)}
+                  </td>
+                  <td className="py-2.5 px-3 text-right tabular-nums font-extrabold">
+                    <span className={(tech.dist_ema_21_pct ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                      {(tech.dist_ema_21_pct ?? 0) >= 0 ? '+' : '-'}{Math.abs(tech.dist_ema_21_pct ?? 0).toFixed(1)}%
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-extrabold">
+                    <span className={`inline-block px-2 py-0.5 rounded text-[10px] ${(tech.dist_ema_21_pct ?? 0) >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'}`}>
+                      {(tech.dist_ema_21_pct ?? 0) >= 0 ? 'SOBRE MEDIA' : 'BAJO MEDIA'}
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-3 font-extrabold text-[#0F172A]">EMA 52 (Medio Plazo)</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-[#0F172A] font-extrabold">
+                    ${Number(tech.ema_52 ?? priceUsd).toFixed(2)}
+                  </td>
+                  <td className="py-2.5 px-3 text-right tabular-nums font-extrabold">
+                    <span className={(tech.dist_ema_52_pct ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                      {(tech.dist_ema_52_pct ?? 0) >= 0 ? '+' : '-'}{Math.abs(tech.dist_ema_52_pct ?? 0).toFixed(1)}%
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-extrabold">
+                    <span className={`inline-block px-2 py-0.5 rounded text-[10px] ${(tech.dist_ema_52_pct ?? 0) >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'}`}>
+                      {(tech.dist_ema_52_pct ?? 0) >= 0 ? 'SOBRE MEDIA' : 'BAJO MEDIA'}
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-3 font-extrabold text-[#0F172A]">EMA 200 (Institucional)</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-[#0F172A] font-extrabold">
+                    ${Number(tech.ema_200 ?? priceUsd).toFixed(2)}
+                  </td>
+                  <td className="py-2.5 px-3 text-right tabular-nums font-extrabold">
+                    <span className={(tech.dist_ema_200_pct ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                      {(tech.dist_ema_200_pct ?? 0) >= 0 ? '+' : '-'}{Math.abs(tech.dist_ema_200_pct ?? 0).toFixed(1)}%
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-extrabold">
+                    <span className={`inline-block px-2 py-0.5 rounded text-[10px] ${(tech.dist_ema_200_pct ?? 0) >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'}`}>
+                      {(tech.dist_ema_200_pct ?? 0) >= 0 ? 'ALCISTA LARGO' : 'BAJISTA'}
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {/* Sub-grid Osciladores y Volatilidad */}
+          <div className="pt-2 border-t border-[#D8DEE6]">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#64748B]">Momento y Volatilidad</span>
+            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">RSI (14)</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">
+                  <span className={(tech.rsi_14 ?? 50) >= 70 ? 'text-[#E11D48]' : (tech.rsi_14 ?? 50) <= 30 ? 'text-[#059669]' : 'text-[#0F172A]'}>
+                    {Number(tech.rsi_14 ?? 50).toFixed(1)}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">MACD Histograma</div>
+                <div className="text-[15px] font-extrabold tabular-nums mt-0.5">
+                  <span className={(tech.macd_hist ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                    {Number(tech.macd_hist ?? 0).toFixed(2)}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">ATR (14D)</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">${Number(tech.atr ?? 0).toFixed(2)}</div>
+              </div>
+              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
+                <div className="text-[10px] font-semibold text-[#64748B]">SMA 50</div>
+                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">${Number(tech.sma_50 ?? priceUsd).toFixed(2)}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── 5. BALANCES & SMART MONEY ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Balances & Earnings */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
@@ -334,7 +607,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         </div>
       </div>
 
-      {/* ── NOTICIAS CON SENTIMIENTO ── */}
+      {/* ── 6. NOTICIAS CON SENTIMIENTO ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

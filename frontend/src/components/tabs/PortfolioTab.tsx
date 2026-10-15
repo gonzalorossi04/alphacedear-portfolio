@@ -16,7 +16,8 @@ import {
   BarChart3, 
   ArrowUpDown,
   Eye,
-  EyeOff
+  EyeOff,
+  RefreshCw
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -27,7 +28,7 @@ import {
   Tooltip 
 } from 'recharts';
 import { PortfolioResponse, PerformanceResponse, MonthlyReturnItem, YearlyReturnItem } from '../../types';
-import { addTransaction, deleteTransaction, fetchPerformance } from '../../services/api';
+import { addTransaction, deleteTransaction, fetchPerformance, triggerIebSync } from '../../services/api';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 
@@ -75,6 +76,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   // Modal para agregar transacción manual
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submittingTx, setSubmittingTx] = useState(false);
+  const [syncingIeb, setSyncingIeb] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     symbol: 'NVDA.BA',
@@ -119,29 +121,30 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   const closed_positions = data?.closed_positions || [];
   const transactions = data?.transactions || [];
 
-  // Formateadores numéricos con signo "-" estricto para negativos
-  const formatMoney = (val: number | undefined | null, showPlus = false) => {
-    if (typeof val !== 'number' || isNaN(val)) return '$0';
-    const absStr = Math.abs(val).toLocaleString('es-AR', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    });
-    if (val < 0) return `-$${absStr}`;
-    if (showPlus && val > 0) return `+$${absStr}`;
-    return `$${absStr}`;
+  // Formateadores numéricos con regla estricta: USD siempre 2 dec, ARS siempre 0 dec, signo '-' explícito
+  const formatMoney = (val: number | undefined | null, showPlus = false, forceCurrency?: 'ARS' | 'USD') => {
+    const isUSD = (forceCurrency || currency) === 'USD';
+    if (typeof val !== 'number' || isNaN(val)) return isUSD ? '$0.00' : '$0';
+    const formattedNum = isUSD
+      ? Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : Math.abs(val).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+
+    if (val < -0.00001) return `-$${formattedNum}`;
+    if (showPlus && val > 0.00001) return `+$${formattedNum}`;
+    return `$${formattedNum}`;
   };
 
   const formatPct = (val: number | undefined | null, showPlus = true) => {
     if (typeof val !== 'number' || isNaN(val)) return '0.0%';
     const absVal = Math.abs(val).toFixed(1);
-    if (val < 0) return `-${absVal}%`;
-    if (showPlus && val > 0) return `+${absVal}%`;
+    if (val < -0.0001) return `-${absVal}%`;
+    if (showPlus && val > 0.0001) return `+${absVal}%`;
     return `${absVal}%`;
   };
 
-  const maskMoney = (val: number | undefined | null, showPlus = false) => {
+  const maskMoney = (val: number | undefined | null, showPlus = false, forceCurrency?: 'ARS' | 'USD') => {
     if (isPrivateMode) return '••••••';
-    return formatMoney(val, showPlus);
+    return formatMoney(val, showPlus, forceCurrency);
   };
 
   const maskQty = (val: number | undefined | null) => {
@@ -605,7 +608,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <LoadingSpinner className="h-full" />
             ) : performanceData && performanceData.series && performanceData.series.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={performanceData.series}>
+                <LineChart data={performanceData.series} margin={{ top: 8, right: 10, left: 10, bottom: 0 }}>
                   <XAxis 
                     dataKey="date" 
                     ticks={xTicks}
@@ -628,6 +631,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     axisLine={false}
                     domain={['auto', 'auto']}
                     orientation="right"
+                    width={42}
                   />
                   <Tooltip 
                     contentStyle={{ 
@@ -684,7 +688,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           </div>
         </div>
 
-        {/* COLUMNA 2 (40%): GRÁFICO eToro ("Rendimiento") - Solo Cartera, Sin Globos Superiores */}
+        {/* COLUMNA 2 (40%): GRÁFICO eToro ("Rendimiento") - Con comparativa SPY/QQQ en hover */}
         <div className="lg:col-span-2 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-3">
@@ -711,17 +715,40 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               </div>
             </div>
 
-            {/* Hover Tooltip / Indicador Superior Dinámico */}
+            {/* Hover Tooltip / Indicador Superior Dinámico con Doble Benchmark (Portfolio, SPY, QQQ) */}
             <div className="h-6 flex items-center justify-between text-xs tabular-nums mb-2">
               {hoveredBar ? (
                 <>
                   <span className="font-extrabold text-[#0F172A]">{hoveredBar.label}</span>
-                  <span className={`font-extrabold ${
-                    (hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? 'text-[#3F7443]' : 'text-[#B24040]'
-                  }`}>
-                    {(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? '+' : ''}
-                    {(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0).toFixed(2)}%
-                  </span>
+                  <div className="flex items-center gap-2 text-xs font-bold tabular-nums">
+                    <div>
+                      <span className="text-[#64748B] font-semibold">Port: </span>
+                      <span className={`font-extrabold ${
+                        (hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? 'text-[#3F7443]' : 'text-[#B24040]'
+                      }`}>
+                        {(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? '+' : ''}
+                        {(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0).toFixed(2)}%
+                      </span>
+                    </div>
+                    {typeof (hoveredBar.sp500 ?? hoveredBar.spy_pct) === 'number' && (
+                      <div>
+                        <span className="text-[#64748B] font-semibold">SPY: </span>
+                        <span className="font-extrabold text-[#64748B]">
+                          {(hoveredBar.sp500 ?? hoveredBar.spy_pct ?? 0) >= 0 ? '+' : ''}
+                          {(hoveredBar.sp500 ?? hoveredBar.spy_pct ?? 0).toFixed(2)}%
+                        </span>
+                      </div>
+                    )}
+                    {typeof (hoveredBar.nasdaq ?? hoveredBar.qqq_pct) === 'number' && (
+                      <div>
+                        <span className="text-[#64748B] font-semibold">QQQ: </span>
+                        <span className="font-extrabold text-[#0284C7]">
+                          {(hoveredBar.nasdaq ?? hoveredBar.qqq_pct ?? 0) >= 0 ? '+' : ''}
+                          {(hoveredBar.nasdaq ?? hoveredBar.qqq_pct ?? 0).toFixed(2)}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </>
               ) : (
                 <div className="flex items-center justify-between w-full text-[11px] text-[#64748B] font-semibold">
@@ -734,17 +761,17 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             </div>
           </div>
 
-          {/* ── GRÁFICO DE PISTAS VERTICALES CON BARRAS ESTILO eTORO ── */}
-          <div className="relative h-56 w-full flex items-center pt-1">
-            {/* Eje Y a la derecha con margen y ancho dedicado */}
-            <div className="absolute right-0 top-0 bottom-6 w-12 flex flex-col justify-between text-[10px] font-bold text-[#64748B] pointer-events-none pr-1 tabular-nums text-right">
+          {/* ── GRÁFICO DE PISTAS VERTICALES CON BARRAS ESTILO eTORO CON MÁRGENES SIMÉTRICOS ── */}
+          <div className="relative h-56 w-full flex items-center pt-1 px-2.5">
+            {/* Eje Y a la derecha con margen simétrico */}
+            <div className="absolute right-2.5 top-0 bottom-6 w-11 flex flex-col justify-between text-[10px] font-bold text-[#64748B] pointer-events-none tabular-nums text-right">
               <span>+{maxBarAbs}%</span>
               <span>0%</span>
               <span>-{maxBarAbs}%</span>
             </div>
 
-            {/* Contenedor de Columnas con Pistas Verticales con margen derecho dedicado */}
-            <div className="w-[calc(100%-52px)] mr-[52px] h-full flex items-stretch gap-1.5 z-10 pb-6 relative">
+            {/* Contenedor de Columnas con Pistas Verticales con margen simétrico */}
+            <div className="w-[calc(100%-48px)] mr-[48px] h-full flex items-stretch gap-1.5 z-10 pb-6 relative">
               {/* Línea horizontal central 0% */}
               <div className="absolute left-0 right-0 top-[calc(50%-12px)] -translate-y-1/2 border-b border-[#D8DEE6] z-0" />
 
@@ -757,6 +784,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     key={idx}
                     onMouseEnter={() => setHoveredBar(bar)}
                     onMouseLeave={() => setHoveredBar(null)}
+                    onClick={() => setHoveredBar(hoveredBar === bar ? null : bar)}
                     className="flex-1 relative flex flex-col items-center group cursor-pointer"
                   >
                     {/* Pista Vertical Fondo sutil eToro */}
@@ -820,6 +848,34 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                 className="hidden"
               />
             </label>
+
+            {/* Sincronización Automática Dual con Broker IEB */}
+            <button
+              onClick={async () => {
+                setSyncingIeb(true);
+                try {
+                  const res = await triggerIebSync();
+                  queryClient.invalidateQueries({ queryKey: ['portfolio'] });
+                  queryClient.invalidateQueries({ queryKey: ['performance'] });
+                  onReload();
+                  if (res && res.total_new_boletos > 0) {
+                    alert(`¡Sincronización IEB exitosa! Se procesaron ${res.total_new_boletos} boletos nuevos.`);
+                  } else {
+                    alert('Sincronización IEB completada: al día (sin nuevos boletos).');
+                  }
+                } catch (err: any) {
+                  alert(`Error al sincronizar IEB: ${err.message}`);
+                } finally {
+                  setSyncingIeb(false);
+                }
+              }}
+              disabled={syncingIeb}
+              className="flex items-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-3 py-1.5 text-xs font-bold text-[#0F172A] cursor-pointer transition-all disabled:opacity-50"
+              title="Sincronizar boletos de Invertir en Bolsa (Gmail / Yahoo Mail)"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 text-[#0052FF] ${syncingIeb ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Sync IEB</span>
+            </button>
           </div>
         </div>
 
@@ -872,11 +928,32 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   <div className="text-[16px] md:text-[17px] font-extrabold text-[#0F172A] tabular-nums tracking-tight leading-tight whitespace-nowrap">
                     {maskMoney(posVal)}
                   </div>
-                  <div className={`text-[13px] md:text-[14px] font-bold tabular-nums leading-tight whitespace-nowrap ${
-                    pnlVal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
-                  }`}>
-                    {maskMoney(pnlVal, true)} ({formatPct(pnlPct)})
-                  </div>
+                  {(() => {
+                    const pnlMoneyStr = maskMoney(pnlVal, true);
+                    const pnlPctStr = `(${formatPct(pnlPct)})`;
+                    const fullPnlStr = `${pnlMoneyStr} ${pnlPctStr}`;
+                    const isPnlLong = Math.abs(pnlVal) >= 100 || fullPnlStr.length > 11;
+                    const isPositive = pnlVal >= 0;
+                    const textColor = isPositive ? 'text-[#059669]' : 'text-[#E11D48]';
+
+                    if (isPnlLong) {
+                      return (
+                        <div className={`flex flex-col items-end leading-tight text-right ${textColor}`}>
+                          <span className="text-[13px] md:text-[14px] font-extrabold tabular-nums whitespace-nowrap">
+                            {pnlMoneyStr}
+                          </span>
+                          <span className="text-[11px] md:text-[12px] font-bold tabular-nums whitespace-nowrap opacity-90">
+                            {pnlPctStr}
+                          </span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className={`text-[13px] md:text-[14px] font-bold tabular-nums leading-tight whitespace-nowrap ${textColor}`}>
+                        {fullPnlStr}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             );

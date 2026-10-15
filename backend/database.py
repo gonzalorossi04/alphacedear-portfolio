@@ -90,6 +90,21 @@ class PortfolioTransaction(Base):
     created_at       = Column(String, nullable=False)
 
 
+class SyncedIebBoleto(Base):
+    """Registro de boletos sincronizados desde IEB para evitar duplicados."""
+    __tablename__ = "synced_ieb_boletos"
+
+    boleto_number = Column(String, primary_key=True)   # Identificador único de boleto
+    comitente     = Column(String, nullable=False)     # "362866" o "365702"
+    portfolio_id  = Column(String, nullable=False)     # "portfolio_1" o "portfolio_2"
+    ticker        = Column(String, nullable=False)     # ej. "AAPL.BA"
+    op_type       = Column(String, nullable=False)     # "BUY" | "SELL"
+    quantity      = Column(Float,  nullable=False)
+    price_ars     = Column(Float,  nullable=False)
+    trade_date    = Column(String, nullable=False)     # "YYYYMMDD"
+    synced_at     = Column(String, nullable=False)
+
+
 # ── Crear tablas ───────────────────────────────────────────────────────────────
 Base.metadata.create_all(bind=engine)
 
@@ -340,6 +355,80 @@ def get_transaction_by_id(tx_id: int) -> Optional[Dict]:
             "commission": tx.commission, "comment": tx.comment,
             "source": tx.source, "created_at": tx.created_at
         }
+    finally:
+        db.close()
+
+
+def is_boleto_synced(boleto_number: str) -> bool:
+    """Verifica si un boleto ya fue procesado e insertado."""
+    db = SessionLocal()
+    try:
+        return db.query(SyncedIebBoleto).filter(SyncedIebBoleto.boleto_number == str(boleto_number)).first() is not None
+    finally:
+        db.close()
+
+
+def record_synced_boleto(
+    boleto_number: str,
+    comitente: str,
+    portfolio_id: str,
+    ticker: str,
+    op_type: str,
+    quantity: float,
+    price_ars: float,
+    trade_date: str
+) -> None:
+    """Registra un boleto sincronizado en synced_ieb_boletos."""
+    db = SessionLocal()
+    try:
+        b = SyncedIebBoleto(
+            boleto_number=str(boleto_number),
+            comitente=str(comitente),
+            portfolio_id=str(portfolio_id),
+            ticker=str(ticker),
+            op_type=str(op_type).upper().strip(),
+            quantity=float(quantity),
+            price_ars=float(price_ars),
+            trade_date=str(trade_date),
+            synced_at=datetime.now().isoformat()
+        )
+        db.add(b)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise RuntimeError(f"Error al registrar boleto sincronizado: {e}")
+    finally:
+        db.close()
+
+
+def get_synced_boletos_count() -> int:
+    """Devuelve el total de boletos IEB registrados."""
+    db = SessionLocal()
+    try:
+        return db.query(SyncedIebBoleto).count()
+    finally:
+        db.close()
+
+
+def get_synced_boletos(limit: int = 50) -> List[Dict]:
+    """Retorna los últimos boletos sincronizados."""
+    db = SessionLocal()
+    try:
+        rows = db.query(SyncedIebBoleto).order_by(SyncedIebBoleto.trade_date.desc()).limit(limit).all()
+        return [
+            {
+                "boleto_number": r.boleto_number,
+                "comitente": r.comitente,
+                "portfolio_id": r.portfolio_id,
+                "ticker": r.ticker,
+                "op_type": r.op_type,
+                "quantity": r.quantity,
+                "price_ars": r.price_ars,
+                "trade_date": r.trade_date,
+                "synced_at": r.synced_at,
+            }
+            for r in rows
+        ]
     finally:
         db.close()
 

@@ -63,6 +63,7 @@ from database import (
     get_cached, set_cached, clear_cache,
     get_transactions, add_transaction, delete_transaction,
     get_portfolios_meta, update_portfolio_name, seed_portfolio_from_csv,
+    get_synced_boletos, get_synced_boletos_count,
     PortfolioTransaction, SessionLocal,
 )
 from live_market_engine import (
@@ -73,6 +74,8 @@ from live_market_engine import (
     close_async_client,
     calculate_opportunity_score,
 )
+from ieb_sync import sync_ieb_emails, IEB_SYNC_STATUS
+
 
 # ── Rutas ─────────────────────────────────────────────────────────────────────
 BACKEND_DIR        = Path(__file__).parent
@@ -106,9 +109,24 @@ async def lifespan(app: FastAPI):
         background_market_worker(CEDEAR_CATALOG, get_all_active_symbols)
     )
 
+    # Worker de sincronización en segundo plano con Broker IEB (cada 3 minutos)
+    async def background_ieb_worker():
+        await asyncio.sleep(5)  # Espera inicial para no trabar el arranque
+        while True:
+            try:
+                await asyncio.to_thread(sync_ieb_emails)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                print(f"[IEB] Error en worker de fondo: {e}")
+            await asyncio.sleep(180)  # 3 minutos
+
+    ieb_task = asyncio.create_task(background_ieb_worker())
+
     yield
 
-    # Shutdown: Detención limpia del worker y cierre del cliente HTTP
+    # Shutdown: Detención limpia de workers y cierre de cliente HTTP
+    ieb_task.cancel()
     worker_task.cancel()
     await close_async_client()
 
@@ -935,6 +953,115 @@ def get_asset_detail(
     )
     swing_res = scan_swing_setups(a360["usd_ticker"])
 
+    # Cálculo de métricas técnicas (EMA 21, 52, 200, SMA 50, 200, RSI 14, MACD, ATR)
+    low_52w = float(merged_info.get("fiftyTwoWeekLow") or 0.0)
+    high_52w = float(merged_info.get("fiftyTwoWeekHigh") or 0.0)
+
+    # Indicadores técnicos sobre velas históricas
+    import pandas as pd
+    tech_metrics = {
+        "ema_21": round(usd_price, 2), "ema_52": round(usd_price, 2), "ema_200": round(usd_price, 2),
+        "sma_50": round(usd_price, 2), "sma_200": round(usd_price, 2),
+        "dist_ema_21_pct": 0.0, "dist_ema_52_pct": 0.0, "dist_ema_200_pct": 0.0,
+        "rsi_14": 50.0, "macd": 0.0, "macd_signal": 0.0, "macd_hist": 0.0, "atr": 0.0,
+    }
+    if candles and len(candles) >= 5:
+        try:
+            cdf = pd.DataFrame(candles)
+            c = cdf["close"].astype(float)
+            h = cdf["high"].astype(float) if "high" in cdf.columns else c
+            l = cdf["low"].astype(float) if "low" in cdf.columns else c
+            if usd_price > 0 and len(c) > 0:
+                c.iloc[-1] = usd_price
+            n = len(c)
+
+            e21 = float(c.ewm(span=21, adjust=False).mean().iloc[-1])
+            e52 = float(c.ewm(span=52, adjust=False).mean().iloc[-1])
+            e200 = float(c.ewm(span=200, adjust=False).mean().iloc[-1])
+            s50 = float(c.rolling(min(50, n)).mean().iloc[-1])
+            s200 = float(c.rolling(min(200, n)).mean().iloc[-1])
+
+            delta = c.diff()
+            gain = delta.clip(lower=0).rolling(14).mean()
+            loss = (-delta.clip(upper=0)).rolling(14).mean()
+            rs = gain / (loss + 1e-9)
+            rsi_s = 100.0 - (100.0 / (1.0 + rs))
+            rsi_val = float(rsi_s.iloc[-1]) if not pd.isna(rsi_s.iloc[-1]) else 50.0
+
+            ema12 = c.ewm(span=12, adjust=False).mean()
+            ema26 = c.ewm(span=26, adjust=False).mean()
+            m_line = ema12 - ema26
+            m_sig = m_line.ewm(span=9, adjust=False).mean()
+            m_hist = m_line - m_sig
+
+            tr1 = h - l
+            tr2 = (h - c.shift()).abs()
+            tr3 = (l - c.shift()).abs()
+            tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+            atr_val = float(tr.rolling(min(14, n)).mean().iloc[-1])
+
+            tech_metrics = {
+                "ema_21": round(e21, 2),
+                "ema_52": round(e52, 2),
+                "ema_200": round(e200, 2),
+                "sma_50": round(s50, 2),
+                "sma_200": round(s200, 2),
+                "dist_ema_21_pct": round(((usd_price - e21) / e21) * 100.0, 2) if e21 > 0 else 0.0,
+                "dist_ema_52_pct": round(((usd_price - e52) / e52) * 100.0, 2) if e52 > 0 else 0.0,
+                "dist_ema_200_pct": round(((usd_price - e200) / e200) * 100.0, 2) if e200 > 0 else 0.0,
+                "rsi_14": round(rsi_val, 1),
+                "macd": round(float(m_line.iloc[-1]), 2),
+                "macd_signal": round(float(m_sig.iloc[-1]), 2),
+                "macd_hist": round(float(m_hist.iloc[-1]), 2),
+                "atr": round(atr_val, 2),
+            }
+        except Exception as e:
+            print(f"[WARN] Error calculando tecnicos para {usd_ticker}: {e}")
+
+    dist_high_pct = round(((usd_price - high_52w) / high_52w) * 100.0, 2) if high_52w > 0 else 0.0
+    dist_low_pct = round(((usd_price - low_52w) / low_52w) * 100.0, 2) if low_52w > 0 else 0.0
+
+    bloomberg_profile = {
+        "ticker": a360["usd_ticker"],
+        "display_symbol": f"{a360['usd_ticker']} US EQUITY",
+        "company_name": merged_info.get("longName") or a360.get("company_name", a360["usd_ticker"]),
+        "exchange": merged_info.get("exchange") or ("NASDAQ" if a360["usd_ticker"] in ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA"] else "NYSE"),
+        "sector": a360.get("sector") or merged_info.get("sector", "Equities"),
+        "industry": merged_info.get("industry", ""),
+        "price_usd": round(usd_price, 2),
+        "day_change_pct": round(float(merged_info.get("regularMarketChangePercent") or 0.0), 2),
+        "market_cap": merged_info.get("marketCap"),
+        "beta": merged_info.get("beta"),
+        "high_52w": round(high_52w, 2),
+        "low_52w": round(low_52w, 2),
+        "dist_high_52w_pct": dist_high_pct,
+        "dist_low_52w_pct": dist_low_pct,
+    }
+
+    bloomberg_valuation = {
+        "fair_value_usd": round(float(val.get("composite_fair_value_usd") or 0.0), 2),
+        "upside_potential_pct": round(float(val.get("upside_potential_pct") or 0.0), 2),
+        "margin_of_safety_pct": round(float(val.get("margin_of_safety_pct") or 0.0), 2),
+        "valuation_status": val.get("valuation_status", "EN PRECIO JUSTO"),
+        "pe_ttm": merged_info.get("trailingPE"),
+        "forward_pe": merged_info.get("forwardPE"),
+        "ps_ratio": merged_info.get("priceToSalesTrailing12Months"),
+        "pb_ratio": merged_info.get("priceToBook"),
+        "ev_ebitda": merged_info.get("enterpriseToEbitda"),
+        "peg_ratio": merged_info.get("pegRatio"),
+    }
+
+    bloomberg_profitability = {
+        "gross_margin": round(float(merged_info.get("grossMargins") or 0.0) * 100.0, 2) if merged_info.get("grossMargins") is not None else None,
+        "operating_margin": round(float(merged_info.get("operatingMargins") or 0.0) * 100.0, 2) if merged_info.get("operatingMargins") is not None else None,
+        "net_margin": round(float(merged_info.get("profitMargins") or 0.0) * 100.0, 2) if merged_info.get("profitMargins") is not None else None,
+        "roe": round(float(merged_info.get("returnOnEquity") or 0.0) * 100.0, 2) if merged_info.get("returnOnEquity") is not None else None,
+        "roic": round(float(merged_info.get("returnOnAssets") or 0.0) * 100.0, 2) if merged_info.get("returnOnAssets") is not None else None,
+        "debt_to_equity": merged_info.get("debtToEquity"),
+        "revenue_growth_yoy": round(float(merged_info.get("revenueGrowth") or 0.0) * 100.0, 2) if merged_info.get("revenueGrowth") is not None else None,
+        "earnings_growth_yoy": round(float(merged_info.get("earningsGrowth") or 0.0) * 100.0, 2) if merged_info.get("earningsGrowth") is not None else None,
+    }
+
     combined = {
         **a360,
         "valuation": val,
@@ -943,6 +1070,12 @@ def get_asset_detail(
             "longs":  swing_res.get("longs", []),
             "shorts": swing_res.get("shorts", []),
             "smc":    swing_res.get("smc", {}),
+        },
+        "bloomberg": {
+            "profile": bloomberg_profile,
+            "valuation": bloomberg_valuation,
+            "profitability": bloomberg_profitability,
+            "technicals": tech_metrics,
         },
         "updated_at": datetime.now().isoformat()
     }
@@ -979,6 +1112,33 @@ def get_swing_scanner(refresh: bool = Query(False)):
         "short_opportunities": all_shorts,
         "updated_at":        datetime.now().isoformat()
     })
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ENDPOINT 8: Sincronización Automática con Broker IEB
+# ═══════════════════════════════════════════════════════════════════════════════
+@app.post("/api/ieb/sync")
+async def trigger_ieb_sync():
+    """Ejecuta sincronización de boletos de ambas cuentas de IEB bajo demanda."""
+    try:
+        res = await asyncio.to_thread(sync_ieb_emails)
+        return sanitize_for_json(res)
+    except Exception as e:
+        raise HTTPException(500, f"Error durante sincronización IEB: {e}")
+
+
+@app.get("/api/ieb/status")
+def get_ieb_status():
+    """Retorna el estado de la sincronización IEB y los últimos boletos procesados."""
+    try:
+        recent = get_synced_boletos(limit=30)
+        return sanitize_for_json({
+            "status": IEB_SYNC_STATUS,
+            "recent_boletos": recent,
+        })
+    except Exception as e:
+        raise HTTPException(500, f"Error consultando estado IEB: {e}")
+
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

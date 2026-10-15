@@ -124,20 +124,17 @@ const SetupCard: React.FC<{
   onSelectAsset: (ticker: string) => void;
 }> = ({ setup, onSelectAsset }) => {
   const isLong = setup.direction === 'LONG';
-  const ticker = setup.ticker_usd || setup.ticker_ba || 'ASSET';
+  const cleanTicker = (setup.ticker_usd || setup.ticker_ba || 'ASSET').replace(/\.BA$/i, '').toUpperCase();
 
   return (
     <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:border-[#0052FF]/40 transition-all text-xs font-sans">
       {/* Cabecera del Setup con StockLogo */}
       <div className="flex items-start justify-between gap-2 border-b border-[#D8DEE6] pb-3 mb-3">
         <div className="flex items-center gap-3">
-          <StockLogo ticker={ticker} size="md" />
+          <StockLogo ticker={cleanTicker} size="md" />
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-extrabold text-[#0F172A] text-base">{ticker}</span>
-              {setup.ticker_ba && (
-                <span className="text-xs font-semibold text-[#64748B]">({setup.ticker_ba})</span>
-              )}
+              <span className="font-extrabold text-[#0F172A] text-base">{cleanTicker}</span>
               <span
                 className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
                   isLong 
@@ -214,7 +211,7 @@ const SetupCard: React.FC<{
 
       {/* Botón Ver Gráfico en Deep Dive */}
       <button
-        onClick={() => onSelectAsset(ticker)}
+        onClick={() => onSelectAsset(cleanTicker)}
         className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] hover:bg-[#EDEFF4] hover:border-[#0052FF]/30 py-2 text-xs font-bold text-[#0F172A] transition-all shadow-sm active:scale-98"
       >
         <span>Abrir en 360°</span>

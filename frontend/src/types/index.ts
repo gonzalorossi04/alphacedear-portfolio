@@ -350,6 +350,61 @@ export interface Asset360Response {
     shorts: SwingSetup[];
     smc: Record<string, any>;
   };
+  bloomberg?: {
+    profile: {
+      ticker: string;
+      display_symbol: string;
+      company_name: string;
+      exchange: string;
+      sector: string;
+      industry: string;
+      price_usd: number;
+      day_change_pct: number;
+      market_cap?: number;
+      beta?: number;
+      high_52w?: number;
+      low_52w?: number;
+      dist_high_52w_pct?: number;
+      dist_low_52w_pct?: number;
+    };
+    valuation: {
+      fair_value_usd: number;
+      upside_potential_pct: number;
+      margin_of_safety_pct: number;
+      valuation_status: string;
+      pe_ttm?: number;
+      forward_pe?: number;
+      ps_ratio?: number;
+      pb_ratio?: number;
+      ev_ebitda?: number;
+      peg_ratio?: number;
+    };
+    profitability: {
+      gross_margin?: number | null;
+      operating_margin?: number | null;
+      net_margin?: number | null;
+      roe?: number | null;
+      roic?: number | null;
+      debt_to_equity?: number | null;
+      revenue_growth_yoy?: number | null;
+      earnings_growth_yoy?: number | null;
+    };
+    technicals: {
+      ema_21?: number;
+      ema_52?: number;
+      ema_200?: number;
+      sma_50?: number;
+      sma_200?: number;
+      dist_ema_21_pct?: number;
+      dist_ema_52_pct?: number;
+      dist_ema_200_pct?: number;
+      rsi_14?: number;
+      macd?: number;
+      macd_signal?: number;
+      macd_hist?: number;
+      atr?: number;
+    };
+  };
   updated_at: string;
 }
 

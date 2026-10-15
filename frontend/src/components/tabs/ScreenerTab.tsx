@@ -57,6 +57,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
             </thead>
             <tbody className="divide-y divide-[#D8DEE6]">
               {top10.map((asset, index) => {
+                const cleanTicker = (asset.ticker_usd || asset.ticker_ba).replace(/\.BA$/i, '').toUpperCase();
                 const dayChange = asset.day_change_pct ?? 0;
                 const isDayPos = dayChange >= 0;
                 const score = asset.opportunity_score ?? asset.hybrid_score ?? 0;
@@ -65,8 +66,8 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
 
                 return (
                   <tr
-                    key={asset.ticker_ba}
-                    onClick={() => onSelectAsset(asset.ticker_ba)}
+                    key={cleanTicker}
+                    onClick={() => onSelectAsset(cleanTicker)}
                     className="hover:bg-[#EDEFF4] transition-colors cursor-pointer group"
                   >
                     {/* Rank */}
@@ -76,17 +77,16 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                       </span>
                     </td>
 
-                    {/* Activo con StockLogo */}
-                    {/* Ticker */}
+                    {/* Activo con StockLogo sin sufijo .BA */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
-                        <StockLogo ticker={asset.ticker_usd} size="sm" />
+                        <StockLogo ticker={cleanTicker} size="sm" />
                         <div>
                           <div className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px] group-hover:text-[#0052FF] transition-colors">
-                            {asset.ticker_ba}
+                            {cleanTicker}
                           </div>
                           <span className="text-[13px] md:text-[14px] text-[#64748B] font-semibold">
-                            {asset.ticker_usd} • {asset.ratio}:1
+                            {asset.company_name}
                           </span>
                         </div>
                       </div>
@@ -100,7 +100,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                       <span className="text-xs text-[#64748B]">{asset.sector}</span>
                     </td>
 
-                    {/* Precio USD */}
+                    {/* Precio USD (2 decimales) */}
                     <td className="py-3.5 px-3 font-extrabold text-[#0F172A] tabular-nums text-[16px] md:text-[17px]">
                       ${(asset.price_usd ?? 0).toFixed(2)}
                     </td>
@@ -146,7 +146,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          onSelectAsset(asset.ticker_ba);
+                          onSelectAsset(cleanTicker);
                         }}
                         className="inline-flex items-center gap-1 rounded-xl bg-[#EDEFF4] hover:bg-[#0052FF]/10 hover:text-[#0052FF] px-2.5 py-1 text-xs font-extrabold text-[#0F172A] transition-colors"
                       >
