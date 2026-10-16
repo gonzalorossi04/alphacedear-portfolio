@@ -17,7 +17,9 @@ import {
   ArrowUpDown,
   Eye,
   EyeOff,
-  RefreshCw
+  RefreshCw,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -31,6 +33,7 @@ import { PortfolioResponse, PerformanceResponse, MonthlyReturnItem, YearlyReturn
 import { addTransaction, deleteTransaction, fetchPerformance, triggerIebSync } from '../../services/api';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
+import { formatMoney, formatPct, formatQuantity } from '../../utils/formatters';
 
 interface PortfolioTabProps {
   data: PortfolioResponse | null;
@@ -121,36 +124,15 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   const closed_positions = data?.closed_positions || [];
   const transactions = data?.transactions || [];
 
-  // Formateadores numéricos con regla estricta: USD siempre 2 dec, ARS siempre 0 dec, signo '-' explícito
-  const formatMoney = (val: number | undefined | null, showPlus = false, forceCurrency?: 'ARS' | 'USD') => {
-    const isUSD = (forceCurrency || currency) === 'USD';
-    if (typeof val !== 'number' || isNaN(val)) return isUSD ? '$0.00' : '$0';
-    const formattedNum = isUSD
-      ? Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-      : Math.abs(val).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
-
-    if (val < -0.00001) return `-$${formattedNum}`;
-    if (showPlus && val > 0.00001) return `+$${formattedNum}`;
-    return `$${formattedNum}`;
-  };
-
-  const formatPct = (val: number | undefined | null, showPlus = true) => {
-    if (typeof val !== 'number' || isNaN(val)) return '0.0%';
-    const absVal = Math.abs(val).toFixed(1);
-    if (val < -0.0001) return `-${absVal}%`;
-    if (showPlus && val > 0.0001) return `+${absVal}%`;
-    return `${absVal}%`;
-  };
-
+  // Formateadores numéricos centralizados con regla estricta: USD 1.000,00 (2 dec), ARS 1.000 (0 dec), signo '-' explícito
   const maskMoney = (val: number | undefined | null, showPlus = false, forceCurrency?: 'ARS' | 'USD') => {
     if (isPrivateMode) return '••••••';
-    return formatMoney(val, showPlus, forceCurrency);
+    return formatMoney(val, showPlus, forceCurrency, currency);
   };
 
   const maskQty = (val: number | undefined | null) => {
     if (isPrivateMode) return '••••••';
-    if (typeof val !== 'number' || isNaN(val)) return '0';
-    return val.toLocaleString('es-AR');
+    return formatQuantity(val);
   };
 
   const fmt = (val: number | undefined | null) => maskMoney(val, false);
@@ -508,7 +490,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
       {/* ── BENTO GRID: CURVA TWR (60%) / GRÁFICO eToro (40%) ── */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* COLUMNA 1 (60%): EVOLUCIÓN TWR EXCLUSIVA YTD Y ALL */}
-        <div className="lg:col-span-3 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        <div className="lg:col-span-3 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] px-4 py-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3 mb-3">
               <h3 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
@@ -578,14 +560,14 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   <div>
                     <span className="text-[#64748B]">Portfolio: </span>
                     <span className={`font-extrabold ${portFinal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
-                      {portFinal >= 0 ? '+' : ''}{portFinal.toFixed(2)}%
+                      {formatPct(portFinal, true, 2)}
                     </span>
                   </div>
                   {typeof spyFinal === 'number' && (compareMode === 'spy' || compareMode === 'todos') && (
                     <div>
                       <span className="text-[#64748B]">S&P 500: </span>
                       <span className="font-extrabold text-[#64748B]">
-                        {spyFinal >= 0 ? '+' : ''}{spyFinal.toFixed(2)}%
+                        {formatPct(spyFinal, true, 2)}
                       </span>
                     </div>
                   )}
@@ -593,7 +575,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     <div>
                       <span className="text-[#64748B]">QQQ: </span>
                       <span className="font-extrabold text-[#0284C7]">
-                        {qqqFinal >= 0 ? '+' : ''}{qqqFinal.toFixed(2)}%
+                        {formatPct(qqqFinal, true, 2)}
                       </span>
                     </div>
                   )}
@@ -608,7 +590,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <LoadingSpinner className="h-full" />
             ) : performanceData && performanceData.series && performanceData.series.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={performanceData.series} margin={{ top: 8, right: 10, left: 10, bottom: 0 }}>
+                <LineChart data={performanceData.series} margin={{ top: 8, right: 0, left: 0, bottom: 0 }}>
                   <XAxis 
                     dataKey="date" 
                     ticks={xTicks}
@@ -625,13 +607,16 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   />
                   <YAxis 
                     stroke="#94A3B8" 
-                    tick={{ fontSize: 10, fill: '#64748B', fontWeight: 700 }}
+                    tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }}
                     tickFormatter={(v) => `${v}%`}
                     tickLine={false}
                     axisLine={false}
                     domain={['auto', 'auto']}
                     orientation="right"
                     width={42}
+                    tickMargin={0}
+                    textAnchor="end"
+                    dx={0}
                   />
                   <Tooltip 
                     contentStyle={{ 
@@ -689,7 +674,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         </div>
 
         {/* COLUMNA 2 (40%): GRÁFICO eToro ("Rendimiento") - Con comparativa SPY/QQQ en hover */}
-        <div className="lg:col-span-2 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        <div className="lg:col-span-2 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] px-4 py-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-3">
               <h3 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
@@ -726,16 +711,14 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       <span className={`font-extrabold ${
                         (hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? 'text-[#3F7443]' : 'text-[#B24040]'
                       }`}>
-                        {(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? '+' : ''}
-                        {(hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0).toFixed(2)}%
+                        {formatPct(hoveredBar.portfolio ?? hoveredBar.return_pct, true, 2)}
                       </span>
                     </div>
                     {typeof (hoveredBar.sp500 ?? hoveredBar.spy_pct) === 'number' && (
                       <div>
                         <span className="text-[#64748B] font-semibold">SPY: </span>
                         <span className="font-extrabold text-[#64748B]">
-                          {(hoveredBar.sp500 ?? hoveredBar.spy_pct ?? 0) >= 0 ? '+' : ''}
-                          {(hoveredBar.sp500 ?? hoveredBar.spy_pct ?? 0).toFixed(2)}%
+                          {formatPct(hoveredBar.sp500 ?? hoveredBar.spy_pct, true, 2)}
                         </span>
                       </div>
                     )}
@@ -743,8 +726,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       <div>
                         <span className="text-[#64748B] font-semibold">QQQ: </span>
                         <span className="font-extrabold text-[#0284C7]">
-                          {(hoveredBar.nasdaq ?? hoveredBar.qqq_pct ?? 0) >= 0 ? '+' : ''}
-                          {(hoveredBar.nasdaq ?? hoveredBar.qqq_pct ?? 0).toFixed(2)}%
+                          {formatPct(hoveredBar.nasdaq ?? hoveredBar.qqq_pct, true, 2)}
                         </span>
                       </div>
                     )}
@@ -754,24 +736,17 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                 <div className="flex items-center justify-between w-full text-[11px] text-[#64748B] font-semibold">
                   <span>{rendimientoView === 'Todo' ? 'Retorno Total Acumulado' : `Retorno ${rendimientoView}`}</span>
                   <span className={`font-extrabold ${dynamicRendimientoAcc >= 0 ? 'text-[#3F7443]' : 'text-[#B24040]'}`}>
-                    {dynamicRendimientoAcc >= 0 ? '+' : ''}{dynamicRendimientoAcc.toFixed(2)}%
+                    {formatPct(dynamicRendimientoAcc, true, 2)}
                   </span>
                 </div>
               )}
             </div>
           </div>
 
-          {/* ── GRÁFICO DE PISTAS VERTICALES CON BARRAS ESTILO eTORO CON MÁRGENES SIMÉTRICOS ── */}
-          <div className="relative h-56 w-full flex items-center pt-1 px-2.5">
-            {/* Eje Y a la derecha con margen simétrico */}
-            <div className="absolute right-2.5 top-0 bottom-6 w-11 flex flex-col justify-between text-[10px] font-bold text-[#64748B] pointer-events-none tabular-nums text-right">
-              <span>+{maxBarAbs}%</span>
-              <span>0%</span>
-              <span>-{maxBarAbs}%</span>
-            </div>
-
-            {/* Contenedor de Columnas con Pistas Verticales con margen simétrico */}
-            <div className="w-[calc(100%-48px)] mr-[48px] h-full flex items-stretch gap-1.5 z-10 pb-6 relative">
+          {/* ── GRÁFICO DE PISTAS VERTICALES CON BARRAS ESTILO eTORO ── */}
+          <div className="h-56 w-full flex items-stretch pt-1">
+            {/* Contenedor de Columnas con Pistas Verticales */}
+            <div className="flex-1 h-full flex items-stretch gap-1.5 z-10 pb-6 relative">
               {/* Línea horizontal central 0% */}
               <div className="absolute left-0 right-0 top-[calc(50%-12px)] -translate-y-1/2 border-b border-[#D8DEE6] z-0" />
 
@@ -817,6 +792,13 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   </div>
                 );
               })}
+            </div>
+
+            {/* Eje Y derecho con ancho exacto 42px idéntico a LineChart */}
+            <div className="w-[42px] shrink-0 text-right pr-0 text-[11px] font-bold text-[#64748B] tabular-nums flex flex-col justify-between pb-6 select-none pointer-events-none">
+              <span>+{maxBarAbs}%</span>
+              <span>0%</span>
+              <span>-{maxBarAbs}%</span>
             </div>
           </div>
         </div>
@@ -909,51 +891,55 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   </div>
                 </div>
 
-                {/* 2. Hoy (En Vivo) - Con whitespace-nowrap y text-right */}
-                <div className="flex flex-col items-end justify-center gap-0.5 px-1 whitespace-nowrap text-right">
-                  <div className="text-[16px] md:text-[17px] font-extrabold text-[#0F172A] tabular-nums tracking-tight leading-tight whitespace-nowrap">
+                {/* 2. Hoy (En Vivo) - Estructurado en 3 renglones exactamente alineados */}
+                <div className="flex flex-col items-end justify-center px-1 whitespace-nowrap text-right">
+                  {/* Renglón 1: Precio Actual */}
+                  <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums tracking-tight leading-5 whitespace-nowrap">
                     {maskMoney(currPrice)}
                   </div>
-                  <div className="text-[13px] md:text-[14px] leading-tight whitespace-nowrap">
-                    <span className={`inline-flex items-center font-bold tabular-nums ${
-                      dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
-                    }`}>
+                  {/* Renglón 2: Cambio Diario Regular */}
+                  <div className="text-[12px] font-bold tabular-nums leading-4 whitespace-nowrap">
+                    <span className={dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
                       {formatPct(dayPct)}
                     </span>
                   </div>
+                  {/* Renglón 3: Pre-Market (Sol) / Post-Market (Luna) */}
+                  <div className="h-4 flex items-center justify-end gap-1 text-[11px] font-bold tabular-nums leading-4 whitespace-nowrap">
+                    {pos.market_session && pos.market_session !== 'REGULAR' && pos.extended_change_pct !== null && pos.extended_change_pct !== undefined ? (
+                      <>
+                        {pos.market_session === 'PRE' ? (
+                          <Sun className="w-3.5 h-3.5 text-[#F59E0B] fill-[#F59E0B]/20 shrink-0" />
+                        ) : (
+                          <Moon className="w-3.5 h-3.5 text-[#3B82F6] fill-[#3B82F6]/20 shrink-0" />
+                        )}
+                        <span className={pos.extended_change_pct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                          {formatPct(pos.extended_change_pct, true, 2)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="inline-block h-4" />
+                    )}
+                  </div>
                 </div>
 
-                {/* 3. Total - Con whitespace-nowrap y text-right */}
-                <div className="flex flex-col items-end justify-center gap-0.5 pl-1 whitespace-nowrap text-right">
-                  <div className="text-[16px] md:text-[17px] font-extrabold text-[#0F172A] tabular-nums tracking-tight leading-tight whitespace-nowrap">
+                {/* 3. Total - Estructurado en 3 renglones exactamente alineados */}
+                <div className="flex flex-col items-end justify-center pl-1 whitespace-nowrap text-right">
+                  {/* Renglón 1: Valor Total */}
+                  <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums tracking-tight leading-5 whitespace-nowrap">
                     {maskMoney(posVal)}
                   </div>
-                  {(() => {
-                    const pnlMoneyStr = maskMoney(pnlVal, true);
-                    const pnlPctStr = `(${formatPct(pnlPct)})`;
-                    const fullPnlStr = `${pnlMoneyStr} ${pnlPctStr}`;
-                    const isPnlLong = Math.abs(pnlVal) >= 100 || fullPnlStr.length > 11;
-                    const isPositive = pnlVal >= 0;
-                    const textColor = isPositive ? 'text-[#059669]' : 'text-[#E11D48]';
-
-                    if (isPnlLong) {
-                      return (
-                        <div className={`flex flex-col items-end leading-tight text-right ${textColor}`}>
-                          <span className="text-[13px] md:text-[14px] font-extrabold tabular-nums whitespace-nowrap">
-                            {pnlMoneyStr}
-                          </span>
-                          <span className="text-[11px] md:text-[12px] font-bold tabular-nums whitespace-nowrap opacity-90">
-                            {pnlPctStr}
-                          </span>
-                        </div>
-                      );
-                    }
-                    return (
-                      <div className={`text-[13px] md:text-[14px] font-bold tabular-nums leading-tight whitespace-nowrap ${textColor}`}>
-                        {fullPnlStr}
-                      </div>
-                    );
-                  })()}
+                  {/* Renglón 2: Ganancia/Pérdida en dinero */}
+                  <div className="text-[12px] font-extrabold tabular-nums leading-4 whitespace-nowrap">
+                    <span className={pnlVal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                      {maskMoney(pnlVal, true)}
+                    </span>
+                  </div>
+                  {/* Renglón 3: Porcentaje de ganancia/pérdida */}
+                  <div className="h-4 flex items-center justify-end text-[11px] font-bold tabular-nums leading-4 whitespace-nowrap">
+                    <span className={pnlPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                      ({formatPct(pnlPct, true, 1)})
+                    </span>
+                  </div>
                 </div>
               </div>
             );
@@ -1037,8 +1023,27 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       <div className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px] tabular-nums">
                         {maskMoney(currPrice)}
                       </div>
-                      <div className={`text-[13px] md:text-[14px] font-bold tabular-nums ${dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
-                        {formatPct(dayPct)}
+                      <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                        <span className={`text-[13px] md:text-[14px] font-bold tabular-nums ${dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                          {formatPct(dayPct)}
+                        </span>
+                        {pos.market_session && pos.market_session !== 'REGULAR' && pos.extended_change_pct !== null && pos.extended_change_pct !== undefined && (
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md ${
+                              pos.market_session === 'PRE' ? 'bg-[#F59E0B]/10 text-[#D97706]' : 'bg-[#3B82F6]/10 text-[#2563EB]'
+                            }`}
+                            title={pos.market_session === 'PRE' ? 'Pre-Market' : 'Post-Market'}
+                          >
+                            {pos.market_session === 'PRE' ? (
+                              <Sun className="w-3 h-3 text-[#F59E0B] fill-[#F59E0B]/20" />
+                            ) : (
+                              <Moon className="w-3 h-3 text-[#3B82F6] fill-[#3B82F6]/20" />
+                            )}
+                            <span className={pos.extended_change_pct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                              {formatPct(pos.extended_change_pct, true, 2)}
+                            </span>
+                          </span>
+                        )}
                       </div>
                     </td>
                     {/* 5. GANANCIA / PÉRDIDA % */}

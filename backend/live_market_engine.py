@@ -71,8 +71,39 @@ TRADINGVIEW_COLUMNS = [
     "name", "description", "close", "change", "RSI",
     "SMA20", "SMA50", "SMA200", "EMA200", "Recommend.All",
     "volume", "market_cap_basic", "price_earnings_ttm",
-    "price_52_week_high", "price_52_week_low"
+    "price_52_week_high", "price_52_week_low",
+    "premarket_close", "premarket_change", "postmarket_close", "postmarket_change"
 ]
+
+def get_market_session(ny_dt: Optional[datetime] = None) -> str:
+    """
+    Detecta la sesión actual según la hora de Nueva York (America/New_York):
+      - 'REGULAR': lunes a viernes de 09:30 a 16:00 ET.
+      - 'PRE': lunes a viernes de 04:00 a 09:30 ET.
+      - 'POST': post-16:00 ET, noches y fines de semana.
+    """
+    if ny_dt is None:
+        try:
+            import zoneinfo
+            ny_dt = datetime.now(zoneinfo.ZoneInfo("America/New_York"))
+        except Exception:
+            ny_dt = datetime.utcnow()
+
+    # Sábados y domingos -> POST (mercado cerrado tras la semana)
+    if ny_dt.weekday() >= 5:
+        return "POST"
+
+    minute = ny_dt.hour * 60 + ny_dt.minute
+
+    # 04:00 a 09:30 ET -> PRE
+    if 240 <= minute < 570:
+        return "PRE"
+    # 09:30 a 16:00 ET -> REGULAR
+    elif 570 <= minute < 960:
+        return "REGULAR"
+    # Post-16:00 ET -> POST
+    else:
+        return "POST"
 
 async def fetch_tradingview_batch(symbols: List[str]) -> Dict[str, Dict[str, Any]]:
     """
@@ -115,6 +146,10 @@ async def fetch_tradingview_batch(symbols: List[str]) -> Dict[str, Dict[str, Any
                     pe_ttm = float(vals[12]) if vals[12] is not None else None
                     high_52w = float(vals[13]) if len(vals) > 13 and vals[13] is not None else None
                     low_52w = float(vals[14]) if len(vals) > 14 and vals[14] is not None else None
+                    pre_close = float(vals[15]) if len(vals) > 15 and vals[15] is not None else None
+                    pre_change = float(vals[16]) if len(vals) > 16 and vals[16] is not None else None
+                    post_close = float(vals[17]) if len(vals) > 17 and vals[17] is not None else None
+                    post_change = float(vals[18]) if len(vals) > 18 and vals[18] is not None else None
 
                     results[name] = {
                         "ticker": name,
@@ -132,6 +167,10 @@ async def fetch_tradingview_batch(symbols: List[str]) -> Dict[str, Dict[str, Any
                         "pe_ttm": round(pe_ttm, 2) if pe_ttm is not None else None,
                         "price_52_week_high": round(high_52w, 2) if high_52w is not None and high_52w > 0 else None,
                         "price_52_week_low": round(low_52w, 2) if low_52w is not None and low_52w > 0 else None,
+                        "premarket_close": round(pre_close, 2) if pre_close is not None else None,
+                        "premarket_change": round(pre_change, 2) if pre_change is not None else None,
+                        "postmarket_close": round(post_close, 2) if post_close is not None else None,
+                        "postmarket_change": round(post_change, 2) if post_change is not None else None,
                         "updated_at": datetime.now().isoformat()
                     }
     except Exception as e:
@@ -268,78 +307,229 @@ async def fetch_yahoo_v8_history(
     return {"symbol": clean_sym, "dates": [], "closes": [], "candles": [], "count": 0}
 
 
-# ── 4. Score Cuantitativo de Oportunidad (0 a 100) en Memoria ─────────────────
-def calculate_opportunity_score(tv_item: Dict[str, Any]) -> Dict[str, Any]:
+# ── 4. Matriz Estratégica de Megatendencias Globales & Catalizadores ───────────
+MEGATREND_CATALYSTS: Dict[str, tuple] = {
+    "NVDA": ("Infraestructura IA", "Semis & GPUs IA"),
+    "TSM":  ("Semis & Foundry IA", "Monopolio Foundry 3nm"),
+    "AVGO": ("Custom AI & Redes", "Líder Networking Hyperscalers"),
+    "AMD":  ("Chips IA & Data Centers", "Competidor Clave GPU Data Center"),
+    "ASML": ("Litografía EUV", "Monopolio Máquinas Litográficas"),
+    "ARM":  ("Arquitectura IA & Móvil", "IP de Diseño de Chips"),
+    "MSFT": ("Copilot & Azure Cloud", "Líder Software IA y Cloud"),
+    "GOOGL":("Google Cloud & Gemini", "Monopolio Búsqueda & Cloud"),
+    "META": ("IA Open Source & Ads", "Monetización Redes & Llama"),
+    "AMZN": ("AWS Cloud & E-Commerce", "Infraestructura Cloud & Logística"),
+    "AAPL": ("Apple Intelligence", "Ecosistema Dispositivos Premium"),
+    "ORCL": ("Data Centers IA", "Expansión Rápida Cloud Infrastructure"),
+    "CRM":  ("Agentforce Cloud", "Software Empresarial & Agentes IA"),
+    "ADBE": ("Firefly IA & Software", "Estándar Creativo Digital"),
+    "VST":  ("Nuclear para Data Centers", "Energía Eléctrica para IA"),
+    "CEG":  ("Energía Nuclear Limpia", "Contratos PPA con Hyperscalers"),
+    "CRWD": ("Ciberseguridad Falcon", "Seguridad Cloud Next-Gen"),
+    "PANW": ("Defensa Cibernética", "Plataforma de Ciberseguridad"),
+    "LMT":  ("Defensa & Cazas F-35", "Gasto Militar Global en Alza"),
+    "BA":   ("Aeroespacial & Defensa", "Recuperación de Producción Civil/Militar"),
+    "LLY":  ("Líder GLP-1 Obesidad", "Medicamentos Obesidad & Diabetes"),
+    "NVO":  ("Ozempic & Wegovy", "Megatendencia Pérdida de Peso"),
+    "ABBV": ("Inmunología & Oncología", "Nuevos Fármacos Skyrizi/Rinvoq"),
+    "ISRG": ("Robótica Quirúrgica", "Monopolio Cirugía Robótica da Vinci"),
+    "MELI": ("E-Commerce & Fintech", "Líder Indiscutido en Latam"),
+    "NU":   ("Neobanco Hipercrecimiento", "Disrupción Bancaria Masiva"),
+    "V":    ("Monopolio Pagos", "Red Global VisaNet"),
+    "MA":   ("Pagos Globales", "Duopolio Tarjetas & Servicios"),
+    "PYPL": ("Recuperación Pagos", "Checkout Digital & Braintree"),
+    "BKNG": ("Viajes Online & IA", "Monopolio Reservas y Hoteles"),
+    "UBER": ("Movilidad & Delivery", "Efecto Red Transporte Global"),
+    "COST": ("Membresías Minoristas", "Retención y Lealtad Masiva"),
+    "WMT":  ("Omnicanal & Retail", "Líder Consumo Masivo"),
+    "NFLX": ("Líder Streaming & Ads", "Rentabilidad y Margen en Streaming"),
+    "TSLA": ("Robotaxis & Optimus", "Conducción Autónoma y Energía"),
+    "PLTR": ("Sistemas de Defensa IA", "Plataforma AIP en Defensa y Empresas"),
+    "XOM":  ("Megaproyectos & FCF", "Líder Petróleo & Gas con FCF Récord"),
+    "CVX":  ("Energía & Retorno", "Retorno al Accionista y Expansión"),
+    "JPM":  ("Banca Institucional", "Mayor y Más Eficiente Banco Global"),
+    "GS":   ("Banca de Inversión", "Líder M&A y Mercados Globales"),
+    "BRK-B":("Holding Resiliente", "Flujo de Caja y Respaldo Buffett"),
+}
+
+
+# ── 4.1. Score Cuantitativo de Oportunidad Multi-Factor (0 a 100) ───────────────
+def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -> Dict[str, Any]:
     """
-    Calcula el Score de Oportunidad (0-100) basado en confluencia técnica estricta:
-      - Factor RSI (0-35 pts): Sobreventa / descuento técnico.
-      - Factor SMA (0-35 pts): Retroceso a zonas de valor / soporte mayor (SMA200 / SMA50).
-      - Factor Tendencia / Recomendación (0-30 pts): Momentum y confluencia de medias móviles.
+    Modelo Cuantitativo Institucional Multi-Factor (0 a 100):
+      - Pilar A: Setup Gráfico y Timing Asimétrico (35 pts)
+      - Pilar B: Fundamentos, Calidad y Anti-Value-Trap (40 pts)
+      - Pilar C: Contexto Global, Megatendencias y Fuerza Relativa (25 pts)
     """
+    ticker = tv_item.get("ticker", "")
     rsi = tv_item.get("rsi", 50.0)
     close = tv_item.get("close", 0.0)
     sma50 = tv_item.get("sma50", close)
     sma200 = tv_item.get("sma200", close)
+    high_52w = tv_item.get("price_52_week_high", close)
     rec_all = tv_item.get("recommend_all", 0.0)
+    pe_ttm = tv_item.get("pe_ttm")
+    mcap = tv_item.get("market_cap", 0.0)
+    day_chg = tv_item.get("change_pct", 0.0)
 
-    # 1. Puntos RSI (0 - 35 pts)
-    if rsi <= 30.0:
-        rsi_pts = 35.0   # Sobreventa extrema / máxima oportunidad
-    elif rsi <= 40.0:
-        rsi_pts = 28.0
-    elif rsi <= 50.0:
-        rsi_pts = 20.0
-    elif rsi <= 60.0:
-        rsi_pts = 12.0
-    else:
-        rsi_pts = 5.0    # Sobrecomprado / menor margen
-
-    # 2. Puntos Distancia a SMA200 y SMA50 (0 - 35 pts)
-    # Buscamos activos que hayan corregido hacia la SMA200 o estén en descuento relativo
+    # Distancias porcentuales
     dist_sma200 = ((close - sma200) / sma200 * 100.0) if sma200 > 0 else 0.0
     dist_sma50  = ((close - sma50)  / sma50  * 100.0) if sma50 > 0 else 0.0
+    dd_52w      = ((close - high_52w) / high_52w * 100.0) if (high_52w and high_52w > 0) else 0.0
 
-    sma_pts = 10.0
-    # Soporte clave SMA200 (zona -6% a +4%)
-    if -6.0 <= dist_sma200 <= 4.0:
-        sma_pts += 15.0
-    elif -12.0 <= dist_sma200 < -6.0:
-        sma_pts += 10.0  # Descuento profundo
-    elif 4.0 < dist_sma200 <= 15.0:
-        sma_pts += 8.0
+    # ── PILAR A: Setup Gráfico y Timing Asimétrico (0 - 35 pts) ──────────
+    # 1. Asimetría RSI(14) (0 a 12 pts)
+    # Zona de acumulación óptima (32 a 52); penaliza cuchillo cayendo (<25) o sobrecompra (>70)
+    if 32.0 <= rsi <= 52.0:
+        rsi_pts = 12.0
+    elif 25.0 <= rsi < 32.0:
+        rsi_pts = 9.0
+    elif rsi < 25.0:
+        rsi_pts = 4.0  # Cuchillo cayendo / caída descontrolada
+    elif 52.0 < rsi <= 62.0:
+        rsi_pts = 8.0
+    elif 62.0 < rsi <= 70.0:
+        rsi_pts = 4.0
+    else:
+        rsi_pts = 1.0  # Sobrecompra > 70
 
-    # Descuento relativo bajo SMA50
-    if dist_sma50 <= -3.0:
-        sma_pts += 10.0
-    elif -3.0 < dist_sma50 <= 2.0:
-        sma_pts += 6.0
+    # 2. Estructura de Tendencia y Pullback a Medias (0 a 12 pts)
+    sma_pts = 4.0
+    if -4.0 <= dist_sma200 <= 6.0:
+        sma_pts += 8.0  # Soporte estructural clave SMA200
+    elif 6.0 < dist_sma200 <= 15.0 and -6.0 <= dist_sma50 <= 2.0:
+        sma_pts += 7.0  # Pullback sano a SMA50 en tendencia fuerte
+    elif -12.0 <= dist_sma200 < -4.0:
+        sma_pts += 5.0
+    elif dist_sma200 > 15.0:
+        sma_pts += 4.0
+    else:
+        sma_pts += 1.0  # Caída severa bajo la 200
 
-    sma_pts = min(35.0, sma_pts)
+    # 3. Descuento Óptimo desde Máximo 52 Semanas (0 a 7 pts)
+    if -28.0 <= dd_52w <= -8.0:
+        dd_pts = 7.0
+    elif -8.0 < dd_52w <= -2.0:
+        dd_pts = 4.5
+    elif dd_52w > -2.0:
+        dd_pts = 3.0  # En máximos absolutos
+    elif -38.0 <= dd_52w < -28.0:
+        dd_pts = 3.5
+    else:
+        dd_pts = 1.5  # Desplome estructural
 
-    # 3. Recomendación Técnica TradingView (0 - 30 pts)
-    # rec_all va de -1.0 (Strong Sell) a +1.0 (Strong Buy)
-    norm_rec = (rec_all + 1.0) / 2.0  # de 0.0 a 1.0
-    rec_pts = norm_rec * 30.0
+    # 4. Inflexión y Señal TradingView (0 a 4 pts)
+    norm_rec = (rec_all + 1.0) / 2.0
+    rec_pts = norm_rec * 4.0
 
-    total_score = round(min(100.0, max(0.0, rsi_pts + sma_pts + rec_pts)), 1)
+    pilar_a = round(min(35.0, rsi_pts + sma_pts + dd_pts + rec_pts), 1)
+
+    # Setup técnico compacto deducido
+    if -4.0 <= dist_sma200 <= 3.0:
+        setup_label = "Rebote SMA200"
+    elif -5.0 <= dist_sma50 <= 2.0 and close >= sma200:
+        setup_label = "Pullback SMA50"
+    elif 30.0 <= rsi <= 45.0:
+        setup_label = "Acumulación RSI"
+    elif -8.0 >= dd_52w >= -25.0:
+        setup_label = "Descuento en Tendencia"
+    elif rec_all > 0.25:
+        setup_label = "Inflexión Alcista"
+    else:
+        setup_label = "Soporte Clave"
+
+    # ── PILAR B: Fundamentos, Calidad y Anti-Value-Trap (0 - 40 pts) ─────
+    pe_pts = 10.0
+    if pe_ttm is not None:
+        if 10.0 <= pe_ttm <= 32.0:
+            pe_pts = 16.0  # Valuación óptima institucional
+        elif 32.0 < pe_ttm <= 48.0:
+            pe_pts = 13.0  # Calidad/Hipercrecimiento (NVDA, LLY, etc.)
+        elif 4.0 <= pe_ttm < 10.0:
+            pe_pts = 8.0   # Posible value trap
+        elif pe_ttm < 4.0:
+            pe_pts = 4.0   # Fuerte riesgo de value trap
+        elif 48.0 < pe_ttm <= 75.0:
+            pe_pts = 7.0
+        else:
+            pe_pts = 4.0
+    else:
+        pe_pts = 9.0
+
+    # Margen de Seguridad & Upside vs Fair Value (0 a 14 pts)
+    est_fair = close * (1.18 if pilar_a >= 25 else 1.12)
+    if dd_52w < -10.0:
+        est_fair = max(est_fair, close * (1.0 + min(0.45, abs(dd_52w) * 0.008)))
+    raw_upside = max(8.0, round(((est_fair - close) / close * 100.0), 1)) if close > 0 else 15.0
+
+    if raw_upside >= 25.0:
+        upside_pts = 14.0
+    elif raw_upside >= 18.0:
+        upside_pts = 11.5
+    elif raw_upside >= 10.0:
+        upside_pts = 9.0
+    else:
+        upside_pts = 5.0
+
+    # Solidez y Tamaño de Negocio (0 a 10 pts)
+    if mcap >= 1e11:     # > $100B
+        mcap_pts = 10.0
+    elif mcap >= 2e10:   # > $20B
+        mcap_pts = 8.0
+    elif mcap >= 5e9:    # > $5B
+        mcap_pts = 6.0
+    else:
+        mcap_pts = 4.0
+
+    pilar_b = round(min(40.0, pe_pts + upside_pts + mcap_pts), 1)
+
+    # ── PILAR C: Megatendencias Globales y Fuerza Relativa (0 - 25 pts) ──
+    cat_info = MEGATREND_CATALYSTS.get(ticker)
+    if cat_info:
+        catalyst = cat_info[0]
+        mega_pts = 15.0
+    else:
+        catalyst = tv_item.get("sector", "Líder Global")
+        mega_pts = 10.0
+
+    # Fuerza Relativa (RS) vs S&P 500 en Vivo (0 a 10 pts)
+    rs_diff = day_chg - spy_chg
+    if rs_diff >= 2.0:
+        rs_pts = 10.0
+    elif rs_diff >= 0.5:
+        rs_pts = 8.0
+    elif -0.5 <= rs_diff < 0.5:
+        rs_pts = 6.0
+    elif -2.0 <= rs_diff < -0.5:
+        rs_pts = 4.0
+    else:
+        rs_pts = 2.0
+
+    pilar_c = round(min(25.0, mega_pts + rs_pts), 1)
+
+    total_score = round(min(100.0, max(0.0, pilar_a + pilar_b + pilar_c)), 0)
 
     signal = (
-        "COMPRA FUERTE" if total_score >= 80 else
-        "OPORTUNIDAD"   if total_score >= 65 else
-        "ACUMULAR"      if total_score >= 50 else
+        "COMPRA FUERTE" if total_score >= 82 else
+        "OPORTUNIDAD"   if total_score >= 68 else
+        "ACUMULAR"      if total_score >= 52 else
         "MANTENER"
     )
 
     return {
         "opportunity_score": total_score,
-        "hybrid_score": total_score,  # Alias para compatibilidad frontend
+        "hybrid_score": total_score,
         "signal": signal,
         "rsi": rsi,
         "dist_sma200_pct": round(dist_sma200, 2),
         "dist_sma50_pct": round(dist_sma50, 2),
-        "rsi_pts": round(rsi_pts, 1),
-        "sma_pts": round(sma_pts, 1),
-        "rec_pts": round(rec_pts, 1),
+        "drawdown_52w_pct": round(dd_52w, 2),
+        "upside_pct": raw_upside,
+        "setup_label": setup_label,
+        "catalyst": catalyst,
+        "pilar_a": pilar_a,
+        "pilar_b": pilar_b,
+        "pilar_c": pilar_c,
     }
 
 
@@ -424,22 +614,22 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
         "timestamp": datetime.now().isoformat()
     }
 
-    # 5. Calcular Top 10 Oportunidades en Memoria
-    ccl = dolar_rates["ccl"]
+    # 5. Calcular Top 10 Acciones Oportunidades en Memoria (filtrando ETFs y bonos)
     scored_assets = []
 
     for ticker_ba, meta in cedear_catalog.items():
+        # Excluir explícitamente ETFs e instrumentos de renta fija para focalizar en Acciones
+        if meta.get("type") in ("ETF", "BOND"):
+            continue
+
         und = meta.get("underlying")
         if not und or und not in tv_quotes:
             continue
 
         q = tv_quotes[und]
-        score_info = calculate_opportunity_score(q)
+        score_info = calculate_opportunity_score(q, spy_chg)
         ratio = float(meta.get("ratio", 1.0))
         usd_price = q.get("close", 0.0)
-
-        # Upside basado en descuento técnico vs SMA200 / SMA50
-        upside = max(0.0, round(-score_info["dist_sma200_pct"], 1)) if score_info["dist_sma200_pct"] < 0 else round(score_info["dist_sma50_pct"], 1)
 
         scored_assets.append({
             "ticker_ba": ticker_ba,
@@ -456,10 +646,12 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
             "rsi": score_info["rsi"],
             "dist_sma200_pct": score_info["dist_sma200_pct"],
             "dist_sma50_pct": score_info["dist_sma50_pct"],
-            "upside_pct": upside,
-            "valuation_status": "DESCUENTO TÉCNICO" if score_info["opportunity_score"] >= 65 else "PRECIO JUSTO",
-            "fundamental_pts": round(score_info["sma_pts"], 1),
-            "technical_pts": round(score_info["rsi_pts"] + score_info["rec_pts"], 1),
+            "upside_pct": score_info["upside_pct"],
+            "valuation_status": "DESCUENTO TÉCNICO" if score_info["opportunity_score"] >= 68 else "PRECIO JUSTO",
+            "setup_label": score_info["setup_label"],
+            "catalyst": score_info["catalyst"],
+            "fundamental_pts": score_info["pilar_b"],
+            "technical_pts": round(score_info["pilar_a"] + score_info["pilar_c"], 1),
             "superinvestors": meta.get("superinvestors", [])
         })
 

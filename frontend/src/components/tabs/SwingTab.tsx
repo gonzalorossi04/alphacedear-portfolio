@@ -11,6 +11,7 @@ import {
 import { SwingResponse, SwingSetup } from '../../types';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
+import { formatMoney, formatPct } from '../../utils/formatters';
 
 interface SwingTabProps {
   data: SwingResponse | null;
@@ -180,19 +181,19 @@ const SetupCard: React.FC<{
         <div className="grid grid-cols-4 gap-2 text-center text-xs tabular-nums">
           <div className="rounded-lg bg-[#F7F8FA] p-2 border border-[#D8DEE6]">
             <div className="text-[9px] font-bold text-[#64748B] uppercase">Entrada</div>
-            <div className="font-extrabold text-[#0F172A]">${(setup.entry_price ?? 0).toFixed(2)}</div>
+            <div className="font-extrabold text-[#0F172A]">{formatMoney(setup.entry_price, false, 'USD')}</div>
           </div>
           <div className="rounded-lg bg-[#FFF1F2] p-2 border border-[#FECDD3]">
             <div className="text-[9px] font-bold text-[#E11D48] uppercase">Stop</div>
-            <div className="font-extrabold text-[#E11D48]">${(setup.stop_loss ?? 0).toFixed(2)}</div>
+            <div className="font-extrabold text-[#E11D48]">{formatMoney(setup.stop_loss, false, 'USD')}</div>
           </div>
           <div className="rounded-lg bg-[#ECFDF5] p-2 border border-[#A7F3D0]">
             <div className="text-[9px] font-bold text-[#059669] uppercase">TP 1</div>
-            <div className="font-extrabold text-[#059669]">${(setup.take_profit1 ?? 0).toFixed(2)}</div>
+            <div className="font-extrabold text-[#059669]">{formatMoney(setup.take_profit1, false, 'USD')}</div>
           </div>
           <div className="rounded-lg bg-[#ECFDF5] p-2 border border-[#A7F3D0]">
             <div className="text-[9px] font-bold text-[#059669] uppercase">TP 2</div>
-            <div className="font-extrabold text-[#059669]">${(setup.take_profit2 ?? 0).toFixed(2)}</div>
+            <div className="font-extrabold text-[#059669]">{formatMoney(setup.take_profit2, false, 'USD')}</div>
           </div>
         </div>
       </div>

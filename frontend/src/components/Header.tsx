@@ -45,8 +45,8 @@ export const Header: React.FC<HeaderProps> = ({
   const mep = marketData?.mep || { name: 'MEP', change_pct: '+0.31%', is_pos: true };
 
   const formatChange = (chg: string | undefined | null, isPos: boolean) => {
-    if (!chg) return '+0.00%';
-    const clean = String(chg).trim();
+    if (!chg) return '+0,00%';
+    let clean = String(chg).trim().replace('.', ',');
     if (clean.startsWith('+') || clean.startsWith('-')) return clean;
     return isPos ? `+${clean}` : `-${clean}`;
   };

@@ -16,6 +16,7 @@ import { fetchAsset360 } from '../../services/api';
 import { TradingViewChart } from '../common/TradingViewChart';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
+import { formatMoney, formatPct } from '../../utils/formatters';
 
 interface DeepDiveTabProps {
   initialTicker: string;
@@ -168,26 +169,26 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
             <div className="flex flex-col items-start sm:items-end">
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-white">
-                  ${priceUsd.toFixed(2)}
+                  {formatMoney(priceUsd, false, 'USD')}
                 </span>
                 <span className={`text-xs sm:text-sm font-extrabold tabular-nums px-2 py-0.5 rounded-md ${
                   isDayPos ? 'bg-[#00E56A]/20 text-[#00E56A]' : 'bg-[#FF3B30]/20 text-[#FF3B30]'
                 }`}>
-                  {isDayPos ? `+${dayChangePct.toFixed(2)}%` : `-${Math.abs(dayChangePct).toFixed(2)}%`}
+                  {formatPct(dayChangePct, true, 2)}
                 </span>
               </div>
 
               {/* Barra Visual Rango 52 Semanas */}
               {high52w > 0 && low52w > 0 && (
                 <div className="mt-1.5 flex items-center gap-2 text-[11px] font-semibold text-slate-400 tabular-nums">
-                  <span className="text-slate-500">${low52w.toFixed(2)}</span>
+                  <span className="text-slate-500">{formatMoney(low52w, false, 'USD')}</span>
                   <div className="w-24 sm:w-32 h-1.5 bg-slate-800 rounded-full relative overflow-hidden">
                     <div 
                       className="absolute top-0 bottom-0 left-0 bg-gradient-to-r from-[#0052FF] to-[#38BDF8] rounded-full"
                       style={{ width: `${posInRange}%` }}
                     />
                   </div>
-                  <span className="text-slate-300 font-bold">${high52w.toFixed(2)}</span>
+                  <span className="text-slate-300 font-bold">{formatMoney(high52w, false, 'USD')}</span>
                 </div>
               )}
             </div>
@@ -227,13 +228,13 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
             </span>
           </div>
           <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
-            ${priceUsd.toFixed(2)}
+            {formatMoney(priceUsd, false, 'USD')}
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-xs tabular-nums">
             <span className="text-[#64748B] font-semibold">Fair Value:</span>
-            <span className="font-extrabold text-[#0F172A]">${fairValueUsd.toFixed(2)}</span>
+            <span className="font-extrabold text-[#0F172A]">{formatMoney(fairValueUsd, false, 'USD')}</span>
             <span className={`text-[11px] font-extrabold ${upsidePct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
-              ({upsidePct >= 0 ? `+${upsidePct.toFixed(1)}%` : `-${Math.abs(upsidePct).toFixed(1)}%`})
+              ({formatPct(upsidePct, true, 1)})
             </span>
           </div>
         </div>

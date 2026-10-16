@@ -83,6 +83,9 @@ export interface OpenPosition {
   valuation_status: string;
   composite_fair_value_usd?: number;
   upside_potential_pct?: number;
+  market_session?: 'REGULAR' | 'PRE' | 'POST';
+  extended_change_pct?: number | null;
+  extended_price_usd?: number | null;
 }
 
 export interface ClosedPosition {
@@ -221,6 +224,8 @@ export interface ScreenerAsset {
   fundamental_pts?: number;
   technical_pts?: number;
   signal: string;
+  catalyst?: string;
+  setup_label?: string;
   superinvestors?: string[];
 }
 

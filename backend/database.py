@@ -499,6 +499,30 @@ def clear_cache(cache_key_prefix: Optional[str] = None) -> int:
         db.close()
 
 
+def normalize_gd35x_quantities() -> int:
+    """Normaliza las láminas reales de GD35X.BA si fueron importadas con factor 1/1000."""
+    db = SessionLocal()
+    try:
+        txs = db.query(PortfolioTransaction).filter(
+            PortfolioTransaction.symbol == "GD35X.BA",
+            PortfolioTransaction.quantity < 0.1
+        ).all()
+        updated = 0
+        for tx in txs:
+            tx.quantity = round(tx.quantity * 1000.0, 4)
+            updated += 1
+        if updated > 0:
+            db.commit()
+            print(f"[DB] Normalizadas {updated} transacciones de GD35X.BA a láminas reales (x1000).")
+        return updated
+    except Exception as e:
+        print(f"[WARN] normalize_gd35x_quantities: {e}")
+        db.rollback()
+        return 0
+    finally:
+        db.close()
+
+
 # ── Bootstrap al importar ──────────────────────────────────────────────────────
 ensure_portfolios_meta()
 seeded1 = seed_portfolio_from_csv("portfolio_1")
@@ -507,3 +531,5 @@ if seeded1 > 0:
 seeded2 = seed_portfolio_from_csv("portfolio_2")
 if seeded2 > 0:
     print(f"[DB] Sembradas {seeded2} transacciones en portfolio_2 desde portfolio_2.csv")
+normalize_gd35x_quantities()
+

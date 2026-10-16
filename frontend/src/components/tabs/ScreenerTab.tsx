@@ -4,6 +4,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { ScreenerResponse } from '../../types';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
+import { formatMoney, formatPct } from '../../utils/formatters';
 
 interface ScreenerTabProps {
   data: ScreenerResponse | null;
@@ -37,22 +38,20 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
         </span>
       </div>
 
-      {/* ── TABLA RANKING BLANCO MATE ── */}
+      {/* ── TABLA RANKING BLANCO MATE MULTI-FACTOR ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] overflow-hidden shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
-        {/* Vista Desktop / Tablet */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs border-collapse">
             <thead className="bg-[#EDEFF4] text-[#64748B] border-b border-[#D8DEE6] uppercase text-xs tracking-wider font-extrabold">
               <tr>
-                <th className="py-3 px-4">#</th>
-                <th className="py-3 px-4">Activo</th>
-                <th className="py-3 px-3">Empresa / Sector</th>
-                <th className="py-3 px-3">Precio USD</th>
-                <th className="py-3 px-3">Hoy %</th>
-                <th className="py-3 px-3">Score</th>
-                <th className="py-3 px-3">RSI</th>
-                <th className="py-3 px-3">Dist. SMA 200</th>
-                <th className="py-3 px-4 text-right">Acción</th>
+                <th className="py-3.5 px-4 w-12 text-center">#</th>
+                <th className="py-3.5 px-4">Activo</th>
+                <th className="py-3.5 px-4 text-right">Precio USD</th>
+                <th className="py-3.5 px-4 text-right">Hoy %</th>
+                <th className="py-3.5 px-4 text-right">Upside %</th>
+                <th className="py-3.5 px-4 text-center">Setup Técnico</th>
+                <th className="py-3.5 px-4 text-right">Score</th>
+                <th className="py-3.5 px-4 text-right w-20">360°</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#D8DEE6]">
@@ -61,8 +60,9 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                 const dayChange = asset.day_change_pct ?? 0;
                 const isDayPos = dayChange >= 0;
                 const score = asset.opportunity_score ?? asset.hybrid_score ?? 0;
-                const rsi = asset.rsi ?? 50;
-                const distSma200 = asset.dist_sma200_pct;
+                const upsideVal = asset.upside_pct ?? 15;
+                const catalystLabel = asset.catalyst || asset.sector || 'Oportunidad';
+                const setupLabel = asset.setup_label || (asset.rsi && asset.rsi <= 40 ? 'Acumulación RSI' : 'Soporte Dinámico');
 
                 return (
                   <tr
@@ -70,78 +70,72 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                     onClick={() => onSelectAsset(cleanTicker)}
                     className="hover:bg-[#EDEFF4] transition-colors cursor-pointer group"
                   >
-                    {/* Rank */}
-                    <td className="py-3.5 px-4 font-bold text-[#64748B] tabular-nums">
-                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#EDEFF4] text-xs font-extrabold text-[#0F172A]">
+                    {/* 1. Rank */}
+                    <td className="py-3.5 px-4 text-center">
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#EDEFF4] group-hover:bg-[#0052FF]/10 text-xs font-extrabold text-[#0F172A] group-hover:text-[#0052FF] tabular-nums transition-colors">
                         #{index + 1}
                       </span>
                     </td>
 
-                    {/* Activo con StockLogo sin sufijo .BA */}
+                    {/* 2. Activo con StockLogo, Ticker y Etiqueta Breve de Tesis/Catalizador */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
-                        <StockLogo ticker={cleanTicker} size="sm" />
-                        <div>
-                          <div className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px] group-hover:text-[#0052FF] transition-colors">
-                            {cleanTicker}
+                        <StockLogo ticker={cleanTicker} size="md" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px] group-hover:text-[#0052FF] transition-colors leading-tight">
+                              {cleanTicker}
+                            </span>
+                            <span className="inline-flex items-center rounded-md bg-[#0052FF]/10 px-2 py-0.5 text-[11px] font-bold text-[#0052FF] leading-tight">
+                              {catalystLabel}
+                            </span>
                           </div>
-                          <span className="text-[13px] md:text-[14px] text-[#64748B] font-semibold">
+                          <p className="text-xs text-[#64748B] font-semibold truncate max-w-[200px] mt-0.5">
                             {asset.company_name}
-                          </span>
+                          </p>
                         </div>
                       </div>
                     </td>
 
-                    {/* Empresa y Sector */}
-                    <td className="py-3.5 px-3">
-                      <div className="font-semibold text-[#0F172A] text-xs max-w-[170px] truncate" title={asset.company_name}>
-                        {asset.company_name}
-                      </div>
-                      <span className="text-xs text-[#64748B]">{asset.sector}</span>
+                    {/* 3. Precio USD (Formato Argentino 1.000,00) */}
+                    <td className="py-3.5 px-4 text-right font-extrabold text-[#0F172A] tabular-nums text-[16px] md:text-[17px] whitespace-nowrap">
+                      {formatMoney(asset.price_usd, false, 'USD')}
                     </td>
 
-                    {/* Precio USD (2 decimales) */}
-                    <td className="py-3.5 px-3 font-extrabold text-[#0F172A] tabular-nums text-[16px] md:text-[17px]">
-                      ${(asset.price_usd ?? 0).toFixed(2)}
-                    </td>
-
-                    {/* Cambio Hoy */}
-                    <td className="py-3.5 px-3">
+                    {/* 4. Hoy % (Formato Argentino +X,XX%) */}
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
                       <span className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-[16px] md:text-[17px] font-extrabold tabular-nums ${
                         isDayPos
                           ? 'bg-[#ECFDF5] text-[#059669]'
                           : 'bg-[#FFF1F2] text-[#E11D48]'
                       }`}>
-                        {dayChange < 0 ? `-${Math.abs(dayChange).toFixed(2)}%` : `+${dayChange.toFixed(2)}%`}
+                        {formatPct(dayChange, true, 2)}
                       </span>
                     </td>
 
-                    {/* Score */}
-                    <td className="py-3.5 px-3">
-                      <span className="inline-flex items-center rounded-md bg-[#0052FF]/10 px-2.5 py-0.5 text-[16px] md:text-[17px] font-extrabold text-[#0052FF] tabular-nums">
-                        {score.toFixed(0)}
+                    {/* 5. Upside / Fair Value % */}
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                      <span className="inline-flex items-center rounded-md bg-[#ECFDF5] px-2.5 py-0.5 text-[16px] md:text-[17px] font-extrabold text-[#059669] tabular-nums">
+                        +{formatPct(upsideVal, false, 1)}
                       </span>
                     </td>
 
-                    {/* RSI */}
-                    <td className="py-3.5 px-3 font-extrabold tabular-nums text-[16px] md:text-[17px]">
-                      <span className={rsi <= 35 ? 'text-[#059669]' : rsi >= 70 ? 'text-[#E11D48]' : 'text-[#64748B]'}>
-                        {rsi.toFixed(1)}
+                    {/* 6. Setup Técnico Compacto */}
+                    <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                      <span className="inline-flex items-center rounded-lg bg-[#EDEFF4] px-2.5 py-1 text-xs font-extrabold text-[#0F172A] border border-[#D8DEE6]">
+                        {setupLabel}
                       </span>
                     </td>
 
-                    {/* Dist. SMA 200 */}
-                    <td className="py-3.5 px-3 font-extrabold tabular-nums text-[16px] md:text-[17px]">
-                      {distSma200 !== undefined && distSma200 !== null ? (
-                        <span className={distSma200 >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
-                          {distSma200 < 0 ? `-${Math.abs(distSma200).toFixed(1)}%` : `+${distSma200.toFixed(1)}%`}
-                        </span>
-                      ) : (
-                        <span className="text-[#94A3B8]">—</span>
-                      )}
+                    {/* 7. Score (/100) */}
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                      <span className="inline-flex items-baseline justify-end gap-0.5 text-[16px] md:text-[17px] font-extrabold text-[#0052FF] tabular-nums">
+                        <span>{score.toFixed(0)}</span>
+                        <span className="text-[11px] font-bold text-[#64748B]">/100</span>
+                      </span>
                     </td>
 
-                    {/* Acción */}
+                    {/* 8. Botón 360° */}
                     <td className="py-3.5 px-4 text-right">
                       <button
                         onClick={(e) => {

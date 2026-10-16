@@ -47,6 +47,11 @@ CEDEAR_CATALOG: Dict[str, Dict[str, Any]] = {
     "UBER.BA": {"underlying": "UBER",  "ratio": 2.0,  "type": "CEDEAR", "region": "EE.UU.", "sector": "Mobility", "name": "Uber Technologies"},
     "BKNG.BA": {"underlying": "BKNG",  "ratio": 700.0,"type": "CEDEAR", "region": "EE.UU.", "sector": "Travel Tech", "name": "Booking Holdings"},
     "VST.BA":  {"underlying": "VST",   "ratio": 26.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Utilities / AI", "name": "Vistra Corp."},
+    "CEG.BA":  {"underlying": "CEG",   "ratio": 15.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Utilities / Nuclear", "name": "Constellation Energy"},
+    "PLTR.BA": {"underlying": "PLTR",  "ratio": 1.0,  "type": "CEDEAR", "region": "EE.UU.", "sector": "Software / AI", "name": "Palantir Technologies"},
+    "CRWD.BA": {"underlying": "CRWD",  "ratio": 14.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Cybersecurity", "name": "CrowdStrike Holdings"},
+    "PANW.BA": {"underlying": "PANW",  "ratio": 14.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Cybersecurity", "name": "Palo Alto Networks"},
+    "ISRG.BA": {"underlying": "ISRG",  "ratio": 16.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Healthcare / Robotics", "name": "Intuitive Surgical"},
 
     # ── EE.UU. FINANZAS & CONSUMO ─────────────────────────────────────────────
     "BRKB.BA": {"underlying": "BRK-B", "ratio": 22.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Conglomerate", "name": "Berkshire Hathaway"},

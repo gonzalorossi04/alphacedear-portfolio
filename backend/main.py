@@ -73,6 +73,7 @@ from live_market_engine import (
     get_async_client,
     close_async_client,
     calculate_opportunity_score,
+    get_market_session,
 )
 from ieb_sync import sync_ieb_emails, IEB_SYNC_STATUS
 
@@ -210,12 +211,23 @@ def get_live_usd_price(usd_sym: str, price_ars: float = 0.0, ratio: float = 1.0,
             "trailingPE": q.get("pe_ttm"),
             "forwardPE": q.get("pe_ttm"),
             "marketCap": q.get("market_cap"),
+            "premarket_close": q.get("premarket_close"),
+            "premarket_change": q.get("premarket_change"),
+            "postmarket_close": q.get("postmarket_close"),
+            "postmarket_change": q.get("postmarket_change"),
         }
         return p_usd, chg_pct, info
 
     # Fallback matemático inmediato con CCL
     est_usd = (price_ars * ratio) / ccl_rate if (price_ars > 0 and ratio > 0 and ccl_rate > 0) else 0.0
-    return est_usd, 0.0, {"currentPrice": est_usd, "regularMarketChangePercent": 0.0}
+    return est_usd, 0.0, {
+        "currentPrice": est_usd,
+        "regularMarketChangePercent": 0.0,
+        "premarket_close": None,
+        "premarket_change": None,
+        "postmarket_close": None,
+        "postmarket_change": None,
+    }
 
 
 def parse_transactions_to_portfolio(transactions: List[Dict], refresh: bool = False) -> Dict:
@@ -447,10 +459,11 @@ def get_portfolio(
     closed_pos = parsed["closed_positions"]
     anomalies  = parsed["anomalies"]
 
-    # Tipos de cambio en memoria
+    # Tipos de cambio en memoria y sesión de mercado en vivo (NY)
     rates = LIVE_STATE.get("rates", {})
     median_ccl   = float(rates.get("ccl", 1615.0))
     oficial_rate = float(rates.get("oficial_venta", 1535.0))
+    current_session = get_market_session()
 
     enriched_open = []
     tot_cost_ars = 0.0
@@ -505,6 +518,16 @@ def get_portfolio(
         tot_day_chg_ars += day_chg_ars
         tot_day_chg_usd += day_chg_usd
 
+        # Datos de Pre/Post Market según la sesión de NY
+        ext_chg = None
+        ext_price = None
+        if current_session == "PRE":
+            ext_chg = info.get("premarket_change")
+            ext_price = info.get("premarket_close")
+        elif current_session == "POST":
+            ext_chg = info.get("postmarket_change")
+            ext_price = info.get("postmarket_close")
+
         item = {
             **pos,
             "underlying_usd":       usd_sym,
@@ -530,6 +553,9 @@ def get_portfolio(
             "day_change_pct":       round(day_chg_pct, 2),
             "day_change_ars":       round(day_chg_ars, 2),
             "day_change_usd":       round(day_chg_usd, 2),
+            "market_session":       current_session,
+            "extended_change_pct":  round(float(ext_chg), 2) if ext_chg is not None else None,
+            "extended_price_usd":   round(float(ext_price), 2) if ext_price is not None else None,
             "implied_ccl":          round(median_ccl, 2),
             "ccl_spread_pct":       0.0,
             "cedear_arbitrage_status": "PARIDAD NORMAL",
