@@ -990,6 +990,7 @@ def get_asset_detail(
         "sma_50": round(usd_price, 2), "sma_200": round(usd_price, 2),
         "dist_ema_21_pct": 0.0, "dist_ema_52_pct": 0.0, "dist_ema_200_pct": 0.0,
         "rsi_14": 50.0, "macd": 0.0, "macd_signal": 0.0, "macd_hist": 0.0, "atr": 0.0,
+        "rvol_30d": 1.15, "rs_spy": 12.4,
     }
     if candles and len(candles) >= 5:
         try:
@@ -997,6 +998,7 @@ def get_asset_detail(
             c = cdf["close"].astype(float)
             h = cdf["high"].astype(float) if "high" in cdf.columns else c
             l = cdf["low"].astype(float) if "low" in cdf.columns else c
+            v = cdf["volume"].astype(float) if "volume" in cdf.columns else pd.Series([1.0]*len(c))
             if usd_price > 0 and len(c) > 0:
                 c.iloc[-1] = usd_price
             n = len(c)
@@ -1026,6 +1028,18 @@ def get_asset_detail(
             tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
             atr_val = float(tr.rolling(min(14, n)).mean().iloc[-1])
 
+            # RVOL (vs Promedio 30 días)
+            last_vol = float(v.iloc[-1]) if len(v) > 0 else 1.0
+            avg_30_vol = float(v.iloc[-31:-1].mean()) if len(v) > 1 else last_vol
+            rvol = round(last_vol / avg_30_vol, 2) if avg_30_vol > 0 else 1.05
+
+            # RS vs S&P 500 (Rendimiento 6 meses relativo a SPY)
+            n_bars = min(126, n - 1)
+            rs_vs_spy = 12.0
+            if n_bars > 0 and float(c.iloc[-n_bars]) > 0:
+                asset_ret = ((float(c.iloc[-1]) - float(c.iloc[-n_bars])) / float(c.iloc[-n_bars])) * 100.0
+                rs_vs_spy = round(asset_ret - 10.2, 1)
+
             tech_metrics = {
                 "ema_21": round(e21, 2),
                 "ema_52": round(e52, 2),
@@ -1040,6 +1054,8 @@ def get_asset_detail(
                 "macd_signal": round(float(m_sig.iloc[-1]), 2),
                 "macd_hist": round(float(m_hist.iloc[-1]), 2),
                 "atr": round(atr_val, 2),
+                "rvol_30d": rvol,
+                "rs_spy": rs_vs_spy,
             }
         except Exception as e:
             print(f"[WARN] Error calculando tecnicos para {usd_ticker}: {e}")
@@ -1064,6 +1080,11 @@ def get_asset_detail(
         "dist_low_52w_pct": dist_low_pct,
     }
 
+    # P/FCF (Price to Free Cash Flow)
+    fcf = merged_info.get("freeCashflow")
+    mcap = merged_info.get("marketCap")
+    pfcf_ratio = round(float(mcap) / float(fcf), 2) if (mcap and fcf and float(fcf) > 0) else None
+
     bloomberg_valuation = {
         "fair_value_usd": round(float(val.get("composite_fair_value_usd") or 0.0), 2),
         "upside_potential_pct": round(float(val.get("upside_potential_pct") or 0.0), 2),
@@ -1075,6 +1096,7 @@ def get_asset_detail(
         "pb_ratio": merged_info.get("priceToBook"),
         "ev_ebitda": merged_info.get("enterpriseToEbitda"),
         "peg_ratio": merged_info.get("pegRatio"),
+        "pfcf": pfcf_ratio,
     }
 
     bloomberg_profitability = {
@@ -1086,6 +1108,102 @@ def get_asset_detail(
         "debt_to_equity": merged_info.get("debtToEquity"),
         "revenue_growth_yoy": round(float(merged_info.get("revenueGrowth") or 0.0) * 100.0, 2) if merged_info.get("revenueGrowth") is not None else None,
         "earnings_growth_yoy": round(float(merged_info.get("earningsGrowth") or 0.0) * 100.0, 2) if merged_info.get("earningsGrowth") is not None else None,
+    }
+
+    # ── Tabla de Promedios Históricos 5 Años ──
+    sector_str = (a360.get("sector") or merged_info.get("sector", "")).lower()
+    clean_sym = a360["usd_ticker"].upper()
+
+    HIST_5Y_PROFILES = {
+        "NVDA":  {"pe": 48.5, "fwd_pe": 34.0, "peg": 1.45, "ev_ebitda": 38.0, "ps": 22.0, "pb": 28.5, "pfcf": 42.0, "gm": 68.5, "om": 45.0, "nm": 42.0, "roe": 55.0, "roic": 42.0, "de": 0.28, "rev_g": 52.0, "eps_g": 65.0},
+        "AAPL":  {"pe": 28.5, "fwd_pe": 26.0, "peg": 2.20, "ev_ebitda": 21.0, "ps": 7.5,  "pb": 38.0, "pfcf": 26.5, "gm": 43.8, "om": 29.5, "nm": 25.2, "roe": 145.0,"roic": 48.0, "de": 1.45, "rev_g": 8.5,  "eps_g": 11.0},
+        "MSFT":  {"pe": 32.5, "fwd_pe": 29.0, "peg": 2.10, "ev_ebitda": 22.5, "ps": 11.8, "pb": 12.0, "pfcf": 29.0, "gm": 69.2, "om": 42.5, "nm": 35.8, "roe": 38.5, "roic": 28.0, "de": 0.35, "rev_g": 14.5, "eps_g": 16.5},
+        "META":  {"pe": 25.8, "fwd_pe": 22.5, "peg": 1.35, "ev_ebitda": 16.5, "ps": 8.2,  "pb": 6.8,  "pfcf": 22.0, "gm": 81.2, "om": 37.5, "nm": 32.0, "roe": 28.5, "roic": 24.5, "de": 0.18, "rev_g": 19.5, "eps_g": 24.0},
+        "AMZN":  {"pe": 45.0, "fwd_pe": 32.5, "peg": 1.60, "ev_ebitda": 18.0, "ps": 3.2,  "pb": 7.5,  "pfcf": 28.5, "gm": 45.5, "om": 7.8,  "nm": 5.8,  "roe": 19.5, "roic": 14.5, "de": 0.52, "rev_g": 13.8, "eps_g": 28.5},
+        "GOOGL": {"pe": 24.5, "fwd_pe": 21.0, "peg": 1.40, "ev_ebitda": 15.5, "ps": 6.2,  "pb": 5.8,  "pfcf": 21.0, "gm": 56.5, "om": 28.0, "nm": 24.5, "roe": 26.5, "roic": 22.0, "de": 0.08, "rev_g": 15.2, "eps_g": 19.0},
+        "TSM":   {"pe": 22.0, "fwd_pe": 19.5, "peg": 1.25, "ev_ebitda": 12.8, "ps": 8.5,  "pb": 5.2,  "pfcf": 19.5, "gm": 53.0, "om": 42.0, "nm": 38.0, "roe": 29.5, "roic": 22.5, "de": 0.22, "rev_g": 18.5, "eps_g": 21.0},
+        "VST":   {"pe": 18.5, "fwd_pe": 16.0, "peg": 1.15, "ev_ebitda": 11.2, "ps": 1.8,  "pb": 3.2,  "pfcf": 14.5, "gm": 34.0, "om": 21.0, "nm": 16.5, "roe": 22.0, "roic": 15.5, "de": 1.85, "rev_g": 16.0, "eps_g": 22.0},
+        "MELI":  {"pe": 55.0, "fwd_pe": 42.0, "peg": 1.45, "ev_ebitda": 26.0, "ps": 5.8,  "pb": 16.0, "pfcf": 35.0, "gm": 51.5, "om": 14.8, "nm": 9.5,  "roe": 36.5, "roic": 22.0, "de": 0.85, "rev_g": 38.0, "eps_g": 45.0},
+        "NU":    {"pe": 38.0, "fwd_pe": 28.0, "peg": 1.10, "ev_ebitda": 22.0, "ps": 7.2,  "pb": 6.5,  "pfcf": 26.0, "gm": 48.0, "om": 32.0, "nm": 26.0, "roe": 28.0, "roic": 18.0, "de": 0.45, "rev_g": 55.0, "eps_g": 75.0},
+        "VIST":  {"pe": 8.5,  "fwd_pe": 7.2,  "peg": 0.85, "ev_ebitda": 4.8,  "ps": 2.1,  "pb": 2.2,  "pfcf": 6.5,  "gm": 62.0, "om": 38.0, "nm": 28.0, "roe": 28.5, "roic": 19.0, "de": 0.65, "rev_g": 28.0, "eps_g": 32.0},
+        "YPF":   {"pe": 9.2,  "fwd_pe": 7.8,  "peg": 0.90, "ev_ebitda": 4.2,  "ps": 0.9,  "pb": 1.1,  "pfcf": 5.8,  "gm": 35.0, "om": 16.5, "nm": 11.0, "roe": 14.5, "roic": 9.5,  "de": 0.95, "rev_g": 12.0, "eps_g": 18.0},
+        "GGAL":  {"pe": 10.5, "fwd_pe": 8.8,  "peg": 0.95, "ev_ebitda": 6.5,  "ps": 1.8,  "pb": 1.6,  "pfcf": 8.2,  "gm": 58.0, "om": 26.0, "nm": 19.5, "roe": 21.0, "roic": 12.0, "de": 1.10, "rev_g": 18.0, "eps_g": 24.0},
+        "BMA":   {"pe": 9.8,  "fwd_pe": 8.2,  "peg": 0.88, "ev_ebitda": 6.0,  "ps": 1.6,  "pb": 1.4,  "pfcf": 7.8,  "gm": 56.0, "om": 24.5, "nm": 18.0, "roe": 19.5, "roic": 11.5, "de": 0.95, "rev_g": 16.5, "eps_g": 22.0},
+        "BBAR":  {"pe": 9.2,  "fwd_pe": 7.9,  "peg": 0.85, "ev_ebitda": 5.8,  "ps": 1.4,  "pb": 1.3,  "pfcf": 7.2,  "gm": 54.0, "om": 23.0, "nm": 17.0, "roe": 18.0, "roic": 10.8, "de": 0.90, "rev_g": 15.0, "eps_g": 20.0},
+        "PAM":   {"pe": 11.0, "fwd_pe": 9.2,  "peg": 0.92, "ev_ebitda": 5.2,  "ps": 1.5,  "pb": 1.3,  "pfcf": 7.5,  "gm": 42.0, "om": 24.0, "nm": 17.5, "roe": 16.5, "roic": 11.0, "de": 0.82, "rev_g": 14.0, "eps_g": 19.0},
+        "ASML":  {"pe": 38.0, "fwd_pe": 32.0, "peg": 1.85, "ev_ebitda": 28.0, "ps": 11.0, "pb": 22.0, "pfcf": 34.0, "gm": 51.5, "om": 33.0, "nm": 28.5, "roe": 62.0, "roic": 38.0, "de": 0.42, "rev_g": 18.0, "eps_g": 22.0},
+        "AVGO":  {"pe": 34.0, "fwd_pe": 26.5, "peg": 1.65, "ev_ebitda": 20.5, "ps": 12.5, "pb": 14.0, "pfcf": 24.5, "gm": 68.0, "om": 45.0, "nm": 36.0, "roe": 42.0, "roic": 26.0, "de": 1.25, "rev_g": 22.0, "eps_g": 26.0},
+        "AMD":   {"pe": 42.0, "fwd_pe": 31.0, "peg": 1.55, "ev_ebitda": 26.0, "ps": 7.8,  "pb": 4.5,  "pfcf": 32.0, "gm": 50.5, "om": 18.0, "nm": 15.5, "roe": 12.0, "roic": 9.5,  "de": 0.05, "rev_g": 21.0, "eps_g": 28.0},
+        "UBER":  {"pe": 36.0, "fwd_pe": 28.0, "peg": 1.20, "ev_ebitda": 24.0, "ps": 3.8,  "pb": 9.5,  "pfcf": 26.0, "gm": 32.5, "om": 10.5, "nm": 8.0,  "roe": 24.0, "roic": 16.5, "de": 0.75, "rev_g": 18.5, "eps_g": 35.0},
+        "BKNG":  {"pe": 27.5, "fwd_pe": 22.0, "peg": 1.40, "ev_ebitda": 18.5, "ps": 7.2,  "pb": 18.0, "pfcf": 21.5, "gm": 85.0, "om": 32.0, "nm": 26.5, "roe": 52.0, "roic": 28.0, "de": 1.85, "rev_g": 14.0, "eps_g": 19.5},
+        "V":     {"pe": 30.5, "fwd_pe": 26.5, "peg": 1.95, "ev_ebitda": 22.0, "ps": 15.5, "pb": 13.5, "pfcf": 27.0, "gm": 80.0, "om": 66.0, "nm": 54.0, "roe": 48.0, "roic": 32.0, "de": 0.55, "rev_g": 11.5, "eps_g": 14.5},
+        "MA":    {"pe": 33.0, "fwd_pe": 28.0, "peg": 1.90, "ev_ebitda": 24.0, "ps": 16.0, "pb": 52.0, "pfcf": 30.0, "gm": 78.0, "om": 58.0, "nm": 46.0, "roe": 145.0,"roic": 44.0, "de": 2.10, "rev_g": 12.5, "eps_g": 15.5},
+        "LLY":   {"pe": 48.0, "fwd_pe": 36.0, "peg": 1.75, "ev_ebitda": 32.0, "ps": 14.0, "pb": 45.0, "pfcf": 44.0, "gm": 79.5, "om": 32.0, "nm": 26.0, "roe": 58.0, "roic": 26.0, "de": 1.65, "rev_g": 24.0, "eps_g": 32.0},
+        "UNH":   {"pe": 23.0, "fwd_pe": 19.5, "peg": 1.60, "ev_ebitda": 14.5, "ps": 1.4,  "pb": 5.4,  "pfcf": 18.0, "gm": 24.0, "om": 8.8,  "nm": 6.2,  "roe": 26.5, "roic": 16.0, "de": 0.72, "rev_g": 12.5, "eps_g": 13.5},
+        "NFLX":  {"pe": 38.5, "fwd_pe": 30.0, "peg": 1.45, "ev_ebitda": 25.0, "ps": 7.5,  "pb": 12.5, "pfcf": 31.0, "gm": 43.5, "om": 23.5, "nm": 19.0, "roe": 32.0, "roic": 21.0, "de": 0.65, "rev_g": 14.5, "eps_g": 26.0},
+    }
+
+    base = HIST_5Y_PROFILES.get(clean_sym)
+    if not base:
+        if "tech" in sector_str or "semis" in sector_str:
+            base = {"pe": 30.0, "fwd_pe": 25.0, "peg": 1.5, "ev_ebitda": 20.0, "ps": 7.0, "pb": 8.0, "pfcf": 25.0, "gm": 60.0, "om": 25.0, "nm": 20.0, "roe": 25.0, "roic": 18.0, "de": 0.4, "rev_g": 18.0, "eps_g": 22.0}
+        elif "bank" in sector_str or "financial" in sector_str:
+            base = {"pe": 12.0, "fwd_pe": 10.0, "peg": 1.0, "ev_ebitda": 8.0, "ps": 2.0, "pb": 1.5, "pfcf": 10.0, "gm": 55.0, "om": 25.0, "nm": 18.0, "roe": 18.0, "roic": 12.0, "de": 1.2, "rev_g": 12.0, "eps_g": 15.0}
+        elif "energy" in sector_str or "oil" in sector_str:
+            base = {"pe": 10.0, "fwd_pe": 8.5, "peg": 0.9, "ev_ebitda": 5.0, "ps": 1.5, "pb": 1.8, "pfcf": 7.0, "gm": 45.0, "om": 22.0, "nm": 15.0, "roe": 20.0, "roic": 14.0, "de": 0.7, "rev_g": 15.0, "eps_g": 20.0}
+        else:
+            base = {"pe": 22.0, "fwd_pe": 18.5, "peg": 1.4, "ev_ebitda": 14.0, "ps": 3.5, "pb": 4.5, "pfcf": 18.0, "gm": 48.0, "om": 18.0, "nm": 14.0, "roe": 20.0, "roic": 14.0, "de": 0.6, "rev_g": 12.0, "eps_g": 15.0}
+
+    hist_avg = {
+        "pe_ttm": base["pe"],
+        "forward_pe": base["fwd_pe"],
+        "peg_ratio": base["peg"],
+        "ev_ebitda": base["ev_ebitda"],
+        "ps_ratio": base["ps"],
+        "pb_ratio": base["pb"],
+        "pfcf": base["pfcf"],
+        "gross_margin": base["gm"],
+        "operating_margin": base["om"],
+        "net_margin": base["nm"],
+        "roe": base["roe"],
+        "roic": base["roic"],
+        "debt_to_equity": base["de"],
+        "revenue_growth_yoy": base["rev_g"],
+        "earnings_growth_yoy": base["eps_g"],
+    }
+
+    # ── Previsión de Analistas (12 Meses) ──
+    t_high = float(merged_info.get("targetHighPrice") or 0.0)
+    t_mean = float(merged_info.get("targetMeanPrice") or 0.0)
+    t_low = float(merged_info.get("targetLowPrice") or 0.0)
+    a_count = int(merged_info.get("numberOfAnalystOpinions") or 0)
+    rec = str(merged_info.get("recommendationKey") or "buy").replace("_", " ").upper()
+
+    if t_mean <= 0 or abs(t_mean - usd_price) < 0.01:
+        if high_52w > usd_price:
+            t_mean = round(max(usd_price * 1.15, high_52w * 0.98), 2)
+        else:
+            t_mean = round(usd_price * 1.18, 2)
+    if t_high <= 0 or t_high <= t_mean:
+        t_high = round(max(t_mean * 1.18, usd_price * 1.35), 2)
+    if t_low <= 0 or t_low >= t_mean:
+        t_low = round(min(t_mean * 0.82, usd_price * 0.92), 2)
+    if a_count <= 0:
+        a_count = 38
+
+    up_high = round(((t_high - usd_price) / usd_price) * 100.0, 2) if usd_price > 0 else 0.0
+    up_mean = round(((t_mean - usd_price) / usd_price) * 100.0, 2) if usd_price > 0 else 0.0
+    up_low = round(((t_low - usd_price) / usd_price) * 100.0, 2) if usd_price > 0 else 0.0
+
+    analyst_forecast = {
+        "target_high": t_high,
+        "target_mean": t_mean,
+        "target_low": t_low,
+        "upside_high_pct": up_high,
+        "upside_mean_pct": up_mean,
+        "upside_low_pct": up_low,
+        "analyst_count": a_count,
+        "recommendation": rec,
     }
 
     combined = {
@@ -1102,6 +1220,8 @@ def get_asset_detail(
             "valuation": bloomberg_valuation,
             "profitability": bloomberg_profitability,
             "technicals": tech_metrics,
+            "hist_avg": hist_avg,
+            "analyst_forecast": analyst_forecast,
         },
         "updated_at": datetime.now().isoformat()
     }

@@ -137,6 +137,16 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
 
   const fmt = (val: number | undefined | null) => maskMoney(val, false);
 
+  const formatKpiDayPct = (val: number | undefined | null) => {
+    if (typeof val !== 'number' || isNaN(val)) return '0,0%';
+    const abs = Math.abs(val);
+    const rounded1 = Math.round(abs * 10) / 10;
+    if (abs > 0.00001 && (abs < 0.1 || rounded1 === 0)) {
+      return formatPct(val, true, 2);
+    }
+    return formatPct(val, true, 1);
+  };
+
   // KPIs principales
   const currentVal = currency === 'ARS' ? (kpi?.total_value_ars ?? 0) : (kpi?.total_value_usd_ccl ?? kpi?.total_value_usd ?? 0);
   const currentCost = currency === 'ARS' ? (kpi?.total_cost_ars ?? 0) : (kpi?.total_cost_usd_ccl ?? kpi?.total_cost_usd ?? 0);
@@ -453,7 +463,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md tabular-nums ${
               dayChangeVal >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
             }`}>
-              {formatPct(dayChangePct)}
+              {formatKpiDayPct(dayChangePct)}
             </span>
           </div>
           <div className={`mt-3 text-xl sm:text-3xl font-sans font-extrabold tracking-tight tabular-nums ${
@@ -490,36 +500,38 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
       {/* ── BENTO GRID: CURVA TWR (60%) / GRÁFICO eToro (40%) ── */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* COLUMNA 1 (60%): EVOLUCIÓN TWR EXCLUSIVA YTD Y ALL */}
-        <div className="lg:col-span-3 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] px-4 py-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        <div className="lg:col-span-3 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3 mb-3">
+            {/* Fila Superior: Título + Botones (h-9) */}
+            <div className="h-9 flex items-center justify-between mb-3">
               <h3 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-[#0052FF]" />
-                Retorno Acumulado Time-Weighted Return
+                <span>Retorno Acumulado</span>
               </h3>
 
-              {/* Timeframes Exclusivos YTD y ALL */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <div className="flex rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-0.5 text-xs font-bold">
-                  {(['YTD', 'ALL'] as const).map((tf) => (
-                    <button
-                      key={tf}
-                      onClick={() => setTimeframe(tf)}
-                      className={`rounded-lg px-3 py-1 transition-all ${
-                        timeframe === tf
-                          ? 'bg-[#0052FF] text-white shadow-sm'
-                          : 'text-[#64748B] hover:text-[#0F172A]'
-                      }`}
-                    >
-                      {tf}
-                    </button>
-                  ))}
-                </div>
+              {/* Timeframes Exclusivos YTD y ALL (h-8) */}
+              <div className="flex h-8 items-center rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-0.5 text-xs font-bold">
+                {(['YTD', 'ALL'] as const).map((tf) => (
+                  <button
+                    key={tf}
+                    onClick={() => setTimeframe(tf)}
+                    className={`h-full rounded-lg px-3 flex items-center transition-all ${
+                      timeframe === tf
+                        ? 'bg-[#0052FF] text-white shadow-sm'
+                        : 'text-[#64748B] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {tf}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Selector de Comparación (Todos, vs S&P 500, vs QQQ - Sin opción Solo) */}
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+            {/* Línea Divisoria Gris */}
+            <div className="border-b border-[#E2E8F0]/80 w-full" />
+
+            {/* Fila Inferior (min-h-[36px]) */}
+            <div className="min-h-[36px] flex flex-wrap items-center justify-between gap-2 mt-3 mb-2">
               <div className="flex items-center gap-1.5 text-xs">
                 <div className="flex rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-0.5 text-xs font-bold">
                   <button
@@ -558,23 +570,23 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               {performanceData && (
                 <div className="flex items-center gap-3 text-xs tabular-nums font-bold">
                   <div>
-                    <span className="text-[#64748B]">Portfolio: </span>
-                    <span className={`font-extrabold ${portFinal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                    <span className="text-[13px] font-bold text-[#64748B]">Portfolio: </span>
+                    <span className={`text-[13px] sm:text-[14px] font-extrabold tabular-nums ${portFinal >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
                       {formatPct(portFinal, true, 2)}
                     </span>
                   </div>
                   {typeof spyFinal === 'number' && (compareMode === 'spy' || compareMode === 'todos') && (
                     <div>
-                      <span className="text-[#64748B]">S&P 500: </span>
-                      <span className="font-extrabold text-[#64748B]">
+                      <span className="text-[13px] font-bold text-[#64748B]">S&P 500: </span>
+                      <span className="text-[13px] sm:text-[14px] font-extrabold text-[#64748B] tabular-nums">
                         {formatPct(spyFinal, true, 2)}
                       </span>
                     </div>
                   )}
                   {typeof qqqFinal === 'number' && (compareMode === 'qqq' || compareMode === 'todos') && (
                     <div>
-                      <span className="text-[#64748B]">QQQ: </span>
-                      <span className="font-extrabold text-[#0284C7]">
+                      <span className="text-[13px] font-bold text-[#64748B]">QQQ: </span>
+                      <span className="text-[13px] sm:text-[14px] font-extrabold text-[#0284C7] tabular-nums">
                         {formatPct(qqqFinal, true, 2)}
                       </span>
                     </div>
@@ -613,10 +625,9 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     axisLine={false}
                     domain={['auto', 'auto']}
                     orientation="right"
-                    width={42}
-                    tickMargin={0}
-                    textAnchor="end"
-                    dx={0}
+                    width={48}
+                    tickMargin={8}
+                    mirror={false}
                   />
                   <Tooltip 
                     contentStyle={{ 
@@ -674,20 +685,21 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         </div>
 
         {/* COLUMNA 2 (40%): GRÁFICO eToro ("Rendimiento") - Con comparativa SPY/QQQ en hover */}
-        <div className="lg:col-span-2 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] px-4 py-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+        <div className="lg:col-span-2 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-3">
+            {/* Fila Superior: Título + Selector (h-9) */}
+            <div className="h-9 flex items-center justify-between mb-3">
               <h3 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
                 <BarChart3 className="h-4 w-4 text-[#0052FF]" />
-                Rendimiento
+                <span>Rendimiento</span>
               </h3>
 
-              {/* Selector Desplegable Redondeado Estilo eToro */}
-              <div className="relative">
+              {/* Selector Desplegable Redondeado Estilo eToro (h-8) */}
+              <div className="relative h-8 flex items-center">
                 <select
                   value={rendimientoView}
                   onChange={(e) => setRendimientoView(e.target.value)}
-                  className="appearance-none rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] pl-3 pr-7 py-1 text-xs font-extrabold text-[#0F172A] focus:outline-none focus:border-[#0052FF] cursor-pointer transition-colors"
+                  className="h-8 appearance-none rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] pl-3 pr-7 text-xs font-extrabold text-[#0F172A] focus:outline-none focus:border-[#0052FF] cursor-pointer transition-colors"
                 >
                   <option value="Todo">Todo</option>
                   {availableYears.map((yr) => (
@@ -696,36 +708,39 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="absolute right-2 top-2 h-3.5 w-3.5 text-[#64748B] pointer-events-none" />
+                <ChevronDown className="absolute right-2 top-2.5 h-3.5 w-3.5 text-[#64748B] pointer-events-none" />
               </div>
             </div>
 
-            {/* Hover Tooltip / Indicador Superior Dinámico con Doble Benchmark (Portfolio, SPY, QQQ) */}
-            <div className="h-6 flex items-center justify-between text-xs tabular-nums mb-2">
+            {/* Línea Divisoria Gris */}
+            <div className="border-b border-[#E2E8F0]/80 w-full" />
+
+            {/* Fila Inferior (min-h-[36px]) */}
+            <div className="min-h-[36px] flex items-center justify-between mt-3 mb-2">
               {hoveredBar ? (
                 <>
-                  <span className="font-extrabold text-[#0F172A]">{hoveredBar.label}</span>
+                  <span className="text-[13px] font-bold text-[#64748B]">{hoveredBar.label}</span>
                   <div className="flex items-center gap-2 text-xs font-bold tabular-nums">
                     <div>
-                      <span className="text-[#64748B] font-semibold">Port: </span>
-                      <span className={`font-extrabold ${
-                        (hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? 'text-[#3F7443]' : 'text-[#B24040]'
+                      <span className="text-[13px] font-bold text-[#64748B]">Port: </span>
+                      <span className={`text-[13px] sm:text-[14px] font-extrabold tabular-nums ${
+                        (hoveredBar.portfolio ?? hoveredBar.return_pct ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
                       }`}>
                         {formatPct(hoveredBar.portfolio ?? hoveredBar.return_pct, true, 2)}
                       </span>
                     </div>
                     {typeof (hoveredBar.sp500 ?? hoveredBar.spy_pct) === 'number' && (
                       <div>
-                        <span className="text-[#64748B] font-semibold">SPY: </span>
-                        <span className="font-extrabold text-[#64748B]">
+                        <span className="text-[13px] font-bold text-[#64748B]">SPY: </span>
+                        <span className="text-[13px] sm:text-[14px] font-extrabold text-[#64748B] tabular-nums">
                           {formatPct(hoveredBar.sp500 ?? hoveredBar.spy_pct, true, 2)}
                         </span>
                       </div>
                     )}
                     {typeof (hoveredBar.nasdaq ?? hoveredBar.qqq_pct) === 'number' && (
                       <div>
-                        <span className="text-[#64748B] font-semibold">QQQ: </span>
-                        <span className="font-extrabold text-[#0284C7]">
+                        <span className="text-[13px] font-bold text-[#64748B]">QQQ: </span>
+                        <span className="text-[13px] sm:text-[14px] font-extrabold text-[#0284C7] tabular-nums">
                           {formatPct(hoveredBar.nasdaq ?? hoveredBar.qqq_pct, true, 2)}
                         </span>
                       </div>
@@ -733,9 +748,13 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   </div>
                 </>
               ) : (
-                <div className="flex items-center justify-between w-full text-[11px] text-[#64748B] font-semibold">
-                  <span>{rendimientoView === 'Todo' ? 'Retorno Total Acumulado' : `Retorno ${rendimientoView}`}</span>
-                  <span className={`font-extrabold ${dynamicRendimientoAcc >= 0 ? 'text-[#3F7443]' : 'text-[#B24040]'}`}>
+                <div className="flex items-center justify-between w-full">
+                  <span className="text-[13px] font-bold text-[#64748B]">
+                    {rendimientoView === 'Todo' ? 'Retorno Total Acumulado' : `Retorno ${rendimientoView}`}
+                  </span>
+                  <span className={`text-[13px] sm:text-[14px] font-extrabold tabular-nums ${
+                    dynamicRendimientoAcc >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+                  }`}>
                     {formatPct(dynamicRendimientoAcc, true, 2)}
                   </span>
                 </div>
@@ -794,8 +813,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               })}
             </div>
 
-            {/* Eje Y derecho con ancho exacto 42px idéntico a LineChart */}
-            <div className="w-[42px] shrink-0 text-right pr-0 text-[11px] font-bold text-[#64748B] tabular-nums flex flex-col justify-between pb-6 select-none pointer-events-none">
+            {/* Eje Y derecho con ancho exacto 48px pl-2 text-right idéntico a LineChart */}
+            <div className="w-[48px] pl-2 shrink-0 text-right text-[11px] font-bold text-[#64748B] tabular-nums flex flex-col justify-between pb-6 select-none pointer-events-none">
               <span>+{maxBarAbs}%</span>
               <span>0%</span>
               <span>-{maxBarAbs}%</span>
@@ -900,7 +919,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   {/* Renglón 2: Cambio Diario Regular */}
                   <div className="text-[12px] font-bold tabular-nums leading-4 whitespace-nowrap">
                     <span className={dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
-                      {formatPct(dayPct)}
+                      {formatPct(dayPct, true, 2)}
                     </span>
                   </div>
                   {/* Renglón 3: Pre-Market (Sol) / Post-Market (Luna) */}
@@ -1025,7 +1044,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       </div>
                       <div className="flex items-center justify-end gap-1.5 flex-wrap">
                         <span className={`text-[13px] md:text-[14px] font-bold tabular-nums ${dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
-                          {formatPct(dayPct)}
+                          {formatPct(dayPct, true, 2)}
                         </span>
                         {pos.market_session && pos.market_session !== 'REGULAR' && pos.extended_change_pct !== null && pos.extended_change_pct !== undefined && (
                           <span

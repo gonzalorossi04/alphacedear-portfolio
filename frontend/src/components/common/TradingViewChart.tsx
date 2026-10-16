@@ -2,11 +2,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Candle } from '../../types';
 import { createChart, IChartApi, Time } from 'lightweight-charts';
-import { BarChart2, Maximize2, RefreshCw } from 'lucide-react';
+import { BarChart2, Maximize2, RefreshCw, ExternalLink } from 'lucide-react';
 
 interface TradingViewChartProps {
   candles: Candle[];
   ticker: string; // Ticker USD (ej. NVDA, AAPL, SPY) o ticker BA
+  exchange?: string;
   height?: number;
 }
 
@@ -19,6 +20,7 @@ declare global {
 export const TradingViewChart: React.FC<TradingViewChartProps> = ({
   candles,
   ticker,
+  exchange,
   height = 500,
 }) => {
   const containerId = useRef(`tv_chart_container_${Math.random().toString(36).substring(2, 9)}`).current;
@@ -197,12 +199,16 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
           </span>
         </div>
 
-        <button
-          onClick={() => setUseWidget(!useWidget)}
-          className="text-xs font-bold text-[#64748B] hover:text-[#0052FF] transition-colors"
+        <a
+          href={`https://es.tradingview.com/chart/?symbol=${exchange ? `${exchange}:${cleanSymbol}` : cleanSymbol}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] hover:bg-[#EDEFF4] px-3 py-1.5 text-xs font-extrabold text-[#0F172A] hover:text-[#0052FF] transition-all shadow-sm"
+          title="Abrir gráfico interactivo completo en TradingView"
         >
-          {useWidget ? 'Gráfico Local (yfinance)' : 'TradingView Oficial'}
-        </button>
+          <span>Abrir en mi TradingView</span>
+          <ExternalLink className="h-3.5 w-3.5 text-[#0052FF]" />
+        </a>
       </div>
 
       {/* Contenedor del gráfico */}

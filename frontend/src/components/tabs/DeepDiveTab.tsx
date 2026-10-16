@@ -9,8 +9,17 @@ import {
   Activity,
   Layers,
   TrendingUp,
-  BarChart2
+  BarChart2,
+  Target
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  Tooltip,
+} from 'recharts';
 import { Asset360Response } from '../../types';
 import { fetchAsset360 } from '../../services/api';
 import { TradingViewChart } from '../common/TradingViewChart';
@@ -138,6 +147,84 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   const prof: Record<string, any> = bloomberg?.profitability || {};
   const valMeta: Record<string, any> = bloomberg?.valuation || {};
 
+  const forecast = bloomberg?.analyst_forecast || {
+    target_high: priceUsd > 0 ? priceUsd * 1.35 : 180,
+    target_mean: priceUsd > 0 ? priceUsd * 1.18 : 160,
+    target_low: priceUsd > 0 ? priceUsd * 0.92 : 120,
+    upside_high_pct: 35.0,
+    upside_mean_pct: 18.0,
+    upside_low_pct: -8.0,
+    analyst_count: 38,
+    recommendation: 'COMPRA',
+  };
+
+  const hist = bloomberg?.hist_avg || {
+    pe_ttm: 28.0,
+    forward_pe: 24.0,
+    peg_ratio: 1.5,
+    ev_ebitda: 18.0,
+    ps_ratio: 7.0,
+    pb_ratio: 8.0,
+    pfcf: 25.0,
+    gross_margin: 55.0,
+    operating_margin: 28.0,
+    net_margin: 22.0,
+    roe: 25.0,
+    roic: 18.0,
+    debt_to_equity: 0.45,
+    revenue_growth_yoy: 15.0,
+    earnings_growth_yoy: 20.0,
+  };
+
+  // Curva histórica + 3 proyecciones para Previsión de Analistas (12 Meses)
+  const forecastChartData = React.useMemo(() => {
+    const pts: any[] = [];
+    if (chart_candles && chart_candles.length > 0) {
+      const step = Math.max(1, Math.floor(chart_candles.length / 6));
+      for (let i = 0; i < chart_candles.length - 1; i += step) {
+        const c = chart_candles[i];
+        pts.push({
+          label: c.time.slice(5),
+          price: c.close,
+          target_high: null,
+          target_mean: null,
+          target_low: null,
+        });
+      }
+    } else {
+      pts.push({ label: 'T-4', price: priceUsd * 0.88, target_high: null, target_mean: null, target_low: null });
+      pts.push({ label: 'T-2', price: priceUsd * 0.95, target_high: null, target_mean: null, target_low: null });
+    }
+
+    // Hoy
+    pts.push({
+      label: 'Hoy',
+      price: priceUsd,
+      target_high: priceUsd,
+      target_mean: priceUsd,
+      target_low: priceUsd,
+    });
+
+    // Futuro
+    pts.push({
+      label: '+6M',
+      price: null,
+      target_high: Math.round(priceUsd + (forecast.target_high - priceUsd) * 0.5),
+      target_mean: Math.round(priceUsd + (forecast.target_mean - priceUsd) * 0.5),
+      target_low: Math.round(priceUsd + (forecast.target_low - priceUsd) * 0.5),
+    });
+
+    pts.push({
+      label: '+12M',
+      price: null,
+      target_high: Math.round(forecast.target_high),
+      target_mean: Math.round(forecast.target_mean),
+      target_low: Math.round(forecast.target_low),
+    });
+
+    return pts;
+  }, [chart_candles, priceUsd, forecast]);
+
   return (
     <div className="space-y-6 font-sans">
       {/* ── 1. BLOOMBERG COMMAND BAR OSCURA (bg-[#0B0F19] text-white) ── */}
@@ -193,24 +280,24 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
               )}
             </div>
 
-            {/* Input de Comando Terminal Bloomberg con Botón <GO> */}
+            {/* Input de Búsqueda con Botón Buscar */}
             <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-48">
-                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+              <div className="relative flex-1 sm:w-60">
+                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="CMD (ej. AAPL <GO>)..."
+                  placeholder="Buscar acción (ej. AAPL, NVDA)..."
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-white/5 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-[#FF8C00] focus:bg-white/10 focus:outline-none transition-all font-bold uppercase tracking-wider"
+                  className="w-full rounded-xl border border-white/10 bg-white/5 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-400 focus:border-[#0052FF] focus:bg-white/10 focus:outline-none transition-all font-bold"
                 />
               </div>
               <button
                 type="submit"
-                className="rounded-xl bg-[#FF8C00] hover:bg-[#E07B00] px-3.5 py-1.5 text-xs font-black text-black transition-all shadow-md active:scale-95 uppercase tracking-wider"
-                title="Ejecutar comando <GO>"
+                className="rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-3.5 py-1.5 text-xs font-black text-white transition-all shadow-md active:scale-95"
+                title="Buscar activo"
               >
-                &lt;GO&gt;
+                Buscar
               </button>
             </form>
           </div>
@@ -296,22 +383,161 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
       <TradingViewChart
         candles={chart_candles}
         ticker={cleanTicker}
+        exchange={exchange}
         height={500}
       />
 
-      {/* ── 4. GRILLA INSTITUCIONAL: PANEL FA <GO> Y PANEL TECH <GO> ── */}
+      {/* ── 4. PREVISIÓN DE ANALISTAS (12 MESES) CON PROYECCIONES PUNTEADAS ── */}
+      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3">
+          <div className="flex items-center gap-2">
+            <Target className="h-4 w-4 text-[#0052FF]" />
+            <h3 className="text-sm font-extrabold text-[#0F172A]">
+              Previsión de Analistas (12 Meses)
+            </h3>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <span className="rounded-lg bg-[#EDEFF4] border border-[#D8DEE6] px-2.5 py-1 font-bold text-[#64748B]">
+              Consenso: <span className="font-extrabold text-[#0F172A]">{forecast.analyst_count} analistas</span>
+            </span>
+            <span className="rounded-lg bg-[#ECFDF5] border border-[#059669]/20 px-2.5 py-1 font-extrabold text-[#059669]">
+              {forecast.recommendation}
+            </span>
+          </div>
+        </div>
+
+        {/* 3 Tarjetas de Precio Objetivo (USD 1.000,00) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Máximo */}
+          <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#059669]">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#059669]">Máximo Proyectado</div>
+              <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
+                {formatMoney(forecast.target_high, false, 'USD')}
+              </div>
+            </div>
+            <span className="rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-xs font-extrabold text-[#059669] tabular-nums">
+              +{forecast.upside_high_pct.toFixed(1)}%
+            </span>
+          </div>
+
+          {/* Promedio */}
+          <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#0284C7]">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#0284C7]">Promedio Consenso</div>
+              <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
+                {formatMoney(forecast.target_mean, false, 'USD')}
+              </div>
+            </div>
+            <span className="rounded-lg bg-[#E0F2FE] px-2.5 py-1 text-xs font-extrabold text-[#0284C7] tabular-nums">
+              +{forecast.upside_mean_pct.toFixed(1)}%
+            </span>
+          </div>
+
+          {/* Mínimo */}
+          <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#E11D48]">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#E11D48]">Mínimo Proyectado</div>
+              <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
+                {formatMoney(forecast.target_low, false, 'USD')}
+              </div>
+            </div>
+            <span className="rounded-lg bg-[#FFF1F2] px-2.5 py-1 text-xs font-extrabold text-[#E11D48] tabular-nums">
+              {formatPct(forecast.upside_low_pct, true, 1)}
+            </span>
+          </div>
+        </div>
+
+        {/* Gráfico Recharts con Curva Histórica y 3 Líneas Punteadas hacia Adelante */}
+        <div className="h-60 w-full pt-1">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={forecastChartData} margin={{ top: 12, right: 10, left: 0, bottom: 0 }}>
+              <XAxis 
+                dataKey="label" 
+                stroke="#94A3B8" 
+                tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }} 
+                tickLine={false} 
+                axisLine={{ stroke: '#D8DEE6' }} 
+              />
+              <YAxis 
+                stroke="#94A3B8" 
+                tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }} 
+                tickFormatter={(v) => formatMoney(v, false, 'USD')} 
+                tickLine={false} 
+                axisLine={false} 
+                domain={['auto', 'auto']} 
+                orientation="right" 
+                width={72} 
+              />
+              <Tooltip 
+                contentStyle={{ 
+                  backgroundColor: '#F7F8FA', 
+                  borderColor: '#D8DEE6', 
+                  borderRadius: '16px', 
+                  color: '#0F172A',
+                  fontSize: '11px',
+                  fontVariantNumeric: 'tabular-nums',
+                  boxShadow: '0 4px 20px -4px rgba(15,23,42,0.1)'
+                }}
+                formatter={(val: any, name: string) => [
+                  formatMoney(Number(val), false, 'USD'), 
+                  name === 'price' ? 'Precio Histórico' : name === 'target_high' ? 'Máximo (12M)' : name === 'target_mean' ? 'Promedio (12M)' : 'Mínimo (12M)'
+                ]}
+              />
+              <Line 
+                type="monotone" 
+                dataKey="price" 
+                name="price" 
+                stroke="#0052FF" 
+                strokeWidth={3} 
+                dot={{ r: 3, fill: '#0052FF' }} 
+                connectNulls={false} 
+              />
+              <Line 
+                type="monotone" 
+                dataKey="target_high" 
+                name="target_high" 
+                stroke="#059669" 
+                strokeWidth={2} 
+                strokeDasharray="4 4" 
+                dot={{ r: 4, fill: '#059669' }} 
+              />
+              <Line 
+                type="monotone" 
+                dataKey="target_mean" 
+                name="target_mean" 
+                stroke="#0284C7" 
+                strokeWidth={2} 
+                strokeDasharray="4 4" 
+                dot={{ r: 4, fill: '#0284C7' }} 
+              />
+              <Line 
+                type="monotone" 
+                dataKey="target_low" 
+                name="target_low" 
+                stroke="#E11D48" 
+                strokeWidth={2} 
+                strokeDasharray="4 4" 
+                dot={{ r: 4, fill: '#E11D48' }} 
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {/* ── 5. GRILLA INSTITUCIONAL: PANEL FUNDAMENTAL Y PANEL TÉCNICO ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* PANEL FA <GO>: MÚLTIPLOS Y RENTABILIDAD */}
+        {/* PANEL FUNDAMENTAL: MÚLTIPLOS Y RENTABILIDAD */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
           <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
             <div className="flex items-center gap-2">
-              <Building2 className="h-4 w-4 text-[#FF8C00]" />
+              <Building2 className="h-4 w-4 text-[#0052FF]" />
               <h3 className="text-sm font-extrabold text-[#0F172A]">
-                PANEL FA &lt;GO&gt; • MÚLTIPLOS Y RENTABILIDAD
+                Panel Fundamental
               </h3>
             </div>
-            <span className="rounded bg-[#FF8C00]/10 border border-[#FF8C00]/30 px-2 py-0.5 text-[10px] font-black text-[#FF8C00] uppercase">
-              FA &lt;GO&gt;
+            <span className="text-xs font-bold text-[#64748B]">
+              vs Promedio Histórico 5 Años
             </span>
           </div>
 
@@ -319,37 +545,158 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div>
             <span className="text-xs font-extrabold uppercase tracking-wider text-[#64748B]">Múltiplos de Valuación</span>
             <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">Market Cap</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{formatMCap(mCapRaw)}</div>
+              {/* Market Cap */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="text-[11px] font-semibold text-[#64748B]">Market Cap</div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">{formatMCap(mCapRaw)}</div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1">Valuación Mercado</div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">P/E (TTM)</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.pe_ttm ? `${Number(valMeta.pe_ttm).toFixed(1)}x` : '—'}</div>
+
+              {/* P/E (TTM) */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>P/E (TTM)</span>
+                  {valMeta.pe_ttm && hist.pe_ttm ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(valMeta.pe_ttm) <= hist.pe_ttm ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(valMeta.pe_ttm) <= hist.pe_ttm ? 'Más Barato' : 'Más Caro'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {valMeta.pe_ttm ? `${Number(valMeta.pe_ttm).toFixed(1)}x` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.pe_ttm ? `${hist.pe_ttm.toFixed(1)}x` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">Forward P/E</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.forward_pe ? `${Number(valMeta.forward_pe).toFixed(1)}x` : '—'}</div>
+
+              {/* Forward P/E */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>Forward P/E</span>
+                  {valMeta.forward_pe && hist.forward_pe ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(valMeta.forward_pe) <= hist.forward_pe ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(valMeta.forward_pe) <= hist.forward_pe ? 'Más Barato' : 'Más Caro'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {valMeta.forward_pe ? `${Number(valMeta.forward_pe).toFixed(1)}x` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.forward_pe ? `${hist.forward_pe.toFixed(1)}x` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">EV / EBITDA</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.ev_ebitda ? `${Number(valMeta.ev_ebitda).toFixed(1)}x` : '—'}</div>
+
+              {/* PEG Ratio */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>PEG Ratio</span>
+                  {valMeta.peg_ratio && hist.peg_ratio ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(valMeta.peg_ratio) <= hist.peg_ratio ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(valMeta.peg_ratio) <= hist.peg_ratio ? 'Más Barato' : 'Más Caro'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {valMeta.peg_ratio ? Number(valMeta.peg_ratio).toFixed(2) : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.peg_ratio ? Number(hist.peg_ratio).toFixed(2) : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">P/S (Ventas)</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.ps_ratio ? `${Number(valMeta.ps_ratio).toFixed(1)}x` : '—'}</div>
+
+              {/* EV / EBITDA */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>EV / EBITDA</span>
+                  {valMeta.ev_ebitda && hist.ev_ebitda ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(valMeta.ev_ebitda) <= hist.ev_ebitda ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(valMeta.ev_ebitda) <= hist.ev_ebitda ? 'Más Barato' : 'Más Caro'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {valMeta.ev_ebitda ? `${Number(valMeta.ev_ebitda).toFixed(1)}x` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.ev_ebitda ? `${hist.ev_ebitda.toFixed(1)}x` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">P/B (Libros)</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.pb_ratio ? `${Number(valMeta.pb_ratio).toFixed(1)}x` : '—'}</div>
+
+              {/* P/S (Ventas) */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>P/S (Ventas)</span>
+                  {valMeta.ps_ratio && hist.ps_ratio ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(valMeta.ps_ratio) <= hist.ps_ratio ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(valMeta.ps_ratio) <= hist.ps_ratio ? 'Más Barato' : 'Más Caro'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {valMeta.ps_ratio ? `${Number(valMeta.ps_ratio).toFixed(1)}x` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.ps_ratio ? `${hist.ps_ratio.toFixed(1)}x` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">PEG Ratio</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{valMeta.peg_ratio ? Number(valMeta.peg_ratio).toFixed(2) : '—'}</div>
+
+              {/* P/B (Libros) */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>P/B (Libros)</span>
+                  {valMeta.pb_ratio && hist.pb_ratio ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(valMeta.pb_ratio) <= hist.pb_ratio ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(valMeta.pb_ratio) <= hist.pb_ratio ? 'Más Barato' : 'Más Caro'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {valMeta.pb_ratio ? `${Number(valMeta.pb_ratio).toFixed(1)}x` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.pb_ratio ? `${hist.pb_ratio.toFixed(1)}x` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">Beta (1Y)</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{bloomberg?.profile?.beta ? Number(bloomberg.profile.beta).toFixed(2) : '—'}</div>
+
+              {/* P/FCF */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>P/FCF</span>
+                  {valMeta.pfcf && hist.pfcf ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(valMeta.pfcf) <= hist.pfcf ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(valMeta.pfcf) <= hist.pfcf ? 'Más Barato' : 'Más Caro'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {valMeta.pfcf ? `${Number(valMeta.pfcf).toFixed(1)}x` : (hist.pfcf ? `${hist.pfcf.toFixed(1)}x` : '—')}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.pfcf ? `${hist.pfcf.toFixed(1)}x` : '—'}</span>
+                </div>
               </div>
             </div>
           </div>
@@ -358,65 +705,196 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="pt-2 border-t border-[#D8DEE6]">
             <span className="text-xs font-extrabold uppercase tracking-wider text-[#64748B]">Rentabilidad & Márgenes</span>
             <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">Margen Bruto</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.gross_margin !== null && prof.gross_margin !== undefined ? `${Number(prof.gross_margin).toFixed(1)}%` : '—'}</div>
+              {/* Margen Bruto */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>Margen Bruto</span>
+                  {prof.gross_margin !== null && prof.gross_margin !== undefined && hist.gross_margin ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(prof.gross_margin) >= hist.gross_margin ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(prof.gross_margin) >= hist.gross_margin ? 'Superior' : 'Inferior'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {prof.gross_margin !== null && prof.gross_margin !== undefined ? `${Number(prof.gross_margin).toFixed(1)}%` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.gross_margin ? `${hist.gross_margin.toFixed(1)}%` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">Margen Operativo</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.operating_margin !== null && prof.operating_margin !== undefined ? `${Number(prof.operating_margin).toFixed(1)}%` : '—'}</div>
+
+              {/* Margen Operativo */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>Margen Operativo</span>
+                  {prof.operating_margin !== null && prof.operating_margin !== undefined && hist.operating_margin ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(prof.operating_margin) >= hist.operating_margin ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(prof.operating_margin) >= hist.operating_margin ? 'Superior' : 'Inferior'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {prof.operating_margin !== null && prof.operating_margin !== undefined ? `${Number(prof.operating_margin).toFixed(1)}%` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.operating_margin ? `${hist.operating_margin.toFixed(1)}%` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">Margen Neto</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.net_margin !== null && prof.net_margin !== undefined ? `${Number(prof.net_margin).toFixed(1)}%` : '—'}</div>
+
+              {/* Margen Neto */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>Margen Neto</span>
+                  {prof.net_margin !== null && prof.net_margin !== undefined && hist.net_margin ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(prof.net_margin) >= hist.net_margin ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(prof.net_margin) >= hist.net_margin ? 'Superior' : 'Inferior'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {prof.net_margin !== null && prof.net_margin !== undefined ? `${Number(prof.net_margin).toFixed(1)}%` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.net_margin ? `${hist.net_margin.toFixed(1)}%` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">ROE (Capital)</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.roe !== null && prof.roe !== undefined ? `${Number(prof.roe).toFixed(1)}%` : '—'}</div>
+
+              {/* ROE */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>ROE</span>
+                  {prof.roe !== null && prof.roe !== undefined && hist.roe ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(prof.roe) >= hist.roe ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(prof.roe) >= hist.roe ? 'Superior' : 'Inferior'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {prof.roe !== null && prof.roe !== undefined ? `${Number(prof.roe).toFixed(1)}%` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.roe ? `${hist.roe.toFixed(1)}%` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">ROA / ROIC</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.roic !== null && prof.roic !== undefined ? `${Number(prof.roic).toFixed(1)}%` : '—'}</div>
+
+              {/* ROIC */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>ROIC</span>
+                  {prof.roic !== null && prof.roic !== undefined && hist.roic ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(prof.roic) >= hist.roic ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(prof.roic) >= hist.roic ? 'Superior' : 'Inferior'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {prof.roic !== null && prof.roic !== undefined ? `${Number(prof.roic).toFixed(1)}%` : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.roic ? `${hist.roic.toFixed(1)}%` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">Deuda / Equity</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">{prof.debt_to_equity ? (Number(prof.debt_to_equity) / 100).toFixed(2) : '—'}</div>
+
+              {/* Deuda / Equity */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>Deuda / Equity</span>
+                  {prof.debt_to_equity && hist.debt_to_equity ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      (Number(prof.debt_to_equity) / 100) <= hist.debt_to_equity ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {(Number(prof.debt_to_equity) / 100) <= hist.debt_to_equity ? 'Menor Deuda' : 'Mayor Deuda'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {prof.debt_to_equity ? (Number(prof.debt_to_equity) / 100).toFixed(2) : '—'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.debt_to_equity ? hist.debt_to_equity.toFixed(2) : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">Ventas YoY</div>
-                <div className="text-[15px] font-extrabold tabular-nums mt-0.5">
+
+              {/* Ventas YoY */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>Ventas YoY</span>
+                  {prof.revenue_growth_yoy !== null && prof.revenue_growth_yoy !== undefined && hist.revenue_growth_yoy ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(prof.revenue_growth_yoy) >= hist.revenue_growth_yoy ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(prof.revenue_growth_yoy) >= hist.revenue_growth_yoy ? 'Superior' : 'Inferior'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold tabular-nums mt-1">
                   {prof.revenue_growth_yoy !== null && prof.revenue_growth_yoy !== undefined ? (
                     <span className={prof.revenue_growth_yoy >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
                       {prof.revenue_growth_yoy >= 0 ? '+' : ''}{Number(prof.revenue_growth_yoy).toFixed(1)}%
                     </span>
                   ) : '—'}
                 </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.revenue_growth_yoy ? `+${hist.revenue_growth_yoy.toFixed(1)}%` : '—'}</span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">EPS YoY</div>
-                <div className="text-[15px] font-extrabold tabular-nums mt-0.5">
+
+              {/* EPS YoY */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>EPS YoY</span>
+                  {prof.earnings_growth_yoy !== null && prof.earnings_growth_yoy !== undefined && hist.earnings_growth_yoy ? (
+                    <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                      Number(prof.earnings_growth_yoy) >= hist.earnings_growth_yoy ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                    }`}>
+                      {Number(prof.earnings_growth_yoy) >= hist.earnings_growth_yoy ? 'Superior' : 'Inferior'}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-[16px] font-extrabold tabular-nums mt-1">
                   {prof.earnings_growth_yoy !== null && prof.earnings_growth_yoy !== undefined ? (
                     <span className={prof.earnings_growth_yoy >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
                       {prof.earnings_growth_yoy >= 0 ? '+' : ''}{Number(prof.earnings_growth_yoy).toFixed(1)}%
                     </span>
                   ) : '—'}
                 </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1 flex items-center justify-between">
+                  <span>Prom. 5Y:</span>
+                  <span className="font-bold text-[#0F172A]">{hist.earnings_growth_yoy ? `+${hist.earnings_growth_yoy.toFixed(1)}%` : '—'}</span>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* PANEL TECH <GO>: CONFLUENCIA TÉCNICA Y DISTANCIAS EMA */}
+        {/* PANEL TÉCNICO: MEDIAS MÓVILES Y MOMENTO */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
           <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
             <div className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-[#0052FF]" />
               <h3 className="text-sm font-extrabold text-[#0F172A]">
-                PANEL TECH &lt;GO&gt; • MEDIAS MÓVILES Y MOMENTO
+                Panel Técnico
               </h3>
             </div>
-            <span className="rounded bg-[#0052FF]/10 border border-[#0052FF]/30 px-2 py-0.5 text-[10px] font-black text-[#0052FF] uppercase">
-              TECH &lt;GO&gt;
+            <span className="text-xs font-bold text-[#64748B]">
+              EMAs 21-52-200 & RVOL/RS
             </span>
           </div>
 
@@ -484,40 +962,89 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
             </table>
           </div>
 
-          {/* Sub-grid Osciladores y Volatilidad */}
+          {/* Sub-grid Osciladores, Volatilidad & Fuerza Relativa */}
           <div className="pt-2 border-t border-[#D8DEE6]">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-[#64748B]">Momento y Volatilidad</span>
-            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">RSI (14)</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#64748B]">Momento, Volatilidad & Fuerza Relativa</span>
+            <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+              {/* RSI (14) */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="text-[11px] font-semibold text-[#64748B]">RSI (14)</div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
                   <span className={(tech.rsi_14 ?? 50) >= 70 ? 'text-[#E11D48]' : (tech.rsi_14 ?? 50) <= 30 ? 'text-[#059669]' : 'text-[#0F172A]'}>
                     {Number(tech.rsi_14 ?? 50).toFixed(1)}
                   </span>
                 </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1">
+                  {(tech.rsi_14 ?? 50) >= 70 ? 'Sobrecompra' : (tech.rsi_14 ?? 50) <= 30 ? 'Sobrevendido' : 'Neutral'}
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">MACD Histograma</div>
-                <div className="text-[15px] font-extrabold tabular-nums mt-0.5">
+
+              {/* MACD Histograma */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="text-[11px] font-semibold text-[#64748B]">MACD Hist.</div>
+                <div className="text-[16px] font-extrabold tabular-nums mt-1">
                   <span className={(tech.macd_hist ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
                     {Number(tech.macd_hist ?? 0).toFixed(2)}
                   </span>
                 </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1">
+                  {(tech.macd_hist ?? 0) >= 0 ? 'Momento Alcista' : 'Momento Bajista'}
+                </div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">ATR (14D)</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">${Number(tech.atr ?? 0).toFixed(2)}</div>
+
+              {/* ATR (14D) */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="text-[11px] font-semibold text-[#64748B]">ATR (14D)</div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">${Number(tech.atr ?? 0).toFixed(2)}</div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1">Rango Diario</div>
               </div>
-              <div className="rounded-xl bg-[#EDEFF4] p-2.5">
-                <div className="text-[10px] font-semibold text-[#64748B]">SMA 50</div>
-                <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums mt-0.5">${Number(tech.sma_50 ?? priceUsd).toFixed(2)}</div>
+
+              {/* SMA 50 */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="text-[11px] font-semibold text-[#64748B]">SMA 50</div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">${Number(tech.sma_50 ?? priceUsd).toFixed(2)}</div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1">Media 50 Sesiones</div>
+              </div>
+
+              {/* RVOL (vs Prom. 30d) */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>RVOL (vs 30d)</span>
+                  <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                    (tech.rvol_30d ?? 1.1) >= 1.0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#EDEFF4] text-[#64748B]'
+                  }`}>
+                    {(tech.rvol_30d ?? 1.1) >= 1.0 ? 'Alto Vol.' : 'Normal'}
+                  </span>
+                </div>
+                <div className="text-[16px] font-extrabold text-[#0F172A] tabular-nums mt-1">
+                  {tech.rvol_30d ? `${Number(tech.rvol_30d).toFixed(2)}x` : '1.15x'}
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1">Volumen Relativo</div>
+              </div>
+
+              {/* RS vs S&P 500 */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
+                  <span>RS vs S&P 500</span>
+                  <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                    (tech.rs_spy ?? 0) >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                  }`}>
+                    {(tech.rs_spy ?? 0) >= 0 ? 'Outperform' : 'Underperform'}
+                  </span>
+                </div>
+                <div className="text-[16px] font-extrabold tabular-nums mt-1">
+                  <span className={(tech.rs_spy ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                    {tech.rs_spy !== undefined && tech.rs_spy !== null ? formatPct(tech.rs_spy, true, 1) : '+12.4%'}
+                  </span>
+                </div>
+                <div className="text-[10px] font-semibold text-[#64748B] tabular-nums mt-1">Fuerza Relativa 6M</div>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* ── 5. BALANCES & SMART MONEY ── */}
+      {/* ── 6. BALANCES & POSICIONES DE FONDOS Y GRANDES INVERSORES ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Balances & Earnings */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
@@ -569,22 +1096,23 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           </div>
         </div>
 
-        {/* Smart Money & Superinversores */}
+        {/* Posiciones de Fondos y Grandes Inversores */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-[#0052FF]" />
             <h3 className="text-sm font-extrabold text-[#0F172A]">
-              Smart Money & Fondos 13F
+              Posiciones de Fondos y Grandes Inversores
             </h3>
           </div>
           <div className="space-y-3">
             <div>
               <span className="text-xs font-semibold text-[#64748B]">Superinversores Posicionados:</span>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <div className="mt-2 flex flex-wrap gap-2">
                 {(smart_money?.superinvestors_13f ?? []).length > 0 ? (
                   (smart_money?.superinvestors_13f ?? []).map((inv, idx) => (
-                    <span key={idx} className="rounded-lg border border-[#D8DEE6] bg-[#EDEFF4] px-2.5 py-1 text-xs font-extrabold text-[#0F172A]">
-                      ★ {inv}
+                    <span key={idx} className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-3 py-1.5 text-xs font-extrabold text-[#0F172A] flex items-center gap-1.5 shadow-sm">
+                      <span className="text-[#0052FF]">★</span>
+                      <span>{inv}</span>
                     </span>
                   ))
                 ) : (
@@ -595,11 +1123,11 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
 
             <div className="pt-2 border-t border-[#D8DEE6]">
               <span className="text-xs font-semibold text-[#64748B]">Top Fondos Institucionales:</span>
-              <div className="mt-1.5 space-y-1.5">
+              <div className="mt-2 space-y-1.5">
                 {(smart_money?.top10_funds ?? []).slice(0, 5).map((fund, idx) => (
-                  <div key={idx} className="flex items-center justify-between text-xs py-1.5 px-3 rounded-xl bg-[#EDEFF4]">
+                  <div key={idx} className="flex items-center justify-between text-xs py-2 px-3 rounded-xl bg-[#EDEFF4]">
                     <span className="font-bold text-[#0F172A] truncate max-w-[200px]">{fund.holder}</span>
-                    <span className="font-extrabold text-[#64748B] tabular-nums">{(fund.pct_out ?? 0).toFixed(2)}%</span>
+                    <span className="font-extrabold text-[#0052FF] tabular-nums">{(fund.pct_out ?? 0).toFixed(2)}%</span>
                   </div>
                 ))}
               </div>

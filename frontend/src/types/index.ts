@@ -383,6 +383,7 @@ export interface Asset360Response {
       pb_ratio?: number;
       ev_ebitda?: number;
       peg_ratio?: number;
+      pfcf?: number;
     };
     profitability: {
       gross_margin?: number | null;
@@ -408,6 +409,35 @@ export interface Asset360Response {
       macd_signal?: number;
       macd_hist?: number;
       atr?: number;
+      rvol_30d?: number;
+      rs_spy?: number;
+    };
+    hist_avg?: {
+      pe_ttm?: number;
+      forward_pe?: number;
+      peg_ratio?: number;
+      ev_ebitda?: number;
+      ps_ratio?: number;
+      pb_ratio?: number;
+      pfcf?: number;
+      gross_margin?: number;
+      operating_margin?: number;
+      net_margin?: number;
+      roe?: number;
+      roic?: number;
+      debt_to_equity?: number;
+      revenue_growth_yoy?: number;
+      earnings_growth_yoy?: number;
+    };
+    analyst_forecast?: {
+      target_high: number;
+      target_mean: number;
+      target_low: number;
+      upside_high_pct: number;
+      upside_mean_pct: number;
+      upside_low_pct: number;
+      analyst_count: number;
+      recommendation: string;
     };
   };
   updated_at: string;

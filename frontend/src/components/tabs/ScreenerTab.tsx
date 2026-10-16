@@ -1,6 +1,5 @@
 // src/components/tabs/ScreenerTab.tsx
 import React from 'react';
-import { ArrowUpRight } from 'lucide-react';
 import { ScreenerResponse } from '../../types';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
@@ -51,7 +50,6 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                 <th className="py-3.5 px-4 text-right">Upside %</th>
                 <th className="py-3.5 px-4 text-center">Setup Técnico</th>
                 <th className="py-3.5 px-4 text-right">Score</th>
-                <th className="py-3.5 px-4 text-right w-20">360°</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#D8DEE6]">
@@ -129,24 +127,10 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
 
                     {/* 7. Score (/100) */}
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <span className="inline-flex items-baseline justify-end gap-0.5 text-[16px] md:text-[17px] font-extrabold text-[#0052FF] tabular-nums">
-                        <span>{score.toFixed(0)}</span>
+                      <span className="inline-flex items-baseline justify-end gap-0.5 text-[16px] md:text-[17px] font-extrabold text-[#0F172A] tabular-nums">
+                        <span className="text-[#0052FF]">{score.toFixed(0)}</span>
                         <span className="text-[11px] font-bold text-[#64748B]">/100</span>
                       </span>
-                    </td>
-
-                    {/* 8. Botón 360° */}
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectAsset(cleanTicker);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl bg-[#EDEFF4] hover:bg-[#0052FF]/10 hover:text-[#0052FF] px-2.5 py-1 text-xs font-extrabold text-[#0F172A] transition-colors"
-                      >
-                        <span>360°</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 text-[#0052FF]" />
-                      </button>
                     </td>
                   </tr>
                 );
