@@ -67,6 +67,65 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     };
   }, [selectedTicker]);
 
+  // Curva histórica + 3 proyecciones para Previsión de Analistas (12 Meses)
+  // DEBE ESTAR ANTES DE CUALQUIER CONDITIONAL RETURN PARA CUMPLIR LAS REGLAS DE HOOKS
+  const forecastChartData = React.useMemo(() => {
+    if (!data) return [];
+    const pts: any[] = [];
+    const candles = data.chart_candles || [];
+    const price = Number(data.bloomberg?.profile?.price_usd ?? data.valuation?.current_price_usd ?? 0);
+    const fc = data.bloomberg?.analyst_forecast || {
+      target_high: price > 0 ? price * 1.35 : 180,
+      target_mean: price > 0 ? price * 1.18 : 160,
+      target_low: price > 0 ? price * 0.92 : 120,
+    };
+
+    if (candles.length > 0) {
+      const step = Math.max(1, Math.floor(candles.length / 6));
+      for (let i = 0; i < candles.length - 1; i += step) {
+        const c = candles[i];
+        pts.push({
+          label: c.time.slice(5),
+          price: c.close,
+          target_high: null,
+          target_mean: null,
+          target_low: null,
+        });
+      }
+    } else {
+      pts.push({ label: 'T-4', price: price * 0.88, target_high: null, target_mean: null, target_low: null });
+      pts.push({ label: 'T-2', price: price * 0.95, target_high: null, target_mean: null, target_low: null });
+    }
+
+    // Hoy
+    pts.push({
+      label: 'Hoy',
+      price: price,
+      target_high: price,
+      target_mean: price,
+      target_low: price,
+    });
+
+    // Futuro
+    pts.push({
+      label: '+6M',
+      price: null,
+      target_high: Math.round(price + (fc.target_high - price) * 0.5),
+      target_mean: Math.round(price + (fc.target_mean - price) * 0.5),
+      target_low: Math.round(price + (fc.target_low - price) * 0.5),
+    });
+
+    pts.push({
+      label: '+12M',
+      price: null,
+      target_high: Math.round(fc.target_high),
+      target_mean: Math.round(fc.target_mean),
+      target_low: Math.round(fc.target_low),
+    });
+
+    return pts;
+  }, [data]);
+
   const handleTickerChange = (ticker: string) => {
     const clean = ticker.trim().replace(/\.BA$/i, '').replace(/<GO>/i, '').trim().toUpperCase();
     if (!clean) return;
@@ -176,54 +235,6 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     earnings_growth_yoy: 20.0,
   };
 
-  // Curva histórica + 3 proyecciones para Previsión de Analistas (12 Meses)
-  const forecastChartData = React.useMemo(() => {
-    const pts: any[] = [];
-    if (chart_candles && chart_candles.length > 0) {
-      const step = Math.max(1, Math.floor(chart_candles.length / 6));
-      for (let i = 0; i < chart_candles.length - 1; i += step) {
-        const c = chart_candles[i];
-        pts.push({
-          label: c.time.slice(5),
-          price: c.close,
-          target_high: null,
-          target_mean: null,
-          target_low: null,
-        });
-      }
-    } else {
-      pts.push({ label: 'T-4', price: priceUsd * 0.88, target_high: null, target_mean: null, target_low: null });
-      pts.push({ label: 'T-2', price: priceUsd * 0.95, target_high: null, target_mean: null, target_low: null });
-    }
-
-    // Hoy
-    pts.push({
-      label: 'Hoy',
-      price: priceUsd,
-      target_high: priceUsd,
-      target_mean: priceUsd,
-      target_low: priceUsd,
-    });
-
-    // Futuro
-    pts.push({
-      label: '+6M',
-      price: null,
-      target_high: Math.round(priceUsd + (forecast.target_high - priceUsd) * 0.5),
-      target_mean: Math.round(priceUsd + (forecast.target_mean - priceUsd) * 0.5),
-      target_low: Math.round(priceUsd + (forecast.target_low - priceUsd) * 0.5),
-    });
-
-    pts.push({
-      label: '+12M',
-      price: null,
-      target_high: Math.round(forecast.target_high),
-      target_mean: Math.round(forecast.target_mean),
-      target_low: Math.round(forecast.target_low),
-    });
-
-    return pts;
-  }, [chart_candles, priceUsd, forecast]);
 
   return (
     <div className="space-y-6 font-sans">

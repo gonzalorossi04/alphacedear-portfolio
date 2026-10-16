@@ -18,7 +18,7 @@ import { PortfolioResponse, ScreenerResponse, SwingResponse } from './types';
 import { useAppStore } from './store/useAppStore';
 
 import { PinGate } from './components/PinGate';
-import { Briefcase, BarChart2, Cpu, TrendingUp } from 'lucide-react';
+import { Briefcase, BarChart2, Cpu, Bot } from 'lucide-react';
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
@@ -129,7 +129,7 @@ export const App: React.FC = () => {
     { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
     { id: 'screener', label: 'Oportunidades', icon: BarChart2 },
     { id: 'deepdive', label: '360°', icon: Cpu },
-    { id: 'swing', label: 'Swing', icon: TrendingUp },
+    { id: 'swing', label: 'Trading', icon: Bot },
   ] as const;
 
   return (

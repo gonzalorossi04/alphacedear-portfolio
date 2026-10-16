@@ -6,7 +6,10 @@ import {
   PerformanceResponse,
   PortfolioMetaItem,
   ScreenerAsset,
-  MarketSummaryResponse
+  MarketSummaryResponse,
+  BotDashboardResponse,
+  BotSignal,
+  BotSettings
 } from '../types';
 
 const API_BASE =
@@ -150,6 +153,67 @@ export async function triggerIebSync(): Promise<any> {
 
 export async function fetchIebStatus(): Promise<any> {
   const res = await fetch(`${API_BASE}/ieb/status`);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+// ── Bot de Trading Algorítmico ────────────────────────────────────────────────
+export async function fetchBotDashboard(refresh = false): Promise<BotDashboardResponse> {
+  const url = `${API_BASE}/bot/dashboard${refresh ? '?refresh=true' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function triggerBotScan(): Promise<{ status: string; active_signals_count: number; signals: BotSignal[] }> {
+  const res = await fetch(`${API_BASE}/bot/scan`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function executeBotTrade(payload: {
+  ticker: string;
+  direction: 'LONG' | 'SHORT';
+  setup_name: string;
+  confidence_pct: number;
+  entry_price: number;
+  stop_loss: number;
+  take_profit: number;
+  capital_usd: number;
+}): Promise<any> {
+  const res = await fetch(`${API_BASE}/bot/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function closeBotTrade(tradeId: number): Promise<any> {
+  const res = await fetch(`${API_BASE}/bot/close/${tradeId}`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function fetchBotSettings(): Promise<BotSettings> {
+  const res = await fetch(`${API_BASE}/bot/settings`);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function saveBotSettings(settings: BotSettings): Promise<any> {
+  const res = await fetch(`${API_BASE}/bot/settings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function testBotNotification(): Promise<any> {
+  const res = await fetch(`${API_BASE}/bot/test-notification`, { method: 'POST' });
   if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
   return res.json();
 }

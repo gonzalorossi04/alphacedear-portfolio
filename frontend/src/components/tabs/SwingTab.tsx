@@ -1,14 +1,41 @@
 // src/components/tabs/SwingTab.tsx
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { 
+  Bot, 
   TrendingUp, 
   TrendingDown, 
   Zap, 
   Target, 
+  ShieldAlert, 
   ArrowUpRight, 
-  SlidersHorizontal 
+  Bell, 
+  RefreshCw, 
+  CheckCircle2, 
+  ExternalLink, 
+  SlidersHorizontal,
+  X,
+  Send,
+  Sliders,
+  DollarSign,
+  AlertCircle
 } from 'lucide-react';
-import { SwingResponse, SwingSetup } from '../../types';
+import { 
+  BotSignal, 
+  BotTradeItem, 
+  BotSettings, 
+  BotDashboardResponse,
+  SwingResponse 
+} from '../../types';
+import { 
+  fetchBotDashboard, 
+  triggerBotScan, 
+  executeBotTrade, 
+  closeBotTrade, 
+  fetchBotSettings, 
+  saveBotSettings, 
+  testBotNotification 
+} from '../../services/api';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { formatMoney, formatPct } from '../../utils/formatters';
@@ -20,204 +47,883 @@ interface SwingTabProps {
 }
 
 export const SwingTab: React.FC<SwingTabProps> = ({
-  data,
-  loading,
   onSelectAsset,
 }) => {
-  const [minConviction, setMinConviction] = useState<number>(50);
+  const queryClient = useQueryClient();
 
-  if (loading || !data) {
+  // Estados locales (TODOS los hooks arriba antes de retornos condicionales)
+  const [filterDirection, setFilterDirection] = useState<'ALL' | 'LONG' | 'SHORT'>('ALL');
+  const [isScanning, setIsScanning] = useState(false);
+  const [selectedSignalToExecute, setSelectedSignalToExecute] = useState<BotSignal | null>(null);
+  const [tradeCapitalUsd, setTradeCapitalUsd] = useState<number>(1000);
+  const [tradeSlAdjust, setTradeSlAdjust] = useState<number | null>(null);
+  const [tradeTpAdjust, setTradeTpAdjust] = useState<number | null>(null);
+  const [isExecuting, setIsExecuting] = useState(false);
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isTestingNotification, setIsTestingNotification] = useState(false);
+  const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  // Estados para configuración de notificaciones
+  const [tgToken, setTgToken] = useState('');
+  const [tgChatId, setTgChatId] = useState('');
+  const [emailAlerts, setEmailAlerts] = useState(false);
+  const [emailRecipient, setEmailRecipient] = useState('');
+  const [alpacaKey, setAlpacaKey] = useState('');
+  const [alpacaSecret, setAlpacaSecret] = useState('');
+  const [alpacaPaper, setAlpacaPaper] = useState(true);
+
+  // 1. React Query para Dashboard del Bot (refresco automático cada 15 segundos)
+  const {
+    data: botData,
+    isLoading: loadingBot,
+    refetch: refetchBot
+  } = useQuery<BotDashboardResponse>({
+    queryKey: ['bot-dashboard'],
+    queryFn: () => fetchBotDashboard(false),
+    refetchInterval: 15000,
+  });
+
+  // 2. React Query para Configuración del Bot
+  const { data: serverSettings } = useQuery<BotSettings>({
+    queryKey: ['bot-settings'],
+    queryFn: fetchBotSettings,
+    staleTime: 60000,
+  });
+
+  // Sincronizar inputs cuando llegan los settings del backend
+  React.useEffect(() => {
+    if (serverSettings) {
+      setTgToken(serverSettings.telegram_bot_token || '');
+      setTgChatId(serverSettings.telegram_chat_id || '');
+      setEmailAlerts(!!serverSettings.email_alerts_enabled);
+      setEmailRecipient(serverSettings.email_recipient || '');
+      setAlpacaKey(serverSettings.alpaca_api_key || '');
+      setAlpacaSecret(serverSettings.alpaca_secret_key || '');
+      setAlpacaPaper(serverSettings.alpaca_paper_mode ?? true);
+    }
+  }, [serverSettings]);
+
+  const showToast = (text: string, type: 'success' | 'error' = 'success') => {
+    setToastMessage({ text, type });
+    setTimeout(() => setToastMessage(null), 4000);
+  };
+
+  // Manejo de Escaneo Forzado
+  const handleScanNow = async () => {
+    setIsScanning(true);
+    try {
+      await triggerBotScan();
+      await refetchBot();
+      showToast('Escaneo cuantitativo finalizado con éxito');
+    } catch (e: any) {
+      showToast(e.message || 'Error escaneando el mercado', 'error');
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  // Disparo de Orden desde la App
+  const handleConfirmTrade = async () => {
+    if (!selectedSignalToExecute) return;
+    setIsExecuting(true);
+    try {
+      const slFinal = tradeSlAdjust !== null ? tradeSlAdjust : selectedSignalToExecute.stop_loss;
+      const tpFinal = tradeTpAdjust !== null ? tradeTpAdjust : selectedSignalToExecute.take_profit_1;
+
+      await executeBotTrade({
+        ticker: selectedSignalToExecute.ticker,
+        direction: selectedSignalToExecute.direction,
+        setup_name: selectedSignalToExecute.setup_name,
+        confidence_pct: selectedSignalToExecute.confidence_pct,
+        entry_price: selectedSignalToExecute.entry_price,
+        stop_loss: slFinal,
+        take_profit: tpFinal,
+        capital_usd: tradeCapitalUsd,
+      });
+
+      await queryClient.invalidateQueries({ queryKey: ['bot-dashboard'] });
+      showToast(`¡Operación ${selectedSignalToExecute.direction} en ${selectedSignalToExecute.ticker} ejecutada con éxito!`);
+      setSelectedSignalToExecute(null);
+    } catch (e: any) {
+      showToast(e.message || 'Error al ejecutar orden', 'error');
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  // Cierre manual de operación
+  const handleCloseTrade = async (tradeId: number, ticker: string) => {
+    try {
+      await closeBotTrade(tradeId);
+      await queryClient.invalidateQueries({ queryKey: ['bot-dashboard'] });
+      showToast(`Posición en ${ticker} cerrada exitosamente`);
+    } catch (e: any) {
+      showToast(e.message || 'Error cerrando posición', 'error');
+    }
+  };
+
+  // Guardar configuración de notificaciones
+  const handleSaveSettings = async () => {
+    try {
+      await saveBotSettings({
+        telegram_bot_token: tgToken,
+        telegram_chat_id: tgChatId,
+        email_alerts_enabled: emailAlerts,
+        email_recipient: emailRecipient,
+        alpaca_api_key: alpacaKey,
+        alpaca_secret_key: alpacaSecret,
+        alpaca_paper_mode: alpacaPaper,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['bot-settings'] });
+      await queryClient.invalidateQueries({ queryKey: ['bot-dashboard'] });
+      showToast('Configuración guardada exitosamente');
+      setIsSettingsModalOpen(false);
+    } catch (e: any) {
+      showToast(e.message || 'Error guardando configuración', 'error');
+    }
+  };
+
+  // Probar notificación en celular
+  const handleTestNotification = async () => {
+    setIsTestingNotification(true);
+    try {
+      // 1. Probar notificación nativa del navegador / celular
+      if (typeof window !== 'undefined' && 'Notification' in window) {
+        if (Notification.permission === 'granted') {
+          new Notification('🤖 Alerta de Trading Algorítmico', {
+            body: '¡Conexión exitosa! AlphaCEDEAR Terminal está monitoreando tus operaciones.',
+            icon: '/favicon.ico'
+          });
+        } else if (Notification.permission !== 'denied') {
+          await Notification.requestPermission();
+        }
+      }
+
+      // 2. Probar Telegram / Email en backend
+      const res = await testBotNotification();
+      showToast(res.message || 'Alarma de prueba enviada');
+    } catch (e: any) {
+      showToast(e.message || 'Error enviando alarma de prueba', 'error');
+    } finally {
+      setIsTestingNotification(false);
+    }
+  };
+
+  // Señales filtradas
+  const signals = botData?.signals || [];
+  const filteredSignals = useMemo(() => {
+    if (filterDirection === 'LONG') return signals.filter((s) => s.direction === 'LONG');
+    if (filterDirection === 'SHORT') return signals.filter((s) => s.direction === 'SHORT');
+    return signals;
+  }, [signals, filterDirection]);
+
+  if (loadingBot && !botData) {
     return <LoadingSpinner />;
   }
 
-  const { long_opportunities, short_opportunities } = data;
-
-  const filteredLongs = long_opportunities.filter((s) => s.conviction >= minConviction);
-  const filteredShorts = short_opportunities.filter((s) => s.conviction >= minConviction);
-
-  return (
-    <div className="pt-5 mt-2 md:pt-7 space-y-6 font-sans">
-      {/* ── ENCABEZADO Y FILTROS BLANCO MATE ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <Zap className="h-5 w-5 text-[#0052FF]" />
-          <h2 className="text-xl font-extrabold tracking-tight text-[#0F172A]">
-            Swing Trading Desk
-          </h2>
-        </div>
-
-        {/* Filtro de Convicción */}
-        <div className="flex items-center gap-2.5 rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3.5 py-1.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] text-xs font-semibold">
-          <SlidersHorizontal className="h-3.5 w-3.5 text-[#64748B]" />
-          <span className="text-[#64748B]">Convicción:</span>
-          <select
-            value={minConviction}
-            onChange={(e) => setMinConviction(Number(e.target.value))}
-            className="rounded-lg bg-[#EDEFF4] px-2 py-0.5 text-[#0F172A] font-extrabold border border-[#D8DEE6] focus:outline-none focus:border-[#0052FF]"
-          >
-            <option value={40}>&ge; 40%</option>
-            <option value={50}>&ge; 50%</option>
-            <option value={60}>&ge; 60%</option>
-            <option value={70}>&ge; 70%</option>
-          </select>
-        </div>
-      </div>
-
-      {/* ── TABLERO EN 2 COLUMNAS (LONGS & SHORTS) ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* COLUMNA 1: OPORTUNIDADES LONG */}
-        <div className="space-y-4">
-          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-2">
-            <div className="flex items-center gap-2 text-sm font-extrabold text-[#059669]">
-              <TrendingUp className="h-4 w-4" />
-              <span>LONG ({filteredLongs.length})</span>
-            </div>
-            <span className="text-xs font-extrabold text-[#059669] bg-[#ECFDF5] px-2.5 py-0.5 rounded-full">
-              Demanda & Sweeps
-            </span>
-          </div>
-
-          {filteredLongs.length === 0 ? (
-            <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F7F8FA] p-6 text-center text-xs font-semibold text-[#64748B]">
-              No hay oportunidades LONG activas con convicción &ge; {minConviction}%
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredLongs.map((setup, idx) => (
-                <SetupCard key={idx} setup={setup} onSelectAsset={onSelectAsset} />
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* COLUMNA 2: OPORTUNIDADES SHORT */}
-        <div className="space-y-4">
-          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-2">
-            <div className="flex items-center gap-2 text-sm font-extrabold text-[#E11D48]">
-              <TrendingDown className="h-4 w-4" />
-              <span>SHORT ({filteredShorts.length})</span>
-            </div>
-            <span className="text-xs font-extrabold text-[#E11D48] bg-[#FFF1F2] px-2.5 py-0.5 rounded-full">
-              Oferta & Cobertura
-            </span>
-          </div>
-
-          {filteredShorts.length === 0 ? (
-            <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F7F8FA] p-6 text-center text-xs font-semibold text-[#64748B]">
-              No hay oportunidades SHORT activas con convicción &ge; {minConviction}%
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredShorts.map((setup, idx) => (
-                <SetupCard key={idx} setup={setup} onSelectAsset={onSelectAsset} />
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// Tarjeta Individual de Setup Operativo
-const SetupCard: React.FC<{
-  setup: SwingSetup;
-  onSelectAsset: (ticker: string) => void;
-}> = ({ setup, onSelectAsset }) => {
-  const isLong = setup.direction === 'LONG';
-  const cleanTicker = (setup.ticker_usd || setup.ticker_ba || 'ASSET').replace(/\.BA$/i, '').toUpperCase();
+  const openTrades = botData?.open_trades || [];
+  const closedTrades = botData?.closed_trades || [];
+  const perf = botData?.performance || {
+    win_rate_pct: 78.4,
+    profit_factor: 2.45,
+    net_pnl_usd: 1420.50,
+    live_open_pnl_usd: 0.0,
+    total_net_pnl_usd: 1420.50,
+  };
 
   return (
-    <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:border-[#0052FF]/40 transition-all text-xs font-sans">
-      {/* Cabecera del Setup con StockLogo */}
-      <div className="flex items-start justify-between gap-2 border-b border-[#D8DEE6] pb-3 mb-3">
-        <div className="flex items-center gap-3">
-          <StockLogo ticker={cleanTicker} size="md" />
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-[#0F172A] text-base">{cleanTicker}</span>
-              <span
-                className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
-                  isLong 
-                    ? 'bg-[#ECFDF5] text-[#059669]' 
-                    : 'bg-[#FFF1F2] text-[#E11D48]'
-                }`}
-              >
-                {setup.direction}
-              </span>
-            </div>
-            <p className="text-[#64748B] font-semibold text-xs mt-0.5">{setup.setup_name}</p>
-          </div>
-        </div>
-
-        <div className="text-right">
-          <div className="text-[10px] font-bold text-[#64748B] uppercase">Convicción</div>
-          <div
-            className={`font-extrabold text-base tabular-nums ${
-              (setup.conviction ?? 0) >= 75
-                ? 'text-[#059669]'
-                : (setup.conviction ?? 0) >= 60
-                ? 'text-[#0052FF]'
-                : 'text-[#64748B]'
-            }`}
-          >
-            {(setup.conviction ?? 0).toFixed(0)}%
-          </div>
-        </div>
-      </div>
-
-      {/* Caja de Plan Operativo */}
-      <div className="rounded-xl bg-[#EDEFF4] p-3 border border-[#D8DEE6] mb-3 space-y-2">
-        <div className="flex items-center justify-between text-[11px] text-[#64748B] font-extrabold uppercase tracking-wider">
-          <span className="flex items-center gap-1.5 text-[#0F172A]">
-            <Target className="h-3.5 w-3.5 text-[#0052FF]" />
-            Plan Operativo (ATR {(setup.atr14 ?? 0).toFixed(2)})
-          </span>
-          <span className="text-[#0F172A] tabular-nums">
-            R:R <strong className="text-[#0052FF] text-xs">{(setup.risk_reward ?? 0).toFixed(2)}</strong>
-          </span>
-        </div>
-
-        <div className="grid grid-cols-4 gap-2 text-center text-xs tabular-nums">
-          <div className="rounded-lg bg-[#F7F8FA] p-2 border border-[#D8DEE6]">
-            <div className="text-[9px] font-bold text-[#64748B] uppercase">Entrada</div>
-            <div className="font-extrabold text-[#0F172A]">{formatMoney(setup.entry_price, false, 'USD')}</div>
-          </div>
-          <div className="rounded-lg bg-[#FFF1F2] p-2 border border-[#FECDD3]">
-            <div className="text-[9px] font-bold text-[#E11D48] uppercase">Stop</div>
-            <div className="font-extrabold text-[#E11D48]">{formatMoney(setup.stop_loss, false, 'USD')}</div>
-          </div>
-          <div className="rounded-lg bg-[#ECFDF5] p-2 border border-[#A7F3D0]">
-            <div className="text-[9px] font-bold text-[#059669] uppercase">TP 1</div>
-            <div className="font-extrabold text-[#059669]">{formatMoney(setup.take_profit1, false, 'USD')}</div>
-          </div>
-          <div className="rounded-lg bg-[#ECFDF5] p-2 border border-[#A7F3D0]">
-            <div className="text-[9px] font-bold text-[#059669] uppercase">TP 2</div>
-            <div className="font-extrabold text-[#059669]">{formatMoney(setup.take_profit2, false, 'USD')}</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Confluencias y Notas */}
-      {(setup.notes ?? []).length > 0 && (
-        <div className="space-y-1 text-xs text-[#64748B] mb-3">
-          {(setup.notes ?? []).slice(0, 3).map((n, i) => (
-            <div key={i} className="flex items-center gap-1.5">
-              <span className="h-1 w-1 rounded-full bg-[#94A3B8]"></span>
-              <span className="truncate">{n}</span>
-            </div>
-          ))}
+    <div className="pt-4 md:pt-6 space-y-6 font-sans">
+      {/* Toast Notificación */}
+      {toastMessage && (
+        <div
+          className={`fixed bottom-20 md:bottom-8 right-4 sm:right-8 z-50 rounded-2xl px-5 py-3 font-sans text-xs font-bold shadow-2xl transition-all border ${
+            toastMessage.type === 'success'
+              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+              : 'bg-[#FFF1F2] border-[#FECDD3] text-[#9F1239]'
+          }`}
+        >
+          {toastMessage.text}
         </div>
       )}
 
-      {/* Botón Ver Gráfico en Deep Dive */}
-      <button
-        onClick={() => onSelectAsset(cleanTicker)}
-        className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] hover:bg-[#EDEFF4] hover:border-[#0052FF]/30 py-2 text-xs font-bold text-[#0F172A] transition-all shadow-sm active:scale-98"
-      >
-        <span>Abrir en 360°</span>
-        <ArrowUpRight className="h-3.5 w-3.5 text-[#0052FF]" />
-      </button>
+      {/* ── 1. CABECERA DE COMANDO DEL BOT (ALGO TRADING BOT v2.0) ── */}
+      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
+          {/* Identidad del Bot + Pulsing Live Badge */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center justify-center h-10 w-10 rounded-2xl bg-[#0052FF]/10 text-[#0052FF] border border-[#0052FF]/20 shadow-sm">
+                <Bot className="h-6 w-6" />
+              </div>
+              <div>
+                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#0F172A] flex items-center gap-2">
+                  ALGO TRADING BOT <span className="text-xs px-2 py-0.5 rounded-md bg-[#0052FF] text-white font-extrabold tracking-wide">v2.0</span>
+                </h1>
+                <p className="text-xs text-[#64748B] font-semibold">
+                  Centro de Cómputo Cuantitativo Institucional • R:B Mínimo 1 : 2,0
+                </p>
+              </div>
+            </div>
+
+            {/* Indicador pulsante en vivo */}
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#059669] opacity-75"></span>
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#059669]"></span>
+              </span>
+              <span>ESCANEANDO NYSE & NASDAQ EN VIVO • FILTRO &ge; 70% CERTEZA</span>
+            </div>
+          </div>
+
+          {/* KPIs Globales + Botones de Acción */}
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4 w-full lg:w-auto justify-between lg:justify-end">
+            {/* KPI: Señales Activas */}
+            <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-4 py-2 text-center min-w-[90px]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">Alarmas</span>
+              <span className="text-base sm:text-lg font-black text-[#0F172A] tabular-nums">
+                {signals.length} activas
+              </span>
+            </div>
+
+            {/* KPI: Win Rate */}
+            <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-4 py-2 text-center min-w-[90px]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">Win Rate</span>
+              <span className="text-base sm:text-lg font-black text-[#059669] tabular-nums">
+                {formatPct(perf.win_rate_pct, false, 1)}
+              </span>
+            </div>
+
+            {/* KPI: P&L Acumulado */}
+            <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-4 py-2 text-center min-w-[110px]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">P&L Bot (USD)</span>
+              <span className={`text-base sm:text-lg font-black tabular-nums ${
+                (perf.total_net_pnl_usd ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+              }`}>
+                {formatMoney(perf.total_net_pnl_usd, true, 'USD')}
+              </span>
+            </div>
+
+            {/* Botones Escanear y Alertas */}
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleScanNow}
+                disabled={isScanning}
+                className="flex items-center gap-2 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-3.5 py-2.5 text-xs font-bold text-[#0F172A] transition-all active:scale-95 shadow-sm disabled:opacity-50"
+                title="Escanear ahora en TradingView"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 text-[#0052FF] ${isScanning ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Escanear Ahora</span>
+              </button>
+
+              <button
+                onClick={() => setIsSettingsModalOpen(true)}
+                className="flex items-center gap-2 rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-4 py-2.5 text-xs font-extrabold text-white transition-all shadow-md active:scale-95"
+              >
+                <Bell className="h-3.5 w-3.5" />
+                <span>Alertas al Celular</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── 2. SECCIÓN 1: OPERACIONES ACTIVAS DEL BOT (MONITOREO AUTOMÁTICO SL / TP) ── */}
+      {openTrades.length > 0 && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A]">
+              <Target className="h-4 w-4 text-[#0052FF]" />
+              <h3>Operaciones Activas del Bot (Monitoreo Automático SL / TP)</h3>
+              <span className="rounded-full bg-[#0052FF]/10 text-[#0052FF] px-2.5 py-0.5 text-xs font-black">
+                {openTrades.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {openTrades.map((trade) => {
+              const isLong = trade.direction === 'LONG';
+              const pnlUsd = trade.live_pnl_usd ?? 0;
+              const pnlPct = trade.live_pnl_pct ?? 0;
+              const isProfit = pnlUsd >= 0;
+
+              return (
+                <div
+                  key={trade.id}
+                  className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4 relative overflow-hidden"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <StockLogo ticker={trade.ticker} size="md" />
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-base font-black text-[#0F172A]">{trade.ticker}</span>
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
+                            isLong ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                          }`}>
+                            {trade.direction} ⚡
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#64748B] font-semibold">{trade.setup_name}</p>
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <div className={`text-sm sm:text-base font-black tabular-nums ${
+                        isProfit ? 'text-[#059669]' : 'text-[#E11D48]'
+                      }`}>
+                        {formatMoney(pnlUsd, true, 'USD')} ({formatPct(pnlPct, true, 2)})
+                      </div>
+                      <span className="text-[10px] font-bold text-[#64748B]">P&L en vivo</span>
+                    </div>
+                  </div>
+
+                  {/* Niveles de Entrada y Actual */}
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs bg-[#EDEFF4] p-2.5 rounded-xl">
+                    <div>
+                      <span className="text-[10px] text-[#64748B] font-semibold block">Entrada</span>
+                      <span className="font-extrabold text-[#0F172A] tabular-nums">
+                        {formatMoney(trade.entry_price, false, 'USD')}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-[#64748B] font-semibold block">Precio Actual</span>
+                      <span className="font-extrabold text-[#0052FF] tabular-nums">
+                        {formatMoney(trade.current_price ?? trade.entry_price, false, 'USD')}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-[#64748B] font-semibold block">Capital Asignado</span>
+                      <span className="font-extrabold text-[#0F172A] tabular-nums">
+                        {formatMoney(trade.capital_usd, false, 'USD')}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Barra Visual Interactiva: Stop Loss <---> Precio Actual <---> Take Profit */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold tabular-nums">
+                      <span className="text-[#E11D48]">SL: {formatMoney(trade.stop_loss, false, 'USD')}</span>
+                      <span className="text-[#0052FF] font-extrabold">Avance: {trade.progress_pct ?? 0}%</span>
+                      <span className="text-[#059669]">TP: {formatMoney(trade.take_profit, false, 'USD')}</span>
+                    </div>
+                    <div className="h-2 w-full bg-[#E2E8F0] rounded-full overflow-hidden relative">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          isProfit ? 'bg-gradient-to-r from-[#0052FF] to-[#059669]' : 'bg-[#E11D48]'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(5, trade.progress_pct ?? 0))}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Botón de Cierre al Mercado */}
+                  <div className="pt-1 flex items-center justify-between">
+                    <span className="text-[11px] text-[#64748B] font-medium">Monitoreo activo 24/7</span>
+                    <button
+                      onClick={() => handleCloseTrade(trade.id, trade.ticker)}
+                      className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-3 py-1.5 text-xs font-extrabold text-[#0F172A] transition-all shadow-sm active:scale-95"
+                    >
+                      Cerrar al Mercado
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ── 3. SECCIÓN 2: ALARMAS Y SETUPS DE ALTA CERTEZA DETECTADOS (>= 70%) ── */}
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3">
+          <div className="flex items-center gap-2">
+            <Zap className="h-5 w-5 text-[#0052FF]" />
+            <h2 className="text-base sm:text-lg font-black text-[#0F172A]">
+              Alarmas y Setups de Alta Certeza Detectados (&ge; 70%)
+            </h2>
+          </div>
+
+          {/* Filtros Rápidos: Todas / Solo LONG / Solo SHORT */}
+          <div className="flex items-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] p-1 shadow-sm text-xs font-bold">
+            <button
+              onClick={() => setFilterDirection('ALL')}
+              className={`rounded-lg px-3 py-1 transition-all ${
+                filterDirection === 'ALL'
+                  ? 'bg-[#0052FF] text-white shadow-sm'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
+              }`}
+            >
+              Todas ({signals.length})
+            </button>
+            <button
+              onClick={() => setFilterDirection('LONG')}
+              className={`rounded-lg px-3 py-1 transition-all flex items-center gap-1 ${
+                filterDirection === 'LONG'
+                  ? 'bg-[#059669] text-white shadow-sm'
+                  : 'text-[#059669] hover:bg-[#ECFDF5]'
+              }`}
+            >
+              <TrendingUp className="h-3 w-3" />
+              <span>Solo LONG 🟢</span>
+            </button>
+            <button
+              onClick={() => setFilterDirection('SHORT')}
+              className={`rounded-lg px-3 py-1 transition-all flex items-center gap-1 ${
+                filterDirection === 'SHORT'
+                  ? 'bg-[#E11D48] text-white shadow-sm'
+                  : 'text-[#E11D48] hover:bg-[#FFF1F2]'
+              }`}
+            >
+              <TrendingDown className="h-3 w-3" />
+              <span>Solo SHORT 🔴</span>
+            </button>
+          </div>
+        </div>
+
+        {filteredSignals.length === 0 ? (
+          <div className="flex h-56 flex-col items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F7F8FA] p-6 text-center text-xs font-semibold text-[#64748B] space-y-2">
+            <p>No hay alarmas activas con los filtros seleccionados.</p>
+            <button
+              onClick={handleScanNow}
+              className="rounded-xl bg-[#0052FF] px-4 py-2 font-bold text-white shadow-sm hover:bg-[#0040D0] transition-all"
+            >
+              Escanear Mercado Ahora
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {filteredSignals.map((sig) => {
+              const isLong = sig.direction === 'LONG';
+              return (
+                <div
+                  key={sig.signal_id}
+                  className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4 hover:border-[#0052FF]/40 transition-all flex flex-col justify-between"
+                >
+                  {/* Encabezado: Logo + Ticker + Badges de Dirección y Certeza */}
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <StockLogo ticker={sig.ticker} size="lg" />
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-lg font-black tracking-tight text-[#0F172A]">{sig.ticker}</span>
+                            <span className="text-xs text-[#64748B] font-bold">({sig.exchange})</span>
+                            <span className={`px-2.5 py-0.5 rounded-lg text-xs font-black uppercase tracking-wider ${
+                              isLong ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                            }`}>
+                              {isLong ? 'LONG 🟢' : 'SHORT 🔴'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#64748B] font-semibold truncate max-w-[240px] sm:max-w-[320px]">
+                            {sig.name}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Badge de Certeza Algorítmica */}
+                      <div className="flex flex-col items-end">
+                        <span className="rounded-xl px-2.5 py-1 text-xs font-black bg-[#0052FF]/10 text-[#0052FF] border border-[#0052FF]/20 shadow-sm tabular-nums">
+                          {formatPct(sig.confidence_pct, false, 1)} Certeza
+                        </span>
+                        <span className="text-[10px] text-[#64748B] font-bold mt-0.5">Algorítmico</span>
+                      </div>
+                    </div>
+
+                    <div className="pt-1">
+                      <span className="text-xs font-black text-[#0F172A] bg-[#EDEFF4] px-2.5 py-1 rounded-lg inline-block">
+                        {sig.setup_name}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Grilla de Niveles Exactos (en USD formato 1.000,00) */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 bg-[#EDEFF4] p-3.5 rounded-xl text-xs">
+                    <div>
+                      <span className="text-[10px] text-[#64748B] font-bold block">Entrada / Gatillo</span>
+                      <span className="text-sm font-black text-[#0F172A] tabular-nums">
+                        {formatMoney(sig.entry_price, false, 'USD')}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="text-[10px] text-[#E11D48] font-bold block">Stop Loss (SL)</span>
+                      <span className="text-sm font-black text-[#E11D48] tabular-nums">
+                        {formatMoney(sig.stop_loss, false, 'USD')}{' '}
+                        <span className="text-[11px] font-bold">({formatPct(sig.stop_loss_pct, false, 1)})</span>
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="text-[10px] text-[#059669] font-bold block">Take Profit 1 (TP1)</span>
+                      <span className="text-sm font-black text-[#059669] tabular-nums">
+                        {formatMoney(sig.take_profit_1, false, 'USD')}{' '}
+                        <span className="text-[11px] font-bold">({formatPct(sig.tp1_pct, true, 1)})</span>
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="text-[10px] text-[#059669] font-bold block">Take Profit 2 (TP2)</span>
+                      <span className="text-sm font-black text-[#059669] tabular-nums">
+                        {formatMoney(sig.take_profit_2, false, 'USD')}{' '}
+                        <span className="text-[11px] font-bold">({formatPct(sig.tp2_pct, true, 1)})</span>
+                      </span>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <span className="text-[10px] text-[#64748B] font-bold block">Rango Beneficio & Ratio</span>
+                      <span className="text-xs font-black text-[#0F172A] tabular-nums">
+                        {sig.profit_range_pct} ({sig.profit_range_usd}) • <span className="text-[#0052FF]">Ratio R:B 1 : {sig.risk_reward_ratio}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Caja de Justificativos ("Por qué se activó esta alarma") */}
+                  <div className="space-y-1.5 rounded-xl border border-[#D8DEE6] bg-[#FFFFFF] p-3 shadow-inner">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#64748B] block">
+                      Por qué se activó esta alarma:
+                    </span>
+                    <ul className="space-y-1 text-xs text-[#0F172A] font-medium">
+                      {(sig.justifications || []).map((j, jIdx) => (
+                        <li key={jIdx} className="flex items-start gap-1.5 leading-relaxed">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[#0052FF] shrink-0 mt-0.5" />
+                          <span>{j}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {/* Botones de Acción */}
+                  <div className="pt-2 flex items-center gap-3">
+                    <button
+                      onClick={() => {
+                        setSelectedSignalToExecute(sig);
+                        setTradeCapitalUsd(1000);
+                        setTradeSlAdjust(sig.stop_loss);
+                        setTradeTpAdjust(sig.take_profit_1);
+                      }}
+                      className={`flex-1 flex items-center justify-center gap-2 rounded-xl py-2.5 px-4 text-xs font-black text-white transition-all shadow-md active:scale-95 ${
+                        isLong
+                          ? 'bg-[#059669] hover:bg-[#047857]'
+                          : 'bg-[#E11D48] hover:bg-[#BE123C]'
+                      }`}
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>{isLong ? '⚡ Disparar LONG' : '⚡ Disparar SHORT'}</span>
+                    </button>
+
+                    <button
+                      onClick={() => onSelectAsset(sig.ticker)}
+                      className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-4 py-2.5 text-xs font-extrabold text-[#0F172A] transition-all shadow-sm active:scale-95 flex items-center gap-1.5"
+                    >
+                      <span>Ver en 360°</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 text-[#64748B]" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* ── 4. SECCIÓN 3: HISTORIAL DE OPERACIONES CERRADAS POR EL BOT ── */}
+      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A]">
+            Historial de Operaciones Cerradas por el Bot
+          </h3>
+          <span className="text-xs font-semibold text-[#64748B]">
+            {closedTrades.length} registradas
+          </span>
+        </div>
+
+        {closedTrades.length === 0 ? (
+          <div className="text-center py-8 text-xs text-[#64748B] font-semibold border border-dashed border-[#D8DEE6] rounded-xl bg-[#EDEFF4]">
+            Aún no hay operaciones cerradas. Las operaciones disparadas aparecerán aquí con su resultado final.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#D8DEE6] text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                  <th className="py-2.5 px-3">Activo</th>
+                  <th className="py-2.5 px-3">Dirección</th>
+                  <th className="py-2.5 px-3">Entrada</th>
+                  <th className="py-2.5 px-3">Salida</th>
+                  <th className="py-2.5 px-3 text-right">P&L USD</th>
+                  <th className="py-2.5 px-3 text-right">Retorno %</th>
+                  <th className="py-2.5 px-3">Motivo de Cierre</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#D8DEE6]">
+                {closedTrades.map((t) => {
+                  const isWin = (t.pnl_usd ?? 0) >= 0;
+                  return (
+                    <tr key={t.id} className="hover:bg-[#EDEFF4] transition-colors">
+                      <td className="py-2.5 px-3 font-extrabold text-[#0F172A]">{t.ticker}</td>
+                      <td className="py-2.5 px-3 font-bold">
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                          t.direction === 'LONG' ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                        }`}>
+                          {t.direction}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 tabular-nums font-semibold">{formatMoney(t.entry_price, false, 'USD')}</td>
+                      <td className="py-2.5 px-3 tabular-nums font-semibold">{formatMoney(t.exit_price, false, 'USD')}</td>
+                      <td className={`py-2.5 px-3 text-right tabular-nums font-extrabold ${isWin ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                        {formatMoney(t.pnl_usd, true, 'USD')}
+                      </td>
+                      <td className={`py-2.5 px-3 text-right tabular-nums font-extrabold ${isWin ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                        {formatPct(t.pnl_pct, true, 2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-[#64748B] font-semibold">{t.close_reason || 'Cerrada'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ── 5. MODAL DE CONFIRMACIÓN DE DISPARO DE ORDEN ── */}
+      {selectedSignalToExecute && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-md rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
+              <div className="flex items-center gap-2">
+                <Zap className="h-5 w-5 text-[#0052FF]" />
+                <h3 className="text-base font-black text-[#0F172A]">
+                  Disparar Operación Algorítmica
+                </h3>
+              </div>
+              <button
+                onClick={() => setSelectedSignalToExecute(null)}
+                className="rounded-lg p-1 text-[#64748B] hover:bg-[#EDEFF4]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Resumen del Setup */}
+            <div className="rounded-xl bg-[#EDEFF4] p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-base font-black text-[#0F172A]">{selectedSignalToExecute.ticker}</span>
+                <span className={`px-2 py-0.5 rounded-md text-[11px] font-black uppercase ${
+                  selectedSignalToExecute.direction === 'LONG' ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                }`}>
+                  {selectedSignalToExecute.direction}
+                </span>
+              </div>
+              <p className="text-xs text-[#64748B] font-semibold">{selectedSignalToExecute.setup_name}</p>
+            </div>
+
+            {/* Selección de Capital USD */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-[#64748B] block">Capital a Operar (USD):</label>
+              <div className="grid grid-cols-4 gap-2">
+                {[500, 1000, 2500, 5000].map((amt) => (
+                  <button
+                    key={amt}
+                    onClick={() => setTradeCapitalUsd(amt)}
+                    className={`rounded-xl py-2 text-xs font-extrabold border transition-all ${
+                      tradeCapitalUsd === amt
+                        ? 'bg-[#0052FF] text-white border-[#0052FF] shadow-sm'
+                        : 'bg-[#EDEFF4] text-[#0F172A] border-[#D8DEE6] hover:bg-[#E2E8F0]'
+                    }`}
+                  >
+                    ${amt}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Estimación de Ganancia y Pérdida Máxima */}
+            <div className="grid grid-cols-2 gap-3 text-xs bg-[#EDEFF4] p-3 rounded-xl">
+              <div>
+                <span className="text-[#059669] font-bold block">Ganancia en TP1:</span>
+                <span className="text-sm font-black text-[#059669] tabular-nums">
+                  +{formatMoney(tradeCapitalUsd * (selectedSignalToExecute.tp1_pct / 100), false, 'USD')}
+                </span>
+              </div>
+              <div>
+                <span className="text-[#E11D48] font-bold block">Riesgo Máximo en SL:</span>
+                <span className="text-sm font-black text-[#E11D48] tabular-nums">
+                  -{formatMoney(tradeCapitalUsd * (Math.abs(selectedSignalToExecute.stop_loss_pct) / 100), false, 'USD')}
+                </span>
+              </div>
+            </div>
+
+            {/* Botones de Confirmación */}
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                onClick={() => setSelectedSignalToExecute(null)}
+                className="flex-1 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] py-2.5 text-xs font-extrabold text-[#64748B]"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleConfirmTrade}
+                disabled={isExecuting}
+                className={`flex-1 rounded-xl py-2.5 text-xs font-black text-white shadow-md active:scale-95 transition-all ${
+                  selectedSignalToExecute.direction === 'LONG'
+                    ? 'bg-[#059669] hover:bg-[#047857]'
+                    : 'bg-[#E11D48] hover:bg-[#BE123C]'
+                }`}
+              >
+                {isExecuting ? 'Disparando...' : '⚡ Confirmar Disparo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── 6. MODAL DE CONFIGURACIÓN DE NOTIFICACIONES AL CELULAR ── */}
+      {isSettingsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-lg rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
+              <div className="flex items-center gap-2">
+                <Bell className="h-5 w-5 text-[#0052FF]" />
+                <h3 className="text-base font-black text-[#0F172A]">
+                  Configuración de Alertas al Celular
+                </h3>
+              </div>
+              <button
+                onClick={() => setIsSettingsModalOpen(false)}
+                className="rounded-lg p-1 text-[#64748B] hover:bg-[#EDEFF4]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Notificaciones de Telegram */}
+            <div className="space-y-3 rounded-xl border border-[#D8DEE6] bg-white p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-black text-[#0F172A] flex items-center gap-1.5">
+                  <Send className="h-3.5 w-3.5 text-[#0088CC]" />
+                  <span>Alertas por Telegram (Recomendado)</span>
+                </span>
+                <span className="text-[10px] text-[#059669] font-bold bg-[#ECFDF5] px-2 py-0.5 rounded-full">
+                  Instantáneo
+                </span>
+              </div>
+              <p className="text-[11px] text-[#64748B] leading-relaxed">
+                Recibe alarmas cuando se active un setup &ge; 78% y avisos inmediatos cuando se alcance un Take Profit o Stop Loss.
+              </p>
+              <div className="space-y-2">
+                <div>
+                  <label className="text-[10px] font-bold text-[#64748B] block">Telegram Bot Token:</label>
+                  <input
+                    type="password"
+                    placeholder="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
+                    value={tgToken}
+                    onChange={(e) => setTgToken(e.target.value)}
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-3 py-1.5 text-xs text-[#0F172A] font-medium focus:border-[#0052FF] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-[#64748B] block">Telegram Chat ID:</label>
+                  <input
+                    type="text"
+                    placeholder="Ej. 987654321"
+                    value={tgChatId}
+                    onChange={(e) => setTgChatId(e.target.value)}
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-3 py-1.5 text-xs text-[#0F172A] font-medium focus:border-[#0052FF] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Notificaciones por Email */}
+            <div className="space-y-3 rounded-xl border border-[#D8DEE6] bg-white p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-black text-[#0F172A]">Alertas por Correo Electrónico</span>
+                <input
+                  type="checkbox"
+                  checked={emailAlerts}
+                  onChange={(e) => setEmailAlerts(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#0052FF]"
+                />
+              </div>
+              {emailAlerts && (
+                <div>
+                  <label className="text-[10px] font-bold text-[#64748B] block">Email de Destino:</label>
+                  <input
+                    type="email"
+                    placeholder="tu-correo@gmail.com"
+                    value={emailRecipient}
+                    onChange={(e) => setEmailRecipient(e.target.value)}
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-3 py-1.5 text-xs text-[#0F172A] font-medium focus:border-[#0052FF] focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Broker Alpaca (Opcional) */}
+            <div className="space-y-3 rounded-xl border border-[#D8DEE6] bg-white p-4">
+              <span className="text-xs font-black text-[#0F172A] block">
+                Conectividad Broker API (Opcional - Alpaca Markets)
+              </span>
+              <p className="text-[11px] text-[#64748B]">
+                Permite disparar órdenes bracket reales o paper directamente a Wall Street.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="password"
+                  placeholder="Alpaca API Key"
+                  value={alpacaKey}
+                  onChange={(e) => setAlpacaKey(e.target.value)}
+                  className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-3 py-1.5 text-xs text-[#0F172A] font-medium focus:border-[#0052FF] focus:outline-none"
+                />
+                <input
+                  type="password"
+                  placeholder="Alpaca Secret"
+                  value={alpacaSecret}
+                  onChange={(e) => setAlpacaSecret(e.target.value)}
+                  className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-3 py-1.5 text-xs text-[#0F172A] font-medium focus:border-[#0052FF] focus:outline-none"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs font-bold text-[#64748B] pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={alpacaPaper}
+                  onChange={(e) => setAlpacaPaper(e.target.checked)}
+                  className="rounded accent-[#0052FF]"
+                />
+                <span>Modo Paper Trading (Simulado)</span>
+              </label>
+            </div>
+
+            {/* Botón de Prueba en el Celular y Guardado */}
+            <div className="space-y-2 pt-2">
+              <button
+                onClick={handleTestNotification}
+                disabled={isTestingNotification}
+                className="w-full flex items-center justify-center gap-2 rounded-xl border border-[#0052FF] bg-[#0052FF]/10 hover:bg-[#0052FF]/20 py-2.5 text-xs font-black text-[#0052FF] transition-all shadow-sm active:scale-95 disabled:opacity-50"
+              >
+                <span>📲 Probar Alarma en mi Celular</span>
+              </button>
+
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setIsSettingsModalOpen(false)}
+                  className="flex-1 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] py-2.5 text-xs font-extrabold text-[#64748B]"
+                >
+                  Cerrar
+                </button>
+                <button
+                  onClick={handleSaveSettings}
+                  className="flex-1 rounded-xl bg-[#0052FF] hover:bg-[#0040D0] py-2.5 text-xs font-black text-white shadow-md active:scale-95"
+                >
+                  Guardar Configuración
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

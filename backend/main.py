@@ -76,6 +76,19 @@ from live_market_engine import (
     get_market_session,
 )
 from ieb_sync import sync_ieb_emails, IEB_SYNC_STATUS
+from trading_bot_engine import (
+    scan_market_signals,
+    get_bot_dashboard_data,
+    execute_trade_action,
+    notify_bot_signal,
+    run_bot_worker_loop,
+)
+from database import (
+    get_bot_settings,
+    save_bot_settings,
+    get_bot_trades,
+    close_bot_trade_db,
+)
 
 
 # ── Rutas ─────────────────────────────────────────────────────────────────────
@@ -124,9 +137,13 @@ async def lifespan(app: FastAPI):
 
     ieb_task = asyncio.create_task(background_ieb_worker())
 
+    # Worker de monitoreo de operaciones abiertas y señales en vivo del Bot Algorítmico
+    bot_task = asyncio.create_task(run_bot_worker_loop())
+
     yield
 
     # Shutdown: Detención limpia de workers y cierre de cliente HTTP
+    bot_task.cancel()
     ieb_task.cancel()
     worker_task.cancel()
     await close_async_client()
@@ -1284,6 +1301,129 @@ def get_ieb_status():
         })
     except Exception as e:
         raise HTTPException(500, f"Error consultando estado IEB: {e}")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ENDPOINT 9: Centro de Cómputo de Trading Algorítmico (Bot v2.0)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.get("/api/bot/dashboard")
+async def get_bot_dashboard_endpoint(refresh: bool = Query(False)):
+    """Retorna el estado del bot, métricas globales, señales activas y trades abiertos."""
+    try:
+        if refresh:
+            await scan_market_signals()
+        data = await get_bot_dashboard_data()
+        return sanitize_for_json(data)
+    except Exception as e:
+        raise HTTPException(500, f"Error obteniendo dashboard del bot: {e}")
+
+
+@app.post("/api/bot/scan")
+async def trigger_bot_scan_endpoint():
+    """Fuerza un escaneo algorítmico en lote sobre el universo de acciones líderes."""
+    try:
+        signals = await scan_market_signals()
+        return sanitize_for_json({
+            "status": "success",
+            "active_signals_count": len(signals),
+            "signals": signals
+        })
+    except Exception as e:
+        raise HTTPException(500, f"Error escaneando mercado: {e}")
+
+
+@app.post("/api/bot/execute")
+async def execute_bot_trade_endpoint(payload: Dict[str, Any] = Body(...)):
+    """Abre y ejecuta una operación LONG / SHORT bajo monitoreo autónomo del bot."""
+    try:
+        res = execute_trade_action(payload)
+        return sanitize_for_json(res)
+    except Exception as e:
+        raise HTTPException(500, f"Error ejecutando trade del bot: {e}")
+
+
+@app.post("/api/bot/close/{trade_id}")
+async def close_bot_trade_endpoint(trade_id: int):
+    """Cierra manualmente una operación abierta al precio de mercado actual."""
+    try:
+        open_trades = get_bot_trades(status="OPEN")
+        trade = next((t for t in open_trades if t["id"] == trade_id), None)
+        if not trade:
+            raise HTTPException(404, "Operación abierta no encontrada")
+
+        sym = trade["ticker"]
+        exit_price = trade["entry_price"]
+        state = LIVE_STATE.get(f"{sym}.BA") or LIVE_STATE.get(sym)
+        if state and state.get("usd_price"):
+            exit_price = float(state["usd_price"])
+
+        closed = close_bot_trade_db(trade_id, exit_price, "Cierre Manual desde la App")
+        if not closed:
+            raise HTTPException(400, "No se pudo cerrar la operación")
+
+        return sanitize_for_json({
+            "status": "success",
+            "closed_trade": closed
+        })
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Error cerrando operación: {e}")
+
+
+@app.get("/api/bot/settings")
+def get_bot_settings_endpoint():
+    """Retorna la configuración actual de notificaciones y broker API."""
+    try:
+        settings = get_bot_settings()
+        return sanitize_for_json(settings)
+    except Exception as e:
+        raise HTTPException(500, f"Error leyendo configuración del bot: {e}")
+
+
+@app.post("/api/bot/settings")
+def save_bot_settings_endpoint(payload: Dict[str, Any] = Body(...)):
+    """Actualiza la configuración de notificaciones (Telegram, Email) y Broker."""
+    try:
+        saved = save_bot_settings(payload)
+        return sanitize_for_json({
+            "status": "success",
+            "settings": saved
+        })
+    except Exception as e:
+        raise HTTPException(500, f"Error guardando configuración del bot: {e}")
+
+
+@app.post("/api/bot/test-notification")
+async def test_bot_notification_endpoint():
+    """Envía inmediatamente una alarma de prueba al celular con el setup de mayor convicción."""
+    try:
+        signals = await scan_market_signals()
+        best_signal = signals[0] if signals else {
+            "ticker": "NVDA",
+            "exchange": "NASDAQ",
+            "direction": "LONG",
+            "setup_name": "Pullback Institucional en Tendencia Alcista",
+            "confidence_pct": 84.5,
+            "entry_price": 215.90,
+            "stop_loss": 207.20,
+            "take_profit_1": 234.10,
+            "take_profit_2": 244.50,
+            "risk_reward_ratio": 2.1,
+            "profit_range_usd": "+$18,20 a +$28,60",
+            "profit_range_pct": "+8,4% a +13,2%",
+        }
+        res = notify_bot_signal(best_signal)
+        return sanitize_for_json({
+            "status": "success",
+            "test_signal": best_signal,
+            "delivery": res,
+            "message": "Alarma de prueba despachada exitosamente a los canales configurados."
+        })
+    except Exception as e:
+        raise HTTPException(500, f"Error enviando notificación de prueba: {e}")
+
 
 
 

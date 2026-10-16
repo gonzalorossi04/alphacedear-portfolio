@@ -503,3 +503,85 @@ export interface MarketSummaryResponse {
   timestamp: string;
 }
 
+export interface BotSignal {
+  signal_id: string;
+  ticker: string;
+  name: string;
+  exchange: string;
+  direction: 'LONG' | 'SHORT';
+  setup_name: string;
+  confidence_pct: number;
+  current_price: number;
+  entry_price: number;
+  entry_zone_min: number;
+  entry_zone_max: number;
+  stop_loss: number;
+  stop_loss_pct: number;
+  take_profit_1: number;
+  take_profit_2: number;
+  tp1_pct: number;
+  tp2_pct: number;
+  profit_range_usd: string;
+  profit_range_pct: string;
+  risk_reward_ratio: number;
+  justifications: string[];
+  triggered_at: string;
+}
+
+export interface BotTradeItem {
+  id: number;
+  ticker: string;
+  direction: 'LONG' | 'SHORT';
+  setup_name: string;
+  confidence_pct: number;
+  entry_price: number;
+  stop_loss: number;
+  take_profit: number;
+  capital_usd: number;
+  quantity: number;
+  status: 'OPEN' | 'CLOSED';
+  current_price?: number;
+  live_pnl_usd?: number;
+  live_pnl_pct?: number;
+  progress_pct?: number;
+  exit_price?: number;
+  pnl_usd?: number;
+  pnl_pct?: number;
+  close_reason?: string;
+  opened_at: string;
+  closed_at?: string;
+}
+
+export interface BotSettings {
+  telegram_bot_token?: string;
+  telegram_chat_id?: string;
+  telegram_configured?: boolean;
+  email_alerts_enabled: boolean;
+  email_recipient?: string;
+  alpaca_api_key?: string;
+  alpaca_secret_key?: string;
+  alpaca_configured?: boolean;
+  alpaca_paper_mode?: boolean;
+}
+
+export interface BotDashboardResponse {
+  status: string;
+  scanner_filter: string;
+  last_scan: string;
+  active_signals_count: number;
+  signals: BotSignal[];
+  open_trades: BotTradeItem[];
+  closed_trades: BotTradeItem[];
+  performance: {
+    win_rate_pct: number;
+    profit_factor: number;
+    net_pnl_usd: number;
+    total_closed_trades: number;
+    winning_trades: number;
+    losing_trades: number;
+    live_open_pnl_usd: number;
+    total_net_pnl_usd: number;
+  };
+  settings: BotSettings;
+}
+
