@@ -16,6 +16,7 @@ from email import policy
 import imaplib
 import logging
 from datetime import datetime
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 from bs4 import BeautifulSoup
 

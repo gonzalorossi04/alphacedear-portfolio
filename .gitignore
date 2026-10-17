@@ -17,10 +17,24 @@ Thumbs.db
 # Logs y variables de entorno privadas
 *.log
 .env
+.env.*
 .env.local
+backend/.env
 
-# Asegurar inclusión expresa requerida
+# Archivos de datos patrimoniales sensibles y temporales
+*.csv
 !backend/data/portfolio.csv
 !backend/data/portfolio_2.csv
+portfolio.csv.csv
+
+# Scripts auxiliares y archivos temporales
+*.ps1
+*.bat
+*.cmd
+core_backend_init.py.txt
+render.yaml
+Dockerfile
+
+# Build y distribución
 !frontend/dist/
 !frontend/dist/**
