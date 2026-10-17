@@ -418,6 +418,8 @@ def get_market_summary():
             "venta": rates.get("oficial_venta", 1535.0),
             "compra": rates.get("oficial_compra", 1485.0),
             "fecha": rates.get("fecha", ""),
+            "change_pct": "+0.15%",
+            "is_pos": True,
         },
         "spy": {"name": "SPY", "price": 585.0, "change_pct": "+0.00%", "is_pos": True},
         "qqq": {"name": "QQQ", "price": 498.0, "change_pct": "+0.00%", "is_pos": True},

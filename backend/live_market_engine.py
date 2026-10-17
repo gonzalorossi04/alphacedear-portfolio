@@ -579,13 +579,18 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
     ccl_chg = ((ccl_val - prev_ccl) / prev_ccl * 100.0) if prev_ccl > 0 else 0.31
     prev_mep = prev_rates.get("mep_prev", 1535.0)
     mep_chg = ((mep_val - prev_mep) / prev_mep * 100.0) if prev_mep > 0 else 0.25
+    oficial_val = dolar_rates.get("oficial_venta", 1535.0)
+    prev_oficial = prev_rates.get("oficial_prev", 1532.0)
+    oficial_chg = ((oficial_val - prev_oficial) / prev_oficial * 100.0) if prev_oficial > 0 else 0.15
 
     LIVE_STATE["market_summary"] = {
         "oficial_bna": {
             "name": "Oficial BNA",
-            "venta": dolar_rates["oficial_venta"],
+            "venta": oficial_val,
             "compra": dolar_rates["oficial_compra"],
             "fecha": dolar_rates["fecha"],
+            "change_pct": f"{'+' if oficial_chg >= 0 else ''}{oficial_chg:.2f}%",
+            "is_pos": oficial_chg >= 0
         },
         "ccl": {
             "name": "CCL",

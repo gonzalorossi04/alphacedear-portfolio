@@ -18,7 +18,8 @@ import {
   Send,
   Sliders,
   DollarSign,
-  AlertCircle
+  AlertCircle,
+  Settings
 } from 'lucide-react';
 import { 
   BotSignal, 
@@ -246,7 +247,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
         </div>
       )}
 
-      {/* ── 1. CABECERA DE COMANDO DEL BOT (ALGO TRADING BOT v2.0) ── */}
+      {/* ── 1. CABECERA DE COMANDO DEL BOT ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
         <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
           {/* Identidad del Bot + Pulsing Live Badge */}
@@ -256,12 +257,9 @@ export const SwingTab: React.FC<SwingTabProps> = ({
                 <Bot className="h-6 w-6" />
               </div>
               <div>
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#0F172A] flex items-center gap-2">
-                  ALGO TRADING BOT <span className="text-xs px-2 py-0.5 rounded-md bg-[#0052FF] text-white font-extrabold tracking-wide">v2.0</span>
+                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#0F172A]">
+                  Trading Bot
                 </h1>
-                <p className="text-xs text-[#64748B] font-semibold">
-                  Centro de Cómputo Cuantitativo Institucional • R:B Mínimo 1 : 2,0
-                </p>
               </div>
             </div>
 
@@ -271,7 +269,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#059669] opacity-75"></span>
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-[#059669]"></span>
               </span>
-              <span>ESCANEANDO NYSE & NASDAQ EN VIVO • FILTRO &ge; 70% CERTEZA</span>
+              <span>Escaneando en vivo</span>
             </div>
           </div>
 
@@ -303,7 +301,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
               </span>
             </div>
 
-            {/* Botones Escanear y Alertas */}
+            {/* Botones Escanear y Configuración */}
             <div className="flex items-center gap-2">
               <button
                 onClick={handleScanNow}
@@ -317,23 +315,23 @@ export const SwingTab: React.FC<SwingTabProps> = ({
 
               <button
                 onClick={() => setIsSettingsModalOpen(true)}
-                className="flex items-center gap-2 rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-4 py-2.5 text-xs font-extrabold text-white transition-all shadow-md active:scale-95"
+                className="flex items-center rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-4 py-2.5 text-xs font-extrabold text-white transition-all shadow-md active:scale-95"
               >
-                <Bell className="h-3.5 w-3.5" />
-                <span>Alertas al Celular</span>
+                <Settings className="w-4 h-4 mr-2" />
+                <span>Configuración</span>
               </button>
             </div>
           </div>
         </div>
       </div>
 
-      {/* ── 2. SECCIÓN 1: OPERACIONES ACTIVAS DEL BOT (MONITOREO AUTOMÁTICO SL / TP) ── */}
+      {/* ── 2. SECCIÓN 1: OPERACIONES ACTIVAS DEL BOT ── */}
       {openTrades.length > 0 && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A]">
               <Target className="h-4 w-4 text-[#0052FF]" />
-              <h3>Operaciones Activas del Bot (Monitoreo Automático SL / TP)</h3>
+              <h3>Operaciones abiertas</h3>
               <span className="rounded-full bg-[#0052FF]/10 text-[#0052FF] px-2.5 py-0.5 text-xs font-black">
                 {openTrades.length}
               </span>
@@ -434,13 +432,13 @@ export const SwingTab: React.FC<SwingTabProps> = ({
         </div>
       )}
 
-      {/* ── 3. SECCIÓN 2: ALARMAS Y SETUPS DE ALTA CERTEZA DETECTADOS (>= 70%) ── */}
+      {/* ── 3. SECCIÓN 2: ALARMAS Y SETUPS ── */}
       <div className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3">
           <div className="flex items-center gap-2">
             <Zap className="h-5 w-5 text-[#0052FF]" />
             <h2 className="text-base sm:text-lg font-black text-[#0F172A]">
-              Alarmas y Setups de Alta Certeza Detectados (&ge; 70%)
+              Alarmas y setups
             </h2>
           </div>
 
@@ -465,7 +463,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
               }`}
             >
               <TrendingUp className="h-3 w-3" />
-              <span>Solo LONG 🟢</span>
+              <span>Solo LONG</span>
             </button>
             <button
               onClick={() => setFilterDirection('SHORT')}
@@ -476,7 +474,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
               }`}
             >
               <TrendingDown className="h-3 w-3" />
-              <span>Solo SHORT 🔴</span>
+              <span>Solo SHORT</span>
             </button>
           </div>
         </div>
@@ -608,7 +606,6 @@ export const SwingTab: React.FC<SwingTabProps> = ({
                           : 'bg-[#E11D48] hover:bg-[#BE123C]'
                       }`}
                     >
-                      <Zap className="h-3.5 w-3.5" />
                       <span>{isLong ? '⚡ Disparar LONG' : '⚡ Disparar SHORT'}</span>
                     </button>
 
@@ -627,11 +624,11 @@ export const SwingTab: React.FC<SwingTabProps> = ({
         )}
       </div>
 
-      {/* ── 4. SECCIÓN 3: HISTORIAL DE OPERACIONES CERRADAS POR EL BOT ── */}
+      {/* ── 4. SECCIÓN 3: HISTORIAL DE OPERACIONES CERRADAS ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A]">
-            Historial de Operaciones Cerradas por el Bot
+            Historial de operaciones cerradas
           </h3>
           <span className="text-xs font-semibold text-[#64748B]">
             {closedTrades.length} registradas
@@ -785,9 +782,9 @@ export const SwingTab: React.FC<SwingTabProps> = ({
           <div className="w-full max-w-lg rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
               <div className="flex items-center gap-2">
-                <Bell className="h-5 w-5 text-[#0052FF]" />
+                <Settings className="h-5 w-5 text-[#0052FF]" />
                 <h3 className="text-base font-black text-[#0F172A]">
-                  Configuración de Alertas al Celular
+                  Configuración
                 </h3>
               </div>
               <button

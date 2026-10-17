@@ -1,6 +1,6 @@
 {
-  "name": "Portfolio",
-  "short_name": "Portfolio",
+  "name": "My Portfolio",
+  "short_name": "My Portfolio",
   "description": "Terminal de Portafolio Bimoneda y Análisis Cuantitativo de CEDEARs",
   "start_url": "/portfolio",
   "display": "standalone",

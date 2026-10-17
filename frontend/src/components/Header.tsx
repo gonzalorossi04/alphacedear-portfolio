@@ -27,7 +27,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const tabs = [
     { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
-    { id: 'screener', label: '10 Oportunidades', icon: BarChart2 },
+    { id: 'screener', label: 'Oportunidades', icon: BarChart2 },
     { id: 'deepdive', label: '360°', icon: Cpu },
     { id: 'swing', label: 'Trading', icon: Bot },
   ] as const;
@@ -43,6 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
   const qqq = marketData?.qqq || { name: 'QQQ', change_pct: '+0.52%', is_pos: true };
   const ccl = marketData?.ccl || { name: 'CCL', change_pct: '+0.42%', is_pos: true };
   const mep = marketData?.mep || { name: 'MEP', change_pct: '+0.31%', is_pos: true };
+  const oficial = marketData?.oficial_bna || { name: 'Oficial', venta: 1535, change_pct: '+0.15%', is_pos: true };
 
   const formatChange = (chg: string | undefined | null, isPos: boolean) => {
     if (!chg) return '+0,00%';
@@ -57,6 +58,7 @@ export const Header: React.FC<HeaderProps> = ({
     { name: 'QQQ', change: formatChange(qqq.change_pct, qqq.is_pos), isPos: qqq.is_pos },
     { name: 'CCL', change: formatChange(ccl.change_pct, ccl.is_pos), isPos: ccl.is_pos },
     { name: 'MEP', change: formatChange(mep.change_pct, mep.is_pos), isPos: mep.is_pos },
+    { name: 'Oficial', change: formatChange(oficial.change_pct, oficial.is_pos ?? true), isPos: oficial.is_pos ?? true },
   ];
 
   // Duplicar ítems para que el loop infinito nunca deje huecos vacíos
@@ -66,11 +68,11 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="sticky top-0 z-50 border-b border-[#D8DEE6] bg-[#F7F8FA]/95 backdrop-blur-md shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] font-sans">
       {/* ── BARRA PRINCIPAL: LOGO + MARQUEE CONTINUO + STATUS ONLINE ── */}
       <div className="flex h-16 items-center justify-between px-4 sm:px-6 gap-3">
-        {/* Identidad de Marca "Portfolio" */}
+        {/* Identidad de Marca "My Portfolio" */}
         <div className="flex items-center gap-3 shrink-0">
           <AppLogo size={36} />
           <span className="text-lg font-extrabold tracking-tight text-[#0F172A] whitespace-nowrap">
-            Portfolio
+            My Portfolio
           </span>
         </div>
 

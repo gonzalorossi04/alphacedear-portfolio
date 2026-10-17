@@ -1,5 +1,5 @@
 // src/components/tabs/DeepDiveTab.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Search, 
   Building2, 
@@ -27,21 +27,131 @@ import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { formatMoney, formatPct } from '../../utils/formatters';
 
+const COMPREHENSIVE_TICKER_LIST = [
+  { ticker_usd: 'NVDA', name: 'NVIDIA Corporation' },
+  { ticker_usd: 'AAPL', name: 'Apple Inc.' },
+  { ticker_usd: 'MSFT', name: 'Microsoft Corporation' },
+  { ticker_usd: 'AMZN', name: 'Amazon.com Inc.' },
+  { ticker_usd: 'GOOGL', name: 'Alphabet Inc.' },
+  { ticker_usd: 'META', name: 'Meta Platforms Inc.' },
+  { ticker_usd: 'TSLA', name: 'Tesla Inc.' },
+  { ticker_usd: 'MELI', name: 'MercadoLibre Inc.' },
+  { ticker_usd: 'MCD', name: "McDonald's Corporation" },
+  { ticker_usd: 'MRK', name: 'Merck & Co. Inc.' },
+  { ticker_usd: 'AVGO', name: 'Broadcom Inc.' },
+  { ticker_usd: 'AMD', name: 'Advanced Micro Devices' },
+  { ticker_usd: 'INTC', name: 'Intel Corporation' },
+  { ticker_usd: 'QCOM', name: 'Qualcomm Inc.' },
+  { ticker_usd: 'ORCL', name: 'Oracle Corporation' },
+  { ticker_usd: 'CRM', name: 'Salesforce Inc.' },
+  { ticker_usd: 'ADBE', name: 'Adobe Inc.' },
+  { ticker_usd: 'NFLX', name: 'Netflix Inc.' },
+  { ticker_usd: 'UBER', name: 'Uber Technologies' },
+  { ticker_usd: 'BKNG', name: 'Booking Holdings' },
+  { ticker_usd: 'PLTR', name: 'Palantir Technologies' },
+  { ticker_usd: 'CRWD', name: 'CrowdStrike Holdings' },
+  { ticker_usd: 'PANW', name: 'Palo Alto Networks' },
+  { ticker_usd: 'ISRG', name: 'Intuitive Surgical' },
+  { ticker_usd: 'JPM', name: 'JPMorgan Chase & Co.' },
+  { ticker_usd: 'BAC', name: 'Bank of America' },
+  { ticker_usd: 'WFC', name: 'Wells Fargo & Co.' },
+  { ticker_usd: 'V', name: 'Visa Inc.' },
+  { ticker_usd: 'MA', name: 'Mastercard Inc.' },
+  { ticker_usd: 'GS', name: 'Goldman Sachs Group' },
+  { ticker_usd: 'MS', name: 'Morgan Stanley' },
+  { ticker_usd: 'LLY', name: 'Eli Lilly and Company' },
+  { ticker_usd: 'JNJ', name: 'Johnson & Johnson' },
+  { ticker_usd: 'UNH', name: 'UnitedHealth Group' },
+  { ticker_usd: 'ABBV', name: 'AbbVie Inc.' },
+  { ticker_usd: 'PFE', name: 'Pfizer Inc.' },
+  { ticker_usd: 'XOM', name: 'Exxon Mobil Corporation' },
+  { ticker_usd: 'CVX', name: 'Chevron Corporation' },
+  { ticker_usd: 'COP', name: 'ConocoPhillips' },
+  { ticker_usd: 'WMT', name: 'Walmart Inc.' },
+  { ticker_usd: 'COST', name: 'Costco Wholesale Corp.' },
+  { ticker_usd: 'PG', name: 'Procter & Gamble Co.' },
+  { ticker_usd: 'KO', name: 'The Coca-Cola Company' },
+  { ticker_usd: 'PEP', name: 'PepsiCo Inc.' },
+  { ticker_usd: 'NKE', name: 'NIKE Inc.' },
+  { ticker_usd: 'HD', name: 'The Home Depot Inc.' },
+  { ticker_usd: 'DIS', name: 'The Walt Disney Company' },
+  { ticker_usd: 'CAT', name: 'Caterpillar Inc.' },
+  { ticker_usd: 'BA', name: 'The Boeing Company' },
+  { ticker_usd: 'GE', name: 'GE Aerospace' },
+  { ticker_usd: 'HON', name: 'Honeywell International' },
+  { ticker_usd: 'UNP', name: 'Union Pacific Corporation' },
+  { ticker_usd: 'VST', name: 'Vistra Corp.' },
+  { ticker_usd: 'CEG', name: 'Constellation Energy' },
+  { ticker_usd: 'BMA', name: 'Banco Macro S.A.' },
+  { ticker_usd: 'GGAL', name: 'Grupo Financiero Galicia' },
+  { ticker_usd: 'YPF', name: 'YPF Sociedad Anónima' },
+  { ticker_usd: 'PAMP', name: 'Pampa Energía S.A.' },
+  { ticker_usd: 'SPY', name: 'SPDR S&P 500 ETF Trust' },
+  { ticker_usd: 'QQQ', name: 'Invesco QQQ Trust' },
+  { ticker_usd: 'DIA', name: 'SPDR Dow Jones Industrial Average' },
+  { ticker_usd: 'IWM', name: 'iShares Russell 2000 ETF' },
+];
+
 interface DeepDiveTabProps {
   initialTicker: string;
   onSelectTicker: (ticker: string) => void;
-  availableTickers: Array<{ ticker_ba: string; ticker_usd: string; name: string }>;
+  availableTickers?: Array<{ ticker_ba: string; ticker_usd: string; name: string }>;
 }
 
 export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   initialTicker,
   onSelectTicker,
+  availableTickers = [],
 }) => {
   const [selectedTicker, setSelectedTicker] = useState((initialTicker || 'NVDA').replace(/\.BA$/i, '').toUpperCase());
   const [searchInput, setSearchInput] = useState('');
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Asset360Response | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Cerrar dropdown al hacer clic fuera
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(event.target as Node)) {
+        setIsDropdownOpen(false);
+        setHighlightedIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, []);
+
+  // Autocompletado predictivo en tiempo real
+  const searchSuggestions = useMemo(() => {
+    const q = searchInput.trim().toUpperCase();
+    if (!q) return [];
+
+    const universe = [...COMPREHENSIVE_TICKER_LIST];
+    (availableTickers || []).forEach((t) => {
+      if (!universe.some((u) => u.ticker_usd === t.ticker_usd)) {
+        universe.push({ ticker_usd: t.ticker_usd, name: t.name });
+      }
+    });
+
+    const matches = universe.filter(
+      (item) => item.ticker_usd.toUpperCase().includes(q) || item.name.toUpperCase().includes(q)
+    );
+
+    matches.sort((a, b) => {
+      const aStarts = a.ticker_usd.toUpperCase().startsWith(q);
+      const bStarts = b.ticker_usd.toUpperCase().startsWith(q);
+      if (aStarts && !bStarts) return -1;
+      if (!aStarts && bStarts) return 1;
+      return a.ticker_usd.localeCompare(b.ticker_usd);
+    });
+
+    return matches.slice(0, 8);
+  }, [searchInput, availableTickers]);
 
   useEffect(() => {
     let isMounted = true;
@@ -133,11 +243,47 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     onSelectTicker(clean);
   };
 
+  const selectSuggestion = (ticker: string) => {
+    handleTickerChange(ticker);
+    setSearchInput('');
+    setIsDropdownOpen(false);
+    setHighlightedIndex(-1);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!isDropdownOpen || searchSuggestions.length === 0) {
+      if (e.key === 'Enter') {
+        handleSearchSubmit(e);
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev < searchSuggestions.length - 1 ? prev + 1 : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => (prev > 0 ? prev - 1 : searchSuggestions.length - 1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (highlightedIndex >= 0 && highlightedIndex < searchSuggestions.length) {
+        selectSuggestion(searchSuggestions[highlightedIndex].ticker_usd);
+      } else {
+        handleSearchSubmit(e);
+      }
+    } else if (e.key === 'Escape') {
+      setIsDropdownOpen(false);
+      setHighlightedIndex(-1);
+    }
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchInput.trim()) return;
     handleTickerChange(searchInput.trim());
     setSearchInput('');
+    setIsDropdownOpen(false);
+    setHighlightedIndex(-1);
   };
 
   if (loading) {
@@ -181,10 +327,10 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   const fairValueUsd = Number(bloomberg?.valuation?.fair_value_usd ?? valuation?.composite_fair_value_usd ?? (priceUsd * 1.15));
   const upsidePct = Number(bloomberg?.valuation?.upside_potential_pct ?? valuation?.upside_potential_pct ?? 15.0);
   const marginOfSafety = Number(bloomberg?.valuation?.margin_of_safety_pct ?? valuation?.margin_of_safety_pct ?? 13.0);
-  const valStatus = bloomberg?.valuation?.valuation_status || valuation?.valuation_status || 'EN PRECIO JUSTO';
-
-  const isCheap = valStatus.includes('SUBVALUAD') || valStatus.includes('BARAT') || upsidePct >= 15;
-  const isExp = valStatus.includes('SOBREVALUAD') || valStatus.includes('CAR') || upsidePct <= -10;
+  const rawValStatus = (bloomberg?.valuation?.valuation_status || valuation?.valuation_status || 'PRECIO JUSTO').toUpperCase();
+  const isCheap = rawValStatus.includes('SUBVALUAD') || rawValStatus.includes('BARAT') || upsidePct >= 15;
+  const isExp = rawValStatus.includes('SOBREVALUAD') || rawValStatus.includes('CAR') || upsidePct <= -10;
+  const valStatus = isCheap ? 'SUBVALUADA' : isExp ? 'SOBREVALUADA' : 'PRECIO JUSTO';
 
   // Score de Oportunidad
   const scoreVal = score?.hybrid_score ?? 75;
@@ -291,26 +437,72 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
               )}
             </div>
 
-            {/* Input de Búsqueda con Botón Buscar */}
-            <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-60">
-                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Buscar acción (ej. AAPL, NVDA)..."
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-white/5 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-400 focus:border-[#0052FF] focus:bg-white/10 focus:outline-none transition-all font-bold"
-                />
-              </div>
-              <button
-                type="submit"
-                className="rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-3.5 py-1.5 text-xs font-black text-white transition-all shadow-md active:scale-95"
-                title="Buscar activo"
-              >
-                Buscar
-              </button>
-            </form>
+            {/* Input de Búsqueda con Botón Buscar y Autocompletado */}
+            <div ref={searchContainerRef} className="relative w-full sm:w-auto">
+              <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5 w-full sm:w-auto">
+                <div className="relative flex-1 sm:w-64">
+                  <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Buscar acción (ej. META, NVDA)..."
+                    value={searchInput}
+                    onChange={(e) => {
+                      setSearchInput(e.target.value);
+                      setIsDropdownOpen(true);
+                      setHighlightedIndex(-1);
+                    }}
+                    onFocus={() => {
+                      if (searchInput.trim().length > 0) setIsDropdownOpen(true);
+                    }}
+                    onKeyDown={handleKeyDown}
+                    className="w-full rounded-xl border border-white/10 bg-white/5 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-400 focus:border-[#0052FF] focus:bg-white/10 focus:outline-none transition-all font-bold"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-3.5 py-1.5 text-xs font-black text-white transition-all shadow-md active:scale-95"
+                  title="Buscar activo"
+                >
+                  Buscar
+                </button>
+              </form>
+
+              {/* Menú desplegable flotante de autocompletado */}
+              {isDropdownOpen && searchSuggestions.length > 0 && (
+                <div className="absolute left-0 right-0 sm:right-auto sm:w-72 mt-2 py-1.5 bg-[#0F172A] border border-white/10 rounded-xl shadow-2xl z-50 overflow-hidden backdrop-blur-md animate-in fade-in zoom-in-95 duration-100">
+                  <div className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400 border-b border-white/5">
+                    Coincidencias ({searchSuggestions.length})
+                  </div>
+                  <div className="max-h-64 overflow-y-auto">
+                    {searchSuggestions.map((item, index) => {
+                      const isHighlighted = index === highlightedIndex;
+                      return (
+                        <div
+                          key={item.ticker_usd}
+                          onMouseEnter={() => setHighlightedIndex(index)}
+                          onClick={() => selectSuggestion(item.ticker_usd)}
+                          className={`flex items-center justify-between px-3 py-2 cursor-pointer transition-colors ${
+                            isHighlighted ? 'bg-[#0052FF]/30 text-white' : 'text-slate-200 hover:bg-white/5'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-black text-xs text-[#38BDF8] tracking-wide">
+                              {item.ticker_usd}
+                            </span>
+                            <span className="text-[11px] text-slate-400 font-medium truncate max-w-[140px]">
+                              {item.name}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-bold text-slate-500 uppercase">
+                            US
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -318,17 +510,17 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
       {/* ── 2. 4 TARJETAS KPIS SUPERIORES COMPACTAS BLANCO MATE ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Precio USA vs Fair Value */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">PRECIO & FAIR VALUE</span>
-            <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#0052FF]">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
+          <div className="flex items-center justify-between gap-1 w-full">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs shrink-0">PRECIO & FAIR VALUE</span>
+            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#0052FF] whitespace-nowrap">
               USD
             </span>
           </div>
           <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {formatMoney(priceUsd, false, 'USD')}
           </div>
-          <div className="mt-2 flex items-center gap-1.5 text-xs tabular-nums">
+          <div className="mt-2 flex items-center gap-1.5 text-xs tabular-nums truncate">
             <span className="text-[#64748B] font-semibold">Fair Value:</span>
             <span className="font-extrabold text-[#0F172A]">{formatMoney(fairValueUsd, false, 'USD')}</span>
             <span className={`text-[11px] font-extrabold ${upsidePct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
@@ -338,10 +530,10 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         </div>
 
         {/* Card 2: Semáforo de Valuación */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">VALUACIÓN</span>
-            <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
+          <div className="flex items-center justify-between gap-1 w-full">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs shrink-0">VALUACIÓN</span>
+            <span className={`text-[10px] sm:text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap ${
               isCheap ? 'bg-[#ECFDF5] text-[#059669]' : isExp ? 'bg-[#FFF1F2] text-[#E11D48]' : 'bg-[#FFFBEB] text-[#D97706]'
             }`}>
               {valStatus}
@@ -350,41 +542,41 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {valMeta.pe_ttm ? `${Number(valMeta.pe_ttm).toFixed(1)}x` : (upsidePct >= 0 ? `+${upsidePct.toFixed(1)}%` : `-${Math.abs(upsidePct).toFixed(1)}%`)}
           </div>
-          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums">
+          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums truncate">
             Fwd P/E: <span className="font-bold text-[#0F172A]">{valMeta.forward_pe ? `${Number(valMeta.forward_pe).toFixed(1)}x` : '—'}</span> • Margen: <span className="font-bold text-[#0F172A]">{marginOfSafety.toFixed(1)}%</span>
           </div>
         </div>
 
         {/* Card 3: Score de Oportunidad */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">SCORE OPORTUNIDAD</span>
-            <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
+          <div className="flex items-start justify-between gap-1 w-full">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">SCORE DE OPORTUNIDAD</span>
+            <span className={`text-[10px] sm:text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
               isScoreBull ? 'bg-[#ECFDF5] text-[#059669]' : isScoreBear ? 'bg-[#FFF1F2] text-[#E11D48]' : 'bg-[#FFFBEB] text-[#D97706]'
             }`}>
               {signal}
             </span>
           </div>
-          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0052FF] tabular-nums">
+          <div className="mt-1 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0052FF] tabular-nums">
             {scoreVal.toFixed(0)}/100
           </div>
-          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums">
+          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums truncate">
             Fundamental: <span className="font-bold text-[#0F172A]">{score?.fundamental_pts ?? 0}/50</span> • Técnico: <span className="font-bold text-[#0F172A]">{score?.technical_pts ?? 0}/50</span>
           </div>
         </div>
 
         {/* Card 4: Distancia Máximo 52 Semanas */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">DISTANCIA MÁXIMO 52S</span>
-            <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#64748B]">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
+          <div className="flex items-center justify-between gap-1 w-full">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs shrink-0">DISTANCIA MÁXIMO 52S</span>
+            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#64748B] whitespace-nowrap">
               BETA: {bloomberg?.profile?.beta ? Number(bloomberg.profile.beta).toFixed(2) : '1.00'}
             </span>
           </div>
           <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {distHigh52w < 0 ? `-${Math.abs(distHigh52w).toFixed(1)}%` : `${distHigh52w.toFixed(1)}%`}
           </div>
-          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums">
+          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums truncate">
             High: <span className="font-bold text-[#0F172A]">${high52w.toFixed(2)}</span> • Low: <span className="font-bold text-[#0F172A]">${low52w.toFixed(2)}</span>
           </div>
         </div>
@@ -398,20 +590,20 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         height={500}
       />
 
-      {/* ── 4. PREVISIÓN DE ANALISTAS (12 MESES) CON PROYECCIONES PUNTEADAS ── */}
+      {/* ── 4. PREVISIÓN DE ANALISTAS (6 & 12 MESES) CON PROYECCIONES PUNTEADAS ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3">
           <div className="flex items-center gap-2">
             <Target className="h-4 w-4 text-[#0052FF]" />
             <h3 className="text-sm font-extrabold text-[#0F172A]">
-              Previsión de Analistas (12 Meses)
+              Previsión de Analistas (6 & 12 Meses)
             </h3>
           </div>
           <div className="flex items-center gap-2 text-xs">
             <span className="rounded-lg bg-[#EDEFF4] border border-[#D8DEE6] px-2.5 py-1 font-bold text-[#64748B]">
               Consenso: <span className="font-extrabold text-[#0F172A]">{forecast.analyst_count} analistas</span>
             </span>
-            <span className="rounded-lg bg-[#ECFDF5] border border-[#059669]/20 px-2.5 py-1 font-extrabold text-[#059669]">
+            <span className="rounded-lg bg-[#ECFDF5] border border-[#10B981]/20 px-2.5 py-1 font-extrabold text-[#10B981]">
               {forecast.recommendation}
             </span>
           </div>
@@ -420,40 +612,40 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         {/* 3 Tarjetas de Precio Objetivo (USD 1.000,00) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {/* Máximo */}
-          <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#059669]">
+          <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#10B981]">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#059669]">Máximo Proyectado</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#10B981]">Máximo Proyectado</div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
                 {formatMoney(forecast.target_high, false, 'USD')}
               </div>
             </div>
-            <span className="rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-xs font-extrabold text-[#059669] tabular-nums">
+            <span className="rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-xs font-extrabold text-[#10B981] tabular-nums">
               +{forecast.upside_high_pct.toFixed(1)}%
             </span>
           </div>
 
           {/* Promedio */}
-          <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#0284C7]">
+          <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#0052FF]">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#0284C7]">Promedio Consenso</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#0052FF]">Promedio Consenso</div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
                 {formatMoney(forecast.target_mean, false, 'USD')}
               </div>
             </div>
-            <span className="rounded-lg bg-[#E0F2FE] px-2.5 py-1 text-xs font-extrabold text-[#0284C7] tabular-nums">
+            <span className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-extrabold text-[#0052FF] tabular-nums">
               +{forecast.upside_mean_pct.toFixed(1)}%
             </span>
           </div>
 
           {/* Mínimo */}
-          <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#E11D48]">
+          <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#EF4444]">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#E11D48]">Mínimo Proyectado</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#EF4444]">Mínimo Proyectado</div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
                 {formatMoney(forecast.target_low, false, 'USD')}
               </div>
             </div>
-            <span className="rounded-lg bg-[#FFF1F2] px-2.5 py-1 text-xs font-extrabold text-[#E11D48] tabular-nums">
+            <span className="rounded-lg bg-[#FEF2F2] px-2.5 py-1 text-xs font-extrabold text-[#EF4444] tabular-nums">
               {formatPct(forecast.upside_low_pct, true, 1)}
             </span>
           </div>
@@ -492,7 +684,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                 }}
                 formatter={(val: any, name: string) => [
                   formatMoney(Number(val), false, 'USD'), 
-                  name === 'price' ? 'Precio Histórico' : name === 'target_high' ? 'Máximo (12M)' : name === 'target_mean' ? 'Promedio (12M)' : 'Mínimo (12M)'
+                  name === 'price' ? 'Precio' : name === 'target_high' ? 'Máximo' : name === 'target_mean' ? 'Promedio' : 'Mínimo'
                 ]}
               />
               <Line 
@@ -500,36 +692,94 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                 dataKey="price" 
                 name="price" 
                 stroke="#0052FF" 
-                strokeWidth={3} 
-                dot={{ r: 3, fill: '#0052FF' }} 
+                strokeWidth={2.5} 
+                dot={((props: any) => {
+                  if (props.payload.label === '+6M' || props.payload.label === '+12M' || props.value === null) {
+                    return <g key={`price-null-${props.index}`} />;
+                  }
+                  return (
+                    <circle 
+                      cx={props.cx} 
+                      cy={props.cy} 
+                      r={props.payload.label === 'Hoy' ? 4 : 2} 
+                      fill="#0052FF" 
+                      key={`price-dot-${props.index}`} 
+                    />
+                  );
+                }) as any} 
                 connectNulls={false} 
               />
               <Line 
                 type="monotone" 
                 dataKey="target_high" 
                 name="target_high" 
-                stroke="#059669" 
+                stroke="#10B981" 
                 strokeWidth={2} 
                 strokeDasharray="4 4" 
-                dot={{ r: 4, fill: '#059669' }} 
+                dot={((props: any) => {
+                  if (props.payload.label === 'Hoy' || props.value === null) {
+                    return <g key={`high-null-${props.index}`} />;
+                  }
+                  return (
+                    <circle 
+                      cx={props.cx} 
+                      cy={props.cy} 
+                      r={4} 
+                      fill="#10B981" 
+                      stroke="#FFFFFF" 
+                      strokeWidth={1.5} 
+                      key={`high-dot-${props.index}`} 
+                    />
+                  );
+                }) as any} 
               />
               <Line 
                 type="monotone" 
                 dataKey="target_mean" 
                 name="target_mean" 
-                stroke="#0284C7" 
+                stroke="#0052FF" 
                 strokeWidth={2} 
                 strokeDasharray="4 4" 
-                dot={{ r: 4, fill: '#0284C7' }} 
+                dot={((props: any) => {
+                  if (props.payload.label === 'Hoy' || props.value === null) {
+                    return <g key={`mean-null-${props.index}`} />;
+                  }
+                  return (
+                    <circle 
+                      cx={props.cx} 
+                      cy={props.cy} 
+                      r={4} 
+                      fill="#0052FF" 
+                      stroke="#FFFFFF" 
+                      strokeWidth={1.5} 
+                      key={`mean-dot-${props.index}`} 
+                    />
+                  );
+                }) as any} 
               />
               <Line 
                 type="monotone" 
                 dataKey="target_low" 
                 name="target_low" 
-                stroke="#E11D48" 
+                stroke="#EF4444" 
                 strokeWidth={2} 
                 strokeDasharray="4 4" 
-                dot={{ r: 4, fill: '#E11D48' }} 
+                dot={((props: any) => {
+                  if (props.payload.label === 'Hoy' || props.value === null) {
+                    return <g key={`low-null-${props.index}`} />;
+                  }
+                  return (
+                    <circle 
+                      cx={props.cx} 
+                      cy={props.cy} 
+                      r={4} 
+                      fill="#EF4444" 
+                      stroke="#FFFFFF" 
+                      strokeWidth={1.5} 
+                      key={`low-dot-${props.index}`} 
+                    />
+                  );
+                }) as any} 
               />
             </LineChart>
           </ResponsiveContainer>

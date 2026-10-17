@@ -475,6 +475,8 @@ export interface MarketSummaryResponse {
     venta: number;
     compra: number;
     fecha?: string;
+    change_pct?: string;
+    is_pos?: boolean;
   };
   ccl?: {
     name: string;

@@ -45,13 +45,33 @@ IEB_SYNC_STATUS = {
 }
 
 
+def _load_local_env():
+    """Carga variables desde .env si no están presentes en os.environ."""
+    env_file = Path(__file__).parent / ".env"
+    if env_file.exists():
+        try:
+            with open(env_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        k, v = k.strip(), v.strip().strip('"').strip("'")
+                        if k not in os.environ:
+                            os.environ[k] = v
+        except Exception:
+            pass
+
+_load_local_env()
+
+
 def _get_accounts_config() -> List[Dict[str, Any]]:
     """Lee y retorna la configuración de las 2 cuentas desde variables de entorno."""
+    _load_local_env()
     today_str = datetime.now().strftime("%Y-%m-%d")
     start_date = os.getenv("IEB_SYNC_START_DATE", today_str).strip() or today_str
 
     pwd_1 = os.getenv("IEB_APP_PASSWORD_1", "").strip()
-    pwd_2 = os.getenv("IEB_APP_PASSWORD_2", "").strip()
+    pwd_2 = (os.getenv("IEB_YAHOO_APP_PASS") or os.getenv("IEB_APP_PASSWORD_2") or "").strip()
 
     IEB_SYNC_STATUS["accounts_configured"]["portfolio_1"] = bool(pwd_1)
     IEB_SYNC_STATUS["accounts_configured"]["portfolio_2"] = bool(pwd_2)
@@ -71,7 +91,7 @@ def _get_accounts_config() -> List[Dict[str, Any]]:
             "id": "portfolio_2",
             "name": "Secundario",
             "comitente": os.getenv("IEB_COMITENTE_2", "365702").strip(),
-            "email": os.getenv("IEB_EMAIL_2", "soleabu@yahoo.com").strip(),
+            "email": (os.getenv("IEB_YAHOO_EMAIL") or os.getenv("IEB_EMAIL_2") or "soleabu@yahoo.com").strip(),
             "password": pwd_2,
             "host": os.getenv("IEB_IMAP_SERVER_2", "imap.mail.yahoo.com").strip(),
             "port": int(os.getenv("IEB_IMAP_PORT_2", "993")),

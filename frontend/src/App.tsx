@@ -226,7 +226,7 @@ export const App: React.FC = () => {
 
             {/* Footer Minimalista */}
             <footer className="hidden md:block border-t border-[#D8DEE6] bg-[#F7F8FA] px-6 py-4 text-center font-sans text-xs font-semibold text-[#64748B]">
-              Portfolio • Terminal de Inversiones Bimoneda
+              My Portfolio • Terminal de Inversiones Bimoneda
             </footer>
           </div>
         </ErrorBoundary>
