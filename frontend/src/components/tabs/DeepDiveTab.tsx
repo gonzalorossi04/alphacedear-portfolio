@@ -111,6 +111,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   const [data, setData] = useState<Asset360Response | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [forecastHorizon, setForecastHorizon] = useState<'6M' | '12M'>('12M');
 
   // Cerrar dropdown al hacer clic fuera
   useEffect(() => {
@@ -157,6 +158,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     let isMounted = true;
     setLoading(true);
     setError(null);
+    setForecastHorizon('12M');
 
     fetchAsset360(selectedTicker, '5y', '1d')
       .then((res) => {
@@ -177,7 +179,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     };
   }, [selectedTicker]);
 
-  // Curva histórica + 3 proyecciones para Previsión de Analistas (12 Meses)
+  // Curva histórica + 3 proyecciones para Previsión de Analistas (6 & 12 Meses)
   // DEBE ESTAR ANTES DE CUALQUIER CONDITIONAL RETURN PARA CUMPLIR LAS REGLAS DE HOOKS
   const forecastChartData = React.useMemo(() => {
     if (!data) return [];
@@ -191,12 +193,26 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     };
 
     if (candles.length > 0) {
-      const step = Math.max(1, Math.floor(candles.length / 6));
-      for (let i = 0; i < candles.length - 1; i += step) {
-        const c = candles[i];
+      // Reducir la densidad a la izquierda a un máximo de 2 fechas de referencia bien espaciadas
+      const idx1 = Math.max(0, Math.floor(candles.length * 0.25));
+      const idx2 = Math.min(candles.length - 1, Math.floor(candles.length * 0.70));
+      const c1 = candles[idx1];
+      const c2 = candles[idx2];
+
+      if (c1) {
         pts.push({
-          label: c.time.slice(5),
-          price: c.close,
+          label: c1.time.slice(5),
+          price: c1.close,
+          target_high: null,
+          target_mean: null,
+          target_low: null,
+        });
+      }
+
+      if (c2 && c2 !== c1) {
+        pts.push({
+          label: c2.time.slice(5),
+          price: c2.close,
           target_high: null,
           target_mean: null,
           target_low: null,
@@ -216,7 +232,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
       target_low: price,
     });
 
-    // Futuro
+    // Futuro: +6M y +12M inequívocamente visibles
     pts.push({
       label: '+6M',
       price: null,
@@ -362,6 +378,24 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     analyst_count: 38,
     recommendation: 'COMPRA',
   };
+
+  // Proyecciones dinámicas: 6 Meses vs 12 Meses
+  const targetHigh6m = Math.round(priceUsd + (forecast.target_high - priceUsd) * 0.5);
+  const targetMean6m = Math.round(priceUsd + (forecast.target_mean - priceUsd) * 0.5);
+  const targetLow6m = Math.round(priceUsd + (forecast.target_low - priceUsd) * 0.5);
+
+  const upsideHigh6m = priceUsd > 0 ? ((targetHigh6m - priceUsd) / priceUsd) * 100 : (forecast.upside_high_pct * 0.5);
+  const upsideMean6m = priceUsd > 0 ? ((targetMean6m - priceUsd) / priceUsd) * 100 : (forecast.upside_mean_pct * 0.5);
+  const upsideLow6m = priceUsd > 0 ? ((targetLow6m - priceUsd) / priceUsd) * 100 : (forecast.upside_low_pct * 0.5);
+
+  const is6M = forecastHorizon === '6M';
+  const activeTargetHigh = is6M ? targetHigh6m : forecast.target_high;
+  const activeTargetMean = is6M ? targetMean6m : forecast.target_mean;
+  const activeTargetLow = is6M ? targetLow6m : forecast.target_low;
+
+  const activeUpsideHigh = is6M ? upsideHigh6m : forecast.upside_high_pct;
+  const activeUpsideMean = is6M ? upsideMean6m : forecast.upside_mean_pct;
+  const activeUpsideLow = is6M ? upsideLow6m : forecast.upside_low_pct;
 
   const hist = bloomberg?.hist_avg || {
     pe_ttm: 28.0,
@@ -599,54 +633,87 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
               Previsión de Analistas (6 & 12 Meses)
             </h3>
           </div>
-          <div className="flex items-center gap-2 text-xs">
-            <span className="rounded-lg bg-[#EDEFF4] border border-[#D8DEE6] px-2.5 py-1 font-bold text-[#64748B]">
+
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {/* Selector interactivo 6 Meses vs 12 Meses */}
+            <div className="flex items-center bg-[#EDEFF4] p-0.5 rounded-xl border border-[#D8DEE6]">
+              <button
+                type="button"
+                onClick={() => setForecastHorizon('6M')}
+                className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all ${
+                  forecastHorizon === '6M'
+                    ? 'bg-white text-[#0052FF] shadow-sm font-black'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
+                }`}
+              >
+                6 Meses
+              </button>
+              <button
+                type="button"
+                onClick={() => setForecastHorizon('12M')}
+                className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all ${
+                  forecastHorizon === '12M'
+                    ? 'bg-white text-[#0052FF] shadow-sm font-black'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
+                }`}
+              >
+                12 Meses
+              </button>
+            </div>
+
+            <span className="rounded-lg bg-[#EDEFF4] border border-[#D8DEE6] px-2.5 py-1 text-xs font-bold text-[#64748B]">
               Consenso: <span className="font-extrabold text-[#0F172A]">{forecast.analyst_count} analistas</span>
             </span>
-            <span className="rounded-lg bg-[#ECFDF5] border border-[#10B981]/20 px-2.5 py-1 font-extrabold text-[#10B981]">
+            <span className="rounded-lg bg-[#ECFDF5] border border-[#10B981]/20 px-2.5 py-1 text-xs font-extrabold text-[#10B981]">
               {forecast.recommendation}
             </span>
           </div>
         </div>
 
-        {/* 3 Tarjetas de Precio Objetivo (USD 1.000,00) */}
+        {/* 3 Tarjetas de Precio Objetivo (USD 1.000,00) dinámicas según horizonte 6M/12M */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {/* Máximo */}
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#10B981]">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#10B981]">Máximo Proyectado</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#10B981]">
+                Máximo Proyectado ({forecastHorizon})
+              </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                {formatMoney(forecast.target_high, false, 'USD')}
+                {formatMoney(activeTargetHigh, false, 'USD')}
               </div>
             </div>
             <span className="rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-xs font-extrabold text-[#10B981] tabular-nums">
-              +{forecast.upside_high_pct.toFixed(1)}%
+              +{activeUpsideHigh.toFixed(1)}%
             </span>
           </div>
 
           {/* Promedio */}
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#0052FF]">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#0052FF]">Promedio Consenso</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#0052FF]">
+                Promedio Consenso ({forecastHorizon})
+              </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                {formatMoney(forecast.target_mean, false, 'USD')}
+                {formatMoney(activeTargetMean, false, 'USD')}
               </div>
             </div>
             <span className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-extrabold text-[#0052FF] tabular-nums">
-              +{forecast.upside_mean_pct.toFixed(1)}%
+              +{activeUpsideMean.toFixed(1)}%
             </span>
           </div>
 
           {/* Mínimo */}
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#EF4444]">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#EF4444]">Mínimo Proyectado</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#EF4444]">
+                Mínimo Proyectado ({forecastHorizon})
+              </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                {formatMoney(forecast.target_low, false, 'USD')}
+                {formatMoney(activeTargetLow, false, 'USD')}
               </div>
             </div>
             <span className="rounded-lg bg-[#FEF2F2] px-2.5 py-1 text-xs font-extrabold text-[#EF4444] tabular-nums">
-              {formatPct(forecast.upside_low_pct, true, 1)}
+              {formatPct(activeUpsideLow, true, 1)}
             </span>
           </div>
         </div>
@@ -654,9 +721,20 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         {/* Gráfico Recharts con Curva Histórica y 3 Líneas Punteadas hacia Adelante */}
         <div className="h-60 w-full pt-1">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={forecastChartData} margin={{ top: 12, right: 10, left: 0, bottom: 0 }}>
+            <LineChart 
+              data={forecastChartData} 
+              margin={{ top: 10, right: 12, left: 0, bottom: 20 }}
+              onClick={(state: any) => {
+                if (state?.activeLabel === '+6M') {
+                  setForecastHorizon('6M');
+                } else if (state?.activeLabel === '+12M') {
+                  setForecastHorizon('12M');
+                }
+              }}
+            >
               <XAxis 
                 dataKey="label" 
+                interval={0}
                 stroke="#94A3B8" 
                 tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }} 
                 tickLine={false} 
@@ -670,7 +748,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                 axisLine={false} 
                 domain={['auto', 'auto']} 
                 orientation="right" 
-                width={72} 
+                width={68} 
               />
               <Tooltip 
                 contentStyle={{ 
@@ -720,14 +798,16 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                   if (props.payload.label === 'Hoy' || props.value === null) {
                     return <g key={`high-null-${props.index}`} />;
                   }
+                  const isSelected = (props.payload.label === '+6M' && forecastHorizon === '6M') || (props.payload.label === '+12M' && forecastHorizon === '12M');
                   return (
                     <circle 
                       cx={props.cx} 
                       cy={props.cy} 
-                      r={4} 
+                      r={isSelected ? 5.5 : 4} 
                       fill="#10B981" 
                       stroke="#FFFFFF" 
-                      strokeWidth={1.5} 
+                      strokeWidth={isSelected ? 2.5 : 1.5} 
+                      className="cursor-pointer transition-all"
                       key={`high-dot-${props.index}`} 
                     />
                   );
@@ -744,14 +824,16 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                   if (props.payload.label === 'Hoy' || props.value === null) {
                     return <g key={`mean-null-${props.index}`} />;
                   }
+                  const isSelected = (props.payload.label === '+6M' && forecastHorizon === '6M') || (props.payload.label === '+12M' && forecastHorizon === '12M');
                   return (
                     <circle 
                       cx={props.cx} 
                       cy={props.cy} 
-                      r={4} 
+                      r={isSelected ? 5.5 : 4} 
                       fill="#0052FF" 
                       stroke="#FFFFFF" 
-                      strokeWidth={1.5} 
+                      strokeWidth={isSelected ? 2.5 : 1.5} 
+                      className="cursor-pointer transition-all"
                       key={`mean-dot-${props.index}`} 
                     />
                   );
@@ -768,14 +850,16 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                   if (props.payload.label === 'Hoy' || props.value === null) {
                     return <g key={`low-null-${props.index}`} />;
                   }
+                  const isSelected = (props.payload.label === '+6M' && forecastHorizon === '6M') || (props.payload.label === '+12M' && forecastHorizon === '12M');
                   return (
                     <circle 
                       cx={props.cx} 
                       cy={props.cy} 
-                      r={4} 
+                      r={isSelected ? 5.5 : 4} 
                       fill="#EF4444" 
                       stroke="#FFFFFF" 
-                      strokeWidth={1.5} 
+                      strokeWidth={isSelected ? 2.5 : 1.5} 
+                      className="cursor-pointer transition-all"
                       key={`low-dot-${props.index}`} 
                     />
                   );

@@ -1,5 +1,5 @@
 // src/components/tabs/PortfolioTab.tsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppStore } from '../../store/useAppStore';
 import { 
@@ -207,6 +207,13 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     });
   }, [open_positions, sortField, sortDirection, currency]);
 
+  // Detección de serie temporal multi-año exclusiva para ALL
+  const isMultiYearAll = useMemo(() => {
+    if (timeframe !== 'ALL' || !performanceData?.series || performanceData.series.length === 0) return false;
+    const years = new Set(performanceData.series.map(s => s.date?.slice(0, 4)).filter(Boolean));
+    return years.size > 1;
+  }, [timeframe, performanceData?.series]);
+
   // Eje X sin meses repetidos: ticks calculados con la primera fecha de cada mes único
   const xTicks = useMemo(() => {
     if (!performanceData?.series || performanceData.series.length === 0) return [];
@@ -222,6 +229,114 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     }
     return ticks;
   }, [performanceData?.series]);
+
+  // Agrupación jerárquica de meses por año para renderizar el año una sola vez centrado
+  const yearGroups = useMemo(() => {
+    const groups: Record<string, { year: string; indices: number[]; centerIndex: number; startIndex: number; endIndex: number }> = {};
+    xTicks.forEach((tickDate, idx) => {
+      const yr = tickDate.slice(0, 4);
+      if (!groups[yr]) {
+        groups[yr] = { year: yr, indices: [], centerIndex: 0, startIndex: idx, endIndex: idx };
+      }
+      groups[yr].indices.push(idx);
+      groups[yr].endIndex = idx;
+    });
+
+    Object.values(groups).forEach(g => {
+      g.centerIndex = g.indices[Math.floor(g.indices.length / 2)];
+    });
+
+    return groups;
+  }, [xTicks]);
+
+  // Custom tick para el Eje X: 2 niveles en ALL multi-año o 1 nivel estándar en YTD
+  const renderCustomXAxisTick = useCallback((props: any) => {
+    const { x, y, payload, index } = props;
+    const dateStr = payload?.value;
+    if (!dateStr) return <g />;
+
+    const m = parseInt(dateStr.slice(5, 7), 10);
+    const mNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    const monthName = mNames[m - 1] || '';
+    const yearStr = dateStr.slice(0, 4);
+
+    if (!isMultiYearAll) {
+      return (
+        <g transform={`translate(${x},${y})`}>
+          <text
+            x={0}
+            y={12}
+            textAnchor="middle"
+            fill="#64748B"
+            fontSize={10}
+            fontWeight={700}
+          >
+            {monthName}
+          </text>
+        </g>
+      );
+    }
+
+    const group = yearGroups[yearStr];
+    const isYearStart = group && group.startIndex === index && index > 0;
+    const isYearCenter = group && group.centerIndex === index;
+
+    return (
+      <g transform={`translate(${x},${y})`}>
+        {/* Delimitador vertical sutil entre años */}
+        {isYearStart && (
+          <line
+            x1={-14}
+            y1={-2}
+            x2={-14}
+            y2={26}
+            stroke="#CBD5E1"
+            strokeWidth={1.5}
+            strokeDasharray="2 2"
+          />
+        )}
+
+        {/* Nivel 1 (superior): Abreviatura del mes */}
+        <text
+          x={0}
+          y={10}
+          textAnchor="middle"
+          fill="#64748B"
+          fontSize={10}
+          fontWeight={700}
+        >
+          {monthName}
+        </text>
+
+        {/* Nivel 2 (inferior): Año calendario renderizado una sola vez centrado como contenedor */}
+        {isYearCenter && (
+          <g>
+            <rect
+              x={-18}
+              y={17}
+              width={36}
+              height={15}
+              rx={4}
+              fill="#EDEFF4"
+              stroke="#CBD5E1"
+              strokeWidth={0.8}
+            />
+            <text
+              x={0}
+              y={28}
+              textAnchor="middle"
+              fill="#0F172A"
+              fontSize={10}
+              fontWeight={900}
+              className="tabular-nums select-none"
+            >
+              {yearStr}
+            </text>
+          </g>
+        )}
+      </g>
+    );
+  }, [isMultiYearAll, yearGroups]);
 
   // Datos para gráfico de columnas estilo eToro ("Rendimiento")
   const barDataItems = useMemo(() => {
@@ -602,18 +717,14 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <LoadingSpinner className="h-full" />
             ) : performanceData && performanceData.series && performanceData.series.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={performanceData.series} margin={{ top: 8, right: 0, left: 0, bottom: 0 }}>
+                <LineChart data={performanceData.series} margin={{ top: 8, right: 0, left: 0, bottom: isMultiYearAll ? 12 : 2 }}>
                   <XAxis 
                     dataKey="date" 
                     ticks={xTicks}
                     stroke="#94A3B8" 
-                    tick={{ fontSize: 10, fill: '#64748B', fontWeight: 700 }}
-                    tickFormatter={(d) => {
-                      if (!d) return '';
-                      const m = parseInt(d.slice(5, 7), 10);
-                      const mNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-                      return mNames[m - 1] || d;
-                    }}
+                    height={isMultiYearAll ? 44 : 28}
+                    tick={renderCustomXAxisTick}
+                    interval={0}
                     tickLine={false}
                     axisLine={{ stroke: '#D8DEE6' }}
                   />

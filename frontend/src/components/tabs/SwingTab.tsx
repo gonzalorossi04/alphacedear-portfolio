@@ -248,80 +248,83 @@ export const SwingTab: React.FC<SwingTabProps> = ({
       )}
 
       {/* ── 1. CABECERA DE COMANDO DEL BOT ── */}
-      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
-          {/* Identidad del Bot + Pulsing Live Badge */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="flex items-center justify-center h-10 w-10 rounded-2xl bg-[#0052FF]/10 text-[#0052FF] border border-[#0052FF]/20 shadow-sm">
-                <Bot className="h-6 w-6" />
-              </div>
-              <div>
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#0F172A]">
-                  Trading Bot
-                </h1>
-              </div>
+      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+        {/* 1. Cabecera: Ícono + Título + Badge de estado */}
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center justify-center h-10 w-10 rounded-2xl bg-[#0052FF]/10 text-[#0052FF] border border-[#0052FF]/20 shadow-sm shrink-0">
+              <Bot className="h-6 w-6" />
             </div>
-
-            {/* Indicador pulsante en vivo */}
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#059669] opacity-75"></span>
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#059669]"></span>
-              </span>
-              <span>Escaneando en vivo</span>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#0F172A]">
+                Trading Bot
+              </h1>
             </div>
           </div>
 
-          {/* KPIs Globales + Botones de Acción */}
-          <div className="flex flex-wrap items-center gap-3 sm:gap-4 w-full lg:w-auto justify-between lg:justify-end">
-            {/* KPI: Señales Activas */}
-            <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-4 py-2 text-center min-w-[90px]">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">Alarmas</span>
-              <span className="text-base sm:text-lg font-black text-[#0F172A] tabular-nums">
-                {signals.length} activas
-              </span>
-            </div>
-
-            {/* KPI: Win Rate */}
-            <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-4 py-2 text-center min-w-[90px]">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">Win Rate</span>
-              <span className="text-base sm:text-lg font-black text-[#059669] tabular-nums">
-                {formatPct(perf.win_rate_pct, false, 1)}
-              </span>
-            </div>
-
-            {/* KPI: P&L Acumulado */}
-            <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-4 py-2 text-center min-w-[110px]">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">P&L Bot (USD)</span>
-              <span className={`text-base sm:text-lg font-black tabular-nums ${
-                (perf.total_net_pnl_usd ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
-              }`}>
-                {formatMoney(perf.total_net_pnl_usd, true, 'USD')}
-              </span>
-            </div>
-
-            {/* Botones Escanear y Configuración */}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleScanNow}
-                disabled={isScanning}
-                className="flex items-center gap-2 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-3.5 py-2.5 text-xs font-bold text-[#0F172A] transition-all active:scale-95 shadow-sm disabled:opacity-50"
-                title="Escanear ahora en TradingView"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 text-[#0052FF] ${isScanning ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">Escanear Ahora</span>
-              </button>
-
-              <button
-                onClick={() => setIsSettingsModalOpen(true)}
-                className="flex items-center rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-4 py-2.5 text-xs font-extrabold text-white transition-all shadow-md active:scale-95"
-              >
-                <Settings className="w-4 h-4 mr-2" />
-                <span>Configuración</span>
-              </button>
-            </div>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] shrink-0">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#059669] opacity-75"></span>
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#059669]"></span>
+            </span>
+            <span>Escaneando en vivo</span>
           </div>
+        </div>
+
+        {/* 2. Métricas: Grid equilibrado para las 3 tarjetas de indicadores */}
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          {/* KPI 1: ALARMAS */}
+          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-2.5 sm:p-3 text-center flex flex-col justify-center min-h-[64px]">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
+              ALARMAS
+            </span>
+            <span className="text-sm sm:text-base md:text-lg font-black text-[#0F172A] tabular-nums mt-0.5">
+              {signals.length} <span className="text-xs font-bold text-[#64748B] hidden sm:inline">activas</span>
+            </span>
+          </div>
+
+          {/* KPI 2: WIN RATE */}
+          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-2.5 sm:p-3 text-center flex flex-col justify-center min-h-[64px]">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
+              WIN RATE
+            </span>
+            <span className="text-sm sm:text-base md:text-lg font-black text-[#059669] tabular-nums mt-0.5">
+              {formatPct(perf.win_rate_pct, false, 1)}
+            </span>
+          </div>
+
+          {/* KPI 3: P&L BOT (USD) */}
+          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-2.5 sm:p-3 text-center flex flex-col justify-center min-h-[64px]">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
+              P&L BOT (USD)
+            </span>
+            <span className={`text-sm sm:text-base md:text-lg font-black tabular-nums mt-0.5 ${
+              (perf.total_net_pnl_usd ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+            }`}>
+              {formatMoney(perf.total_net_pnl_usd, true, 'USD')}
+            </span>
+          </div>
+        </div>
+
+        {/* 3. Fila de Acciones: Controles con altura fija idéntica h-11 y flex-1 consistente */}
+        <div className="flex items-center gap-2 sm:gap-3 pt-0.5">
+          <button
+            onClick={handleScanNow}
+            disabled={isScanning}
+            className="h-11 flex-1 flex items-center justify-center gap-2 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-4 text-xs font-bold text-[#0F172A] transition-all active:scale-95 shadow-sm disabled:opacity-50"
+            title="Escanear ahora en TradingView"
+          >
+            <RefreshCw className={`h-4 w-4 text-[#0052FF] ${isScanning ? 'animate-spin' : ''}`} />
+            <span>Escanear Ahora</span>
+          </button>
+
+          <button
+            onClick={() => setIsSettingsModalOpen(true)}
+            className="h-11 flex-1 flex items-center justify-center rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-4 text-xs font-extrabold text-white transition-all shadow-md active:scale-95"
+          >
+            <Settings className="w-4 h-4 mr-2" />
+            <span>Configuración</span>
+          </button>
         </div>
       </div>
 
