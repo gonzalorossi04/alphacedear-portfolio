@@ -677,3 +677,37 @@ async def background_market_worker(cedear_catalog: Dict[str, Any], get_tx_symbol
         except Exception as e:
             pass
         await asyncio.sleep(25)
+
+
+# ── Caché en Memoria RAM para Vista 360° (TTL 10 minutos) ──────────────────────
+_deep_dive_cache: Dict[str, Dict[str, Any]] = {}
+DEEP_DIVE_CACHE_TTL = 600.0  # 10 minutos
+
+def get_cached_deep_dive(ticker: str) -> Optional[Dict[str, Any]]:
+    """Obtiene la respuesta en caché si tiene menos de 10 minutos."""
+    clean = ticker.upper().strip().replace(".BA", "")
+    entry = _deep_dive_cache.get(clean)
+    if entry:
+        if (time.time() - entry["timestamp"]) < DEEP_DIVE_CACHE_TTL:
+            return entry["data"]
+        else:
+            del _deep_dive_cache[clean]
+    return None
+
+def set_cached_deep_dive(ticker: str, data: Dict[str, Any]):
+    """Almacena en RAM la respuesta de 360°."""
+    clean = ticker.upper().strip().replace(".BA", "")
+    _deep_dive_cache[clean] = {
+        "timestamp": time.time(),
+        "data": data
+    }
+
+def clear_deep_dive_cache(ticker: Optional[str] = None):
+    """Limpia el caché total o de un ticker específico."""
+    global _deep_dive_cache
+    if ticker:
+        clean = ticker.upper().strip().replace(".BA", "")
+        _deep_dive_cache.pop(clean, None)
+    else:
+        _deep_dive_cache.clear()
+

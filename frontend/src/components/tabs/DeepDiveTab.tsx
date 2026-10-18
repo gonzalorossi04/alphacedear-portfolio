@@ -29,6 +29,7 @@ import { formatMoney, formatPct } from '../../utils/formatters';
 
 const COMPREHENSIVE_TICKER_LIST = [
   { ticker_usd: 'NVDA', name: 'NVIDIA Corporation' },
+  { ticker_usd: 'MU', name: 'Micron Technology Inc.' },
   { ticker_usd: 'AAPL', name: 'Apple Inc.' },
   { ticker_usd: 'MSFT', name: 'Microsoft Corporation' },
   { ticker_usd: 'AMZN', name: 'Amazon.com Inc.' },
@@ -42,6 +43,15 @@ const COMPREHENSIVE_TICKER_LIST = [
   { ticker_usd: 'AMD', name: 'Advanced Micro Devices' },
   { ticker_usd: 'INTC', name: 'Intel Corporation' },
   { ticker_usd: 'QCOM', name: 'Qualcomm Inc.' },
+  { ticker_usd: 'TXN', name: 'Texas Instruments Inc.' },
+  { ticker_usd: 'AMAT', name: 'Applied Materials Inc.' },
+  { ticker_usd: 'LRCX', name: 'Lam Research Corporation' },
+  { ticker_usd: 'KLAC', name: 'KLA Corporation' },
+  { ticker_usd: 'MRVL', name: 'Marvell Technology Inc.' },
+  { ticker_usd: 'SMCI', name: 'Super Micro Computer Inc.' },
+  { ticker_usd: 'ARM', name: 'Arm Holdings plc' },
+  { ticker_usd: 'ASML', name: 'ASML Holding N.V.' },
+  { ticker_usd: 'TSM', name: 'Taiwan Semiconductor' },
   { ticker_usd: 'ORCL', name: 'Oracle Corporation' },
   { ticker_usd: 'CRM', name: 'Salesforce Inc.' },
   { ticker_usd: 'ADBE', name: 'Adobe Inc.' },
@@ -51,6 +61,14 @@ const COMPREHENSIVE_TICKER_LIST = [
   { ticker_usd: 'PLTR', name: 'Palantir Technologies' },
   { ticker_usd: 'CRWD', name: 'CrowdStrike Holdings' },
   { ticker_usd: 'PANW', name: 'Palo Alto Networks' },
+  { ticker_usd: 'COIN', name: 'Coinbase Global Inc.' },
+  { ticker_usd: 'SNOW', name: 'Snowflake Inc.' },
+  { ticker_usd: 'NOW', name: 'ServiceNow Inc.' },
+  { ticker_usd: 'INTU', name: 'Intuit Inc.' },
+  { ticker_usd: 'ABNB', name: 'Airbnb Inc.' },
+  { ticker_usd: 'SQ', name: 'Block Inc.' },
+  { ticker_usd: 'PYPL', name: 'PayPal Holdings Inc.' },
+  { ticker_usd: 'SHOP', name: 'Shopify Inc.' },
   { ticker_usd: 'ISRG', name: 'Intuitive Surgical' },
   { ticker_usd: 'JPM', name: 'JPMorgan Chase & Co.' },
   { ticker_usd: 'BAC', name: 'Bank of America' },
@@ -86,6 +104,12 @@ const COMPREHENSIVE_TICKER_LIST = [
   { ticker_usd: 'GGAL', name: 'Grupo Financiero Galicia' },
   { ticker_usd: 'YPF', name: 'YPF Sociedad Anónima' },
   { ticker_usd: 'PAMP', name: 'Pampa Energía S.A.' },
+  { ticker_usd: 'VIST', name: 'Vista Energy S.A.B.' },
+  { ticker_usd: 'BBAR', name: 'Banco BBVA Argentina' },
+  { ticker_usd: 'CRES', name: 'Cresud S.A.' },
+  { ticker_usd: 'EDN', name: 'Edenor S.A.' },
+  { ticker_usd: 'LOMA', name: 'Loma Negra C.I.A.S.A.' },
+  { ticker_usd: 'SUPV', name: 'Grupo Supervielle' },
   { ticker_usd: 'SPY', name: 'SPDR S&P 500 ETF Trust' },
   { ticker_usd: 'QQQ', name: 'Invesco QQQ Trust' },
   { ticker_usd: 'DIA', name: 'SPDR Dow Jones Industrial Average' },
@@ -112,6 +136,13 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forecastHorizon, setForecastHorizon] = useState<'6M' | '12M'>('12M');
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
+
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth < 640);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   // Cerrar dropdown al hacer clic fuera
   useEffect(() => {
@@ -232,14 +263,16 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
       target_low: price,
     });
 
-    // Futuro: +6M y +12M inequívocamente visibles
-    pts.push({
-      label: '+6M',
-      price: null,
-      target_high: Math.round(price + (fc.target_high - price) * 0.5),
-      target_mean: Math.round(price + (fc.target_mean - price) * 0.5),
-      target_low: Math.round(price + (fc.target_low - price) * 0.5),
-    });
+    // Futuro: en escritorio renderizamos +6M y +12M; en celular renderizamos clásico +12M limpio
+    if (!isMobile) {
+      pts.push({
+        label: '+6M',
+        price: null,
+        target_high: Math.round(price + (fc.target_high - price) * 0.5),
+        target_mean: Math.round(price + (fc.target_mean - price) * 0.5),
+        target_low: Math.round(price + (fc.target_low - price) * 0.5),
+      });
+    }
 
     pts.push({
       label: '+12M',
@@ -250,7 +283,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     });
 
     return pts;
-  }, [data]);
+  }, [data, isMobile]);
 
   const handleTickerChange = (ticker: string) => {
     const clean = ticker.trim().replace(/\.BA$/i, '').replace(/<GO>/i, '').trim().toUpperCase();
@@ -307,17 +340,106 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   }
 
   if (error || !data) {
+    const isCedearError = error?.toLowerCase().includes('cedear') || error?.toLowerCase().includes('universo');
     return (
-      <div className="flex h-96 flex-col items-center justify-center gap-4 text-center font-sans">
-        <div className="text-[#E11D48] text-sm font-bold">
-          {error || 'No se encontraron datos para el activo'}
+      <div className="space-y-6 font-sans">
+        {/* Barra superior de búsqueda para poder buscar otro ticker inmediatamente */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-sm">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-extrabold text-[#0F172A]">Búsqueda 360° de Activos</h2>
+              <p className="text-xs text-[#64748B]">Explora empresas con cotización CEDEAR en BYMA</p>
+            </div>
+            <div ref={searchContainerRef} className="relative w-full sm:w-80">
+              <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5 w-full">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Buscar acción (ej. MU, NVDA, AAPL)..."
+                    value={searchInput}
+                    onChange={(e) => {
+                      setSearchInput(e.target.value);
+                      setIsDropdownOpen(true);
+                      setHighlightedIndex(-1);
+                    }}
+                    onFocus={() => {
+                      if (searchInput.trim().length > 0) setIsDropdownOpen(true);
+                    }}
+                    onKeyDown={handleKeyDown}
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-white pl-8 pr-3 py-1.5 text-xs text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:outline-none transition-all font-bold"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-3.5 py-1.5 text-xs font-black text-white transition-all shadow-md active:scale-95"
+                >
+                  Buscar
+                </button>
+              </form>
+
+              {isDropdownOpen && searchSuggestions.length > 0 && (
+                <div className="absolute left-0 right-0 mt-2 py-1.5 bg-white border border-[#D8DEE6] rounded-xl shadow-2xl z-50 overflow-hidden">
+                  <div className="max-h-60 overflow-y-auto">
+                    {searchSuggestions.map((item) => (
+                      <div
+                        key={item.ticker_usd}
+                        onClick={() => selectSuggestion(item.ticker_usd)}
+                        className="flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-[#EDEFF4] text-[#0F172A]"
+                      >
+                        <span className="font-extrabold text-xs text-[#0052FF]">{item.ticker_usd}</span>
+                        <span className="text-[11px] text-[#64748B] truncate max-w-[160px]">{item.name}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
-        <button
-          onClick={() => handleTickerChange('NVDA')}
-          className="rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-4 py-2 text-xs font-bold text-[#0F172A] hover:bg-[#EDEFF4] shadow-sm transition-all"
-        >
-          Volver a NVDA
-        </button>
+
+        {/* Tarjeta de Error / Restricción Institucional */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-8 text-center flex flex-col items-center justify-center gap-4 shadow-sm">
+          {isCedearError ? (
+            <div className="max-w-md space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-500 flex items-center justify-center mx-auto">
+                <Target className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-extrabold text-[#0F172A]">
+                Activo no disponible en el universo CEDEAR (BYMA)
+              </h3>
+              <p className="text-xs text-[#64748B] leading-relaxed">
+                El ticker consultado no cuenta actualmente con programa de CEDEAR autorizado o negociación activa en el mercado argentino.
+              </p>
+              <div className="pt-2">
+                <span className="text-[11px] font-bold text-[#64748B] block mb-2">CEDEARs Populares Sugeridos:</span>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  {['NVDA', 'MU', 'AAPL', 'MSFT', 'MELI', 'SPY', 'QQQ', 'AMD'].map((sym) => (
+                    <button
+                      key={sym}
+                      onClick={() => handleTickerChange(sym)}
+                      className="px-2.5 py-1 bg-white hover:bg-[#EDEFF4] border border-[#D8DEE6] rounded-lg text-xs font-bold text-[#0052FF] transition-all"
+                    >
+                      {sym}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="text-[#E11D48] text-sm font-bold">
+                {error || 'No se pudieron recuperar los datos de mercado'}
+              </div>
+              <button
+                onClick={() => handleTickerChange('NVDA')}
+                className="rounded-xl border border-[#D8DEE6] bg-white px-4 py-2 text-xs font-bold text-[#0F172A] hover:bg-[#EDEFF4] shadow-sm transition-all"
+              >
+                Volver a NVDA
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -630,13 +752,13 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="flex items-center gap-2">
             <Target className="h-4 w-4 text-[#0052FF]" />
             <h3 className="text-sm font-extrabold text-[#0F172A]">
-              Previsión de Analistas (6 & 12 Meses)
+              {isMobile ? 'Previsión de Analistas (12 Meses)' : 'Previsión de Analistas (6 & 12 Meses)'}
             </h3>
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            {/* Selector interactivo 6 Meses vs 12 Meses */}
-            <div className="flex items-center bg-[#EDEFF4] p-0.5 rounded-xl border border-[#D8DEE6]">
+            {/* Selector interactivo 6 Meses vs 12 Meses (oculto en móvil para vista clásica limpia) */}
+            <div className="hidden sm:flex items-center bg-[#EDEFF4] p-0.5 rounded-xl border border-[#D8DEE6]">
               <button
                 type="button"
                 onClick={() => setForecastHorizon('6M')}
@@ -676,14 +798,14 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#10B981]">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#10B981]">
-                Máximo Proyectado ({forecastHorizon})
+                {isMobile ? 'Máximo Proyectado' : `Máximo Proyectado (${forecastHorizon})`}
               </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                {formatMoney(activeTargetHigh, false, 'USD')}
+                {formatMoney(isMobile ? forecast.target_high : activeTargetHigh, false, 'USD')}
               </div>
             </div>
             <span className="rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-xs font-extrabold text-[#10B981] tabular-nums">
-              +{activeUpsideHigh.toFixed(1)}%
+              +{(isMobile ? forecast.upside_high_pct : activeUpsideHigh).toFixed(1)}%
             </span>
           </div>
 
@@ -691,14 +813,14 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#0052FF]">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#0052FF]">
-                Promedio Consenso ({forecastHorizon})
+                {isMobile ? 'Promedio Consenso' : `Promedio Consenso (${forecastHorizon})`}
               </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                {formatMoney(activeTargetMean, false, 'USD')}
+                {formatMoney(isMobile ? forecast.target_mean : activeTargetMean, false, 'USD')}
               </div>
             </div>
             <span className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-extrabold text-[#0052FF] tabular-nums">
-              +{activeUpsideMean.toFixed(1)}%
+              +{(isMobile ? forecast.upside_mean_pct : activeUpsideMean).toFixed(1)}%
             </span>
           </div>
 
@@ -706,29 +828,31 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#EF4444]">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#EF4444]">
-                Mínimo Proyectado ({forecastHorizon})
+                {isMobile ? 'Mínimo Proyectado' : `Mínimo Proyectado (${forecastHorizon})`}
               </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                {formatMoney(activeTargetLow, false, 'USD')}
+                {formatMoney(isMobile ? forecast.target_low : activeTargetLow, false, 'USD')}
               </div>
             </div>
             <span className="rounded-lg bg-[#FEF2F2] px-2.5 py-1 text-xs font-extrabold text-[#EF4444] tabular-nums">
-              {formatPct(activeUpsideLow, true, 1)}
+              {formatPct(isMobile ? forecast.upside_low_pct : activeUpsideLow, true, 1)}
             </span>
           </div>
         </div>
 
-        {/* Gráfico Recharts con Curva Histórica y 3 Líneas Punteadas hacia Adelante */}
+        {/* Gráfico Recharts con Curva Histórica y Proyección Punteada */}
         <div className="h-60 w-full pt-1">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart 
               data={forecastChartData} 
-              margin={{ top: 10, right: 12, left: 0, bottom: 20 }}
+              margin={isMobile ? { top: 10, right: 6, left: 0, bottom: 10 } : { top: 10, right: 12, left: 0, bottom: 20 }}
               onClick={(state: any) => {
-                if (state?.activeLabel === '+6M') {
-                  setForecastHorizon('6M');
-                } else if (state?.activeLabel === '+12M') {
-                  setForecastHorizon('12M');
+                if (!isMobile) {
+                  if (state?.activeLabel === '+6M') {
+                    setForecastHorizon('6M');
+                  } else if (state?.activeLabel === '+12M') {
+                    setForecastHorizon('12M');
+                  }
                 }
               }}
             >
@@ -736,19 +860,19 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                 dataKey="label" 
                 interval={0}
                 stroke="#94A3B8" 
-                tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }} 
+                tick={{ fontSize: isMobile ? 10 : 11, fill: '#64748B', fontWeight: 700 }} 
                 tickLine={false} 
                 axisLine={{ stroke: '#D8DEE6' }} 
               />
               <YAxis 
                 stroke="#94A3B8" 
-                tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }} 
+                tick={{ fontSize: isMobile ? 10 : 11, fill: '#64748B', fontWeight: 700 }} 
                 tickFormatter={(v) => formatMoney(v, false, 'USD')} 
                 tickLine={false} 
                 axisLine={false} 
                 domain={['auto', 'auto']} 
                 orientation="right" 
-                width={68} 
+                width={isMobile ? 54 : 68} 
               />
               <Tooltip 
                 contentStyle={{ 

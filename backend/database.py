@@ -143,6 +143,21 @@ class BotSetting(Base):
     updated_at           = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class FinanceTransaction(Base):
+    """Movimientos manuales de finanzas personales (ingresos y egresos)."""
+    __tablename__ = "finance_transactions"
+
+    id          = Column(Integer, primary_key=True, autoincrement=True)
+    date        = Column(String(10), nullable=False, index=True)   # "YYYY-MM-DD"
+    type        = Column(String(10), nullable=False, index=True)   # "income" | "expense"
+    category    = Column(String(50), nullable=False, index=True)   # "Sueldo", "Alquiler", "Supermercado", etc.
+    description = Column(Text, nullable=True, default="")
+    amount      = Column(Float, nullable=False)
+    currency    = Column(String(5), nullable=False, default="USD", index=True) # "USD" | "ARS"
+    account     = Column(String(50), nullable=False, default="Efectivo") # "Efectivo", "Banco", "IEB", etc.
+    created_at  = Column(DateTime, default=datetime.utcnow)
+
+
 # ── Crear tablas ───────────────────────────────────────────────────────────────
 Base.metadata.create_all(bind=engine)
 
@@ -792,6 +807,223 @@ def get_bot_performance_summary() -> Dict[str, Any]:
             "winning_trades": len(wins),
             "losing_trades": len(losses),
         }
+    finally:
+        db.close()
+
+
+# ── Finanzas Personales (Personal Cashflow Tracker) ───────────────────────────
+
+def add_finance_transaction(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Crea una nueva transacción manual de ingreso o egreso."""
+    db = SessionLocal()
+    try:
+        tx = FinanceTransaction(
+            date=str(data.get("date") or datetime.utcnow().strftime("%Y-%m-%d")),
+            type=str(data.get("type", "expense")).lower(),
+            category=str(data.get("category", "General")),
+            description=str(data.get("description", "") or ""),
+            amount=round(float(data.get("amount", 0.0)), 2),
+            currency=str(data.get("currency", "USD")).upper(),
+            account=str(data.get("account", "Efectivo") or "Efectivo"),
+            created_at=datetime.utcnow(),
+        )
+        db.add(tx)
+        db.commit()
+        db.refresh(tx)
+        return {
+            "id": tx.id,
+            "date": tx.date,
+            "type": tx.type,
+            "category": tx.category,
+            "description": tx.description,
+            "amount": tx.amount,
+            "currency": tx.currency,
+            "account": tx.account,
+            "created_at": tx.created_at.isoformat() if tx.created_at else None,
+        }
+    finally:
+        db.close()
+
+
+def get_finance_transactions(
+    currency: Optional[str] = None,
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    tx_type: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Devuelve listado de transacciones financieras ordenadas cronológicamente descendente."""
+    _seed_sample_finance_if_empty()
+    db = SessionLocal()
+    try:
+        q = db.query(FinanceTransaction)
+        if currency:
+            q = q.filter(FinanceTransaction.currency == currency.upper())
+        if tx_type:
+            q = q.filter(FinanceTransaction.type == tx_type.lower())
+        if year and month:
+            prefix = f"{int(year):04d}-{int(month):02d}"
+            q = q.filter(FinanceTransaction.date.startswith(prefix))
+        elif year:
+            prefix = f"{int(year):04d}"
+            q = q.filter(FinanceTransaction.date.startswith(prefix))
+
+        q = q.order_by(FinanceTransaction.date.desc(), FinanceTransaction.id.desc())
+        items = q.all()
+        return [
+            {
+                "id": t.id,
+                "date": t.date,
+                "type": t.type,
+                "category": t.category,
+                "description": t.description,
+                "amount": t.amount,
+                "currency": t.currency,
+                "account": t.account,
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+            }
+            for t in items
+        ]
+    finally:
+        db.close()
+
+
+def delete_finance_transaction(transaction_id: int) -> bool:
+    """Elimina una transacción por su ID."""
+    db = SessionLocal()
+    try:
+        tx = db.query(FinanceTransaction).filter(FinanceTransaction.id == int(transaction_id)).first()
+        if not tx:
+            return False
+        db.delete(tx)
+        db.commit()
+        return True
+    finally:
+        db.close()
+
+
+def get_finance_summary(
+    currency: str = "USD",
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Genera métricas consolidadas (KPIs, desglose de categorías y evolución mensual)."""
+    _seed_sample_finance_if_empty()
+    db = SessionLocal()
+    try:
+        curr = currency.upper()
+        q = db.query(FinanceTransaction).filter(FinanceTransaction.currency == curr)
+
+        # Filtro de período para KPIs y categorías
+        if year and month:
+            prefix = f"{int(year):04d}-{int(month):02d}"
+            period_txs = q.filter(FinanceTransaction.date.startswith(prefix)).all()
+        elif year:
+            prefix = f"{int(year):04d}"
+            period_txs = q.filter(FinanceTransaction.date.startswith(prefix)).all()
+        else:
+            period_txs = q.all()
+
+        total_income = sum(t.amount for t in period_txs if t.type == "income")
+        total_expense = sum(t.amount for t in period_txs if t.type == "expense")
+        net_savings = total_income - total_expense
+        savings_rate = round((net_savings / total_income * 100.0), 1) if total_income > 0 else 0.0
+
+        # Desglose de gastos por categoría
+        cat_map: Dict[str, float] = {}
+        for t in period_txs:
+            if t.type == "expense":
+                cat_map[t.category] = cat_map.get(t.category, 0.0) + t.amount
+
+        categories = []
+        for cat, amt in sorted(cat_map.items(), key=lambda x: x[1], reverse=True):
+            pct = round((amt / total_expense * 100.0), 1) if total_expense > 0 else 0.0
+            categories.append({
+                "category": cat,
+                "amount": round(amt, 2),
+                "percentage": pct,
+            })
+
+        # Historial mensual de los últimos 6 meses
+        all_txs = q.order_by(FinanceTransaction.date.asc()).all()
+        month_map: Dict[str, Dict[str, float]] = {}
+        for t in all_txs:
+            m_key = t.date[:7] if len(t.date) >= 7 else "Otros"
+            if m_key not in month_map:
+                month_map[m_key] = {"income": 0.0, "expense": 0.0}
+            if t.type == "income":
+                month_map[m_key]["income"] += t.amount
+            elif t.type == "expense":
+                month_map[m_key]["expense"] += t.amount
+
+        monthly_history = []
+        sorted_months = sorted(month_map.keys())
+        last_months = sorted_months[-6:] if len(sorted_months) >= 6 else sorted_months
+        for m_key in last_months:
+            inc = round(month_map[m_key]["income"], 2)
+            exp = round(month_map[m_key]["expense"], 2)
+            monthly_history.append({
+                "month": m_key,
+                "income": inc,
+                "expense": exp,
+                "savings": round(inc - exp, 2),
+            })
+
+        return {
+            "currency": curr,
+            "period": f"{year}-{month:02d}" if (year and month) else (str(year) if year else "ALL"),
+            "total_income": round(total_income, 2),
+            "total_expense": round(total_expense, 2),
+            "net_savings": round(net_savings, 2),
+            "savings_rate_pct": savings_rate,
+            "categories": categories,
+            "monthly_history": monthly_history,
+        }
+    finally:
+        db.close()
+
+
+def _seed_sample_finance_if_empty() -> None:
+    """Inserta registros iniciales de ejemplo si la tabla está vacía."""
+    db = SessionLocal()
+    try:
+        count = db.query(FinanceTransaction).count()
+        if count > 0:
+            return
+
+        today = datetime.utcnow()
+        m_curr = today.strftime("%Y-%m")
+        # Mes anterior
+        first_of_curr = today.replace(day=1)
+        prev_month_date = first_of_curr - datetime.resolution
+        m_prev = prev_month_date.strftime("%Y-%m")
+
+        samples = [
+            # Mes actual USD
+            FinanceTransaction(date=f"{m_curr}-01", type="income", category="Sueldo", description="Honorarios / Salario mensual", amount=3500.0, currency="USD", account="Banco Galicia"),
+            FinanceTransaction(date=f"{m_curr}-03", type="expense", category="Alquiler", description="Alquiler mensual dpto", amount=750.0, currency="USD", account="Banco Galicia"),
+            FinanceTransaction(date=f"{m_curr}-05", type="expense", category="Supermercado", description="Compras quincenales", amount=280.0, currency="USD", account="Efectivo"),
+            FinanceTransaction(date=f"{m_curr}-08", type="expense", category="Servicios", description="Luz, Gas, Internet y Celular", amount=120.0, currency="USD", account="Banco Galicia"),
+            FinanceTransaction(date=f"{m_curr}-10", type="expense", category="Inversiones", description="Aporte portafolio CEDEARs", amount=600.0, currency="USD", account="IEB"),
+            FinanceTransaction(date=f"{m_curr}-12", type="expense", category="Ocio", description="Cenas y entretenimiento", amount=150.0, currency="USD", account="Efectivo"),
+
+            # Mes anterior USD
+            FinanceTransaction(date=f"{m_prev}-01", type="income", category="Sueldo", description="Honorarios / Salario mensual", amount=3500.0, currency="USD", account="Banco Galicia"),
+            FinanceTransaction(date=f"{m_prev}-03", type="expense", category="Alquiler", description="Alquiler mensual dpto", amount=750.0, currency="USD", account="Banco Galicia"),
+            FinanceTransaction(date=f"{m_prev}-06", type="expense", category="Supermercado", description="Compras de víveres", amount=310.0, currency="USD", account="Efectivo"),
+            FinanceTransaction(date=f"{m_prev}-09", type="expense", category="Servicios", description="Servicios del hogar", amount=115.0, currency="USD", account="Banco Galicia"),
+            FinanceTransaction(date=f"{m_prev}-14", type="expense", category="Inversiones", description="Aporte CEDEARs y Bonos", amount=550.0, currency="USD", account="IEB"),
+            FinanceTransaction(date=f"{m_prev}-18", type="expense", category="Ocio", description="Salidas y eventos", amount=180.0, currency="USD", account="Efectivo"),
+
+            # Mes actual ARS
+            FinanceTransaction(date=f"{m_curr}-01", type="income", category="Sueldo", description="Sueldo en pesos", amount=1850000.0, currency="ARS", account="Banco Galicia"),
+            FinanceTransaction(date=f"{m_curr}-04", type="expense", category="Servicios", description="Expensas y ABL", amount=210000.0, currency="ARS", account="Banco Galicia"),
+            FinanceTransaction(date=f"{m_curr}-06", type="expense", category="Supermercado", description="Supermercado Carrefour", amount=290000.0, currency="ARS", account="Efectivo"),
+            FinanceTransaction(date=f"{m_curr}-11", type="expense", category="Ocio", description="Salidas y suscripciones", amount=95000.0, currency="ARS", account="Efectivo"),
+        ]
+        db.add_all(samples)
+        db.commit()
+    except Exception:
+        db.rollback()
     finally:
         db.close()
 

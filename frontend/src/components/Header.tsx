@@ -5,14 +5,16 @@ import {
   Briefcase, 
   BarChart2, 
   Cpu, 
-  Bot 
+  Bot,
+  Wallet
 } from 'lucide-react';
 import { fetchMarketSummary } from '../services/api';
 import { AppLogo } from './common/AppLogo';
+import { TabType } from '../store/useAppStore';
 
 interface HeaderProps {
-  activeTab: 'portfolio' | 'screener' | 'deepdive' | 'swing';
-  setActiveTab: (tab: 'portfolio' | 'screener' | 'deepdive' | 'swing') => void;
+  activeTab: TabType;
+  setActiveTab: (tab: TabType) => void;
   medianCcl?: number;
   dolarOficial?: number;
   backendOnline: boolean;
@@ -30,6 +32,7 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'screener', label: 'Oportunidades', icon: BarChart2 },
     { id: 'deepdive', label: '360°', icon: Cpu },
     { id: 'swing', label: 'Trading', icon: Bot },
+    { id: 'finance', label: 'Finanzas', icon: Wallet },
   ] as const;
 
   // Consulta React Query para cotizaciones e indicadores de mercado en vivo

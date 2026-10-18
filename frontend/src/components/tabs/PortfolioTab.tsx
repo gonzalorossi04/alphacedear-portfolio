@@ -81,6 +81,13 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   const [submittingTx, setSubmittingTx] = useState(false);
   const [syncingIeb, setSyncingIeb] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
+
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth < 640);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
   const [formData, setFormData] = useState({
     symbol: 'NVDA.BA',
     trade_date: new Date().toISOString().slice(0, 10).replace(/-/g, ''),
@@ -249,7 +256,14 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return groups;
   }, [xTicks]);
 
-  // Custom tick para el Eje X: 2 niveles en ALL multi-año o 1 nivel estándar en YTD
+  // Eje X adaptado: en mobile usamos saltos equidistantes si hay muchos meses para evitar empalmes
+  const effectiveXTicks = useMemo(() => {
+    if (!isMobile || xTicks.length <= 8) return xTicks;
+    const step = Math.ceil(xTicks.length / 6);
+    return xTicks.filter((_, idx) => idx % step === 0 || idx === xTicks.length - 1);
+  }, [xTicks, isMobile]);
+
+  // Custom tick para el Eje X: 2 niveles en ALL multi-año exclusivo desktop, o 1 nivel continuo estándar en celular y YTD
   const renderCustomXAxisTick = useCallback((props: any) => {
     const { x, y, payload, index } = props;
     const dateStr = payload?.value;
@@ -260,7 +274,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     const monthName = mNames[m - 1] || '';
     const yearStr = dateStr.slice(0, 4);
 
-    if (!isMultiYearAll) {
+    if (!isMultiYearAll || isMobile) {
       return (
         <g transform={`translate(${x},${y})`}>
           <text
@@ -268,7 +282,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             y={12}
             textAnchor="middle"
             fill="#64748B"
-            fontSize={10}
+            fontSize={isMobile ? 9 : 10}
             fontWeight={700}
           >
             {monthName}
@@ -717,12 +731,12 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <LoadingSpinner className="h-full" />
             ) : performanceData && performanceData.series && performanceData.series.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={performanceData.series} margin={{ top: 8, right: 0, left: 0, bottom: isMultiYearAll ? 12 : 2 }}>
+                <LineChart data={performanceData.series} margin={{ top: 8, right: 0, left: 0, bottom: (isMultiYearAll && !isMobile) ? 12 : 2 }}>
                   <XAxis 
                     dataKey="date" 
-                    ticks={xTicks}
+                    ticks={effectiveXTicks}
                     stroke="#94A3B8" 
-                    height={isMultiYearAll ? 44 : 28}
+                    height={(isMultiYearAll && !isMobile) ? 44 : 26}
                     tick={renderCustomXAxisTick}
                     interval={0}
                     tickLine={false}

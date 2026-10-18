@@ -587,3 +587,49 @@ export interface BotDashboardResponse {
   settings: BotSettings;
 }
 
+export interface FinanceTransaction {
+  id: number;
+  date: string;
+  type: 'income' | 'expense';
+  category: string;
+  description: string;
+  amount: number;
+  currency: 'USD' | 'ARS';
+  account: string;
+  created_at?: string;
+}
+
+export interface FinanceCategorySummary {
+  category: string;
+  amount: number;
+  percentage: number;
+}
+
+export interface FinanceMonthlyHistory {
+  month: string;
+  income: number;
+  expense: number;
+  savings: number;
+}
+
+export interface FinanceSummaryResponse {
+  currency: string;
+  period: string;
+  total_income: number;
+  total_expense: number;
+  net_savings: number;
+  savings_rate_pct: number;
+  categories: FinanceCategorySummary[];
+  monthly_history: FinanceMonthlyHistory[];
+}
+
+export interface NewFinanceTransaction {
+  date?: string;
+  type: 'income' | 'expense';
+  category: string;
+  description?: string;
+  amount: number;
+  currency?: 'USD' | 'ARS';
+  account?: string;
+}
+

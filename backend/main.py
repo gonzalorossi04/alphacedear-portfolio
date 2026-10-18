@@ -41,7 +41,7 @@ except Exception:
     pass
 
 # ── Núcleo y Motores Cuantitativos ─────────────────────────────────────────────
-from cedear_catalog import CEDEAR_CATALOG, lookup_cedear
+from cedear_catalog import CEDEAR_CATALOG, lookup_cedear, is_valid_cedear
 from core_backend_init import (
     ASSET_UNIVERSE,
     parse_yahoo_portfolio_csv,
@@ -64,6 +64,7 @@ from database import (
     get_transactions, add_transaction, delete_transaction,
     get_portfolios_meta, update_portfolio_name, seed_portfolio_from_csv,
     get_synced_boletos, get_synced_boletos_count,
+    get_finance_summary, get_finance_transactions, add_finance_transaction, delete_finance_transaction,
     PortfolioTransaction, SessionLocal,
 )
 from live_market_engine import (
@@ -74,6 +75,8 @@ from live_market_engine import (
     close_async_client,
     calculate_opportunity_score,
     get_market_session,
+    get_cached_deep_dive,
+    set_cached_deep_dive,
 )
 from ieb_sync import sync_ieb_emails, IEB_SYNC_STATUS
 from trading_bot_engine import (
@@ -181,6 +184,16 @@ class TransactionCreate(BaseModel):
 
 class PortfolioNameUpdate(BaseModel):
     name: str
+
+
+class FinanceTransactionCreate(BaseModel):
+    date: Optional[str] = None
+    type: str = "expense"
+    category: str = "General"
+    description: Optional[str] = ""
+    amount: float
+    currency: Optional[str] = "USD"
+    account: Optional[str] = "Efectivo"
 
 
 # ── Serialización JSON Segura ──────────────────────────────────────────────────
@@ -914,6 +927,18 @@ def get_asset_detail(
     refresh: bool = Query(False)
 ):
     clean_ticker = ticker.upper().strip()
+    if not is_valid_cedear(clean_ticker):
+        raise HTTPException(
+            status_code=400,
+            detail="Activo no disponible en el universo CEDEAR (BYMA). Solo se permite consultar activos con programa de CEDEAR autorizado en Argentina."
+        )
+
+    # 1. Caché en Memoria RAM (10 minutos TTL para respuestas instantáneas <5ms)
+    if not refresh:
+        cached = get_cached_deep_dive(clean_ticker)
+        if cached:
+            return cached
+
     ba_ticker  = clean_ticker if clean_ticker.endswith(".BA") else f"{clean_ticker}.BA"
     usd_ticker = clean_ticker.replace(".BA", "")
 
@@ -929,9 +954,28 @@ def get_asset_detail(
                 "superinvestors": []
             }
 
-    a360 = get_asset_360(ba_ticker, period=period, interval=interval)
-    if "error" in a360:
-        raise HTTPException(404, a360["error"])
+    try:
+        a360 = get_asset_360(ba_ticker, period=period, interval=interval)
+    except Exception as e:
+        print(f"[WARN] Error en get_asset_360 para {ba_ticker}: {e}")
+        a360 = {"error": str(e)}
+
+    if "error" in a360 or not a360:
+        c_found = lookup_cedear(clean_ticker) or {}
+        a360 = {
+            "ticker_ba": ba_ticker,
+            "usd_ticker": usd_ticker,
+            "company_name": c_found.get("name", usd_ticker),
+            "sector": c_found.get("sector", "General"),
+            "region": c_found.get("region", "Global"),
+            "price_usd": 0.0,
+            "chart_candles": [],
+            "earnings_history": [],
+            "earnings_trend": [],
+            "superinvestors": [],
+            "news": [],
+            "yf_info": {},
+        }
 
     rates = LIVE_STATE.get("rates", {})
     ccl = float(rates.get("ccl", 1615.0))
@@ -1244,7 +1288,9 @@ def get_asset_detail(
         },
         "updated_at": datetime.now().isoformat()
     }
-    return sanitize_for_json(combined)
+    sanitized = sanitize_for_json(combined)
+    set_cached_deep_dive(clean_ticker, sanitized)
+    return sanitized
 
 
 @app.get("/api/swing")
@@ -1427,6 +1473,56 @@ async def test_bot_notification_endpoint():
         raise HTTPException(500, f"Error enviando notificación de prueba: {e}")
 
 
+# ═══════════════════════════════════════════════════════════════════════════════
+# ENDPOINT 13: Finanzas Personales (Personal Cashflow Tracker - 100% Manual)
+# ═══════════════════════════════════════════════════════════════════════════════
+@app.get("/api/finance/summary")
+def get_finance_summary_endpoint(
+    currency: str = Query("USD", description="Moneda (USD o ARS)"),
+    year: Optional[int] = Query(None, description="Año"),
+    month: Optional[int] = Query(None, description="Mes (1-12)"),
+):
+    try:
+        return sanitize_for_json(get_finance_summary(currency=currency, year=year, month=month))
+    except Exception as e:
+        raise HTTPException(500, f"Error obteniendo resumen financiero: {e}")
+
+
+@app.get("/api/finance/transactions")
+def get_finance_transactions_endpoint(
+    currency: Optional[str] = Query(None, description="Moneda (USD o ARS)"),
+    year: Optional[int] = Query(None, description="Año"),
+    month: Optional[int] = Query(None, description="Mes (1-12)"),
+    type: Optional[str] = Query(None, description="income o expense"),
+):
+    try:
+        return sanitize_for_json(get_finance_transactions(currency=currency, year=year, month=month, tx_type=type))
+    except Exception as e:
+        raise HTTPException(500, f"Error obteniendo transacciones financieras: {e}")
+
+
+@app.post("/api/finance/transactions")
+def create_finance_transaction_endpoint(payload: FinanceTransactionCreate):
+    if payload.amount <= 0:
+        raise HTTPException(400, "El monto debe ser estrictamente mayor a 0.")
+    try:
+        tx = add_finance_transaction(payload.dict())
+        return sanitize_for_json({"ok": True, "transaction": tx})
+    except Exception as e:
+        raise HTTPException(500, f"Error creando movimiento financiero: {e}")
+
+
+@app.delete("/api/finance/transactions/{tx_id}")
+def delete_finance_transaction_endpoint(tx_id: int):
+    try:
+        ok = delete_finance_transaction(tx_id)
+        if not ok:
+            raise HTTPException(404, f"Transacción #{tx_id} no encontrada.")
+        return sanitize_for_json({"ok": True, "deleted_id": tx_id})
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Error eliminando transacción #{tx_id}: {e}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

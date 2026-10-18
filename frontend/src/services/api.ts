@@ -9,7 +9,10 @@ import {
   MarketSummaryResponse,
   BotDashboardResponse,
   BotSignal,
-  BotSettings
+  BotSettings,
+  FinanceTransaction,
+  FinanceSummaryResponse,
+  NewFinanceTransaction
 } from '../types';
 
 const API_BASE =
@@ -214,6 +217,59 @@ export async function saveBotSettings(settings: BotSettings): Promise<any> {
 
 export async function testBotNotification(): Promise<any> {
   const res = await fetch(`${API_BASE}/bot/test-notification`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+// ── Finanzas Personales (Personal Cashflow Tracker) ───────────────────────────
+
+export async function fetchFinanceSummary(
+  currency: 'USD' | 'ARS' = 'USD',
+  year?: number,
+  month?: number
+): Promise<FinanceSummaryResponse> {
+  const params = new URLSearchParams({ currency });
+  if (year) params.append('year', year.toString());
+  if (month) params.append('month', month.toString());
+  const res = await fetch(`${API_BASE}/finance/summary?${params.toString()}`);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function fetchFinanceTransactions(
+  currency?: string,
+  year?: number,
+  month?: number,
+  type?: string
+): Promise<FinanceTransaction[]> {
+  const params = new URLSearchParams();
+  if (currency) params.append('currency', currency);
+  if (year) params.append('year', year.toString());
+  if (month) params.append('month', month.toString());
+  if (type) params.append('type', type);
+  const res = await fetch(`${API_BASE}/finance/transactions?${params.toString()}`);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function addFinanceTransaction(
+  payload: NewFinanceTransaction
+): Promise<{ ok: boolean; transaction: FinanceTransaction }> {
+  const res = await fetch(`${API_BASE}/finance/transactions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function deleteFinanceTransaction(
+  id: number
+): Promise<{ ok: boolean; deleted_id: number }> {
+  const res = await fetch(`${API_BASE}/finance/transactions/${id}`, {
+    method: 'DELETE',
+  });
   if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
   return res.json();
 }

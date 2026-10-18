@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type TabType = 'portfolio' | 'screener' | 'deepdive' | 'swing';
+export type TabType = 'portfolio' | 'screener' | 'deepdive' | 'swing' | 'finance';
 export type CurrencyType = 'ARS' | 'USD';
 export type Timeframe = 'YTD' | 'ALL';
 export type RendimientoView = string;

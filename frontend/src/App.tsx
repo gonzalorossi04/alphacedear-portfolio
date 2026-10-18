@@ -6,6 +6,7 @@ import { PortfolioTab } from './components/tabs/PortfolioTab';
 import { ScreenerTab } from './components/tabs/ScreenerTab';
 import { DeepDiveTab } from './components/tabs/DeepDiveTab';
 import { SwingTab } from './components/tabs/SwingTab';
+import { FinanceTab } from './components/tabs/FinanceTab';
 import { 
   fetchPortfolio, 
   fetchScreener, 
@@ -18,7 +19,7 @@ import { PortfolioResponse, ScreenerResponse, SwingResponse } from './types';
 import { useAppStore } from './store/useAppStore';
 
 import { PinGate } from './components/PinGate';
-import { Briefcase, BarChart2, Cpu, Bot } from 'lucide-react';
+import { Briefcase, BarChart2, Cpu, Bot, Wallet } from 'lucide-react';
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
@@ -130,6 +131,7 @@ export const App: React.FC = () => {
     { id: 'screener', label: 'Oportunidades', icon: BarChart2 },
     { id: 'deepdive', label: '360°', icon: Cpu },
     { id: 'swing', label: 'Trading', icon: Bot },
+    { id: 'finance', label: 'Finanzas', icon: Wallet },
   ] as const;
 
   return (
@@ -195,6 +197,10 @@ export const App: React.FC = () => {
                   loading={loadingSwing && !swing}
                   onSelectAsset={handleSelectAsset}
                 />
+              )}
+
+              {activeTab === 'finance' && (
+                <FinanceTab />
               )}
             </main>
 
