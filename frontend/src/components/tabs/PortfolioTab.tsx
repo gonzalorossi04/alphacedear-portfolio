@@ -256,12 +256,21 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return groups;
   }, [xTicks]);
 
-  // Eje X adaptado: en mobile usamos saltos equidistantes si hay muchos meses para evitar empalmes
+  // Eje X adaptado: saltos inteligentes en mobile Y en desktop ALL para evitar empalmes
   const effectiveXTicks = useMemo(() => {
-    if (!isMobile || xTicks.length <= 8) return xTicks;
-    const step = Math.ceil(xTicks.length / 6);
-    return xTicks.filter((_, idx) => idx % step === 0 || idx === xTicks.length - 1);
-  }, [xTicks, isMobile]);
+    if (xTicks.length === 0) return xTicks;
+    // Desktop ALL multi-año: mostrar cada 2-3 meses para no saturar
+    if (!isMobile && isMultiYearAll && xTicks.length > 10) {
+      const step = xTicks.length > 20 ? 3 : 2;
+      return xTicks.filter((_, idx) => idx % step === 0 || idx === xTicks.length - 1);
+    }
+    // Mobile: máximo 5-6 etiquetas visibles (adaptar según cantidad total)
+    if (isMobile && xTicks.length > 6) {
+      const step = Math.ceil(xTicks.length / 5);
+      return xTicks.filter((_, idx) => idx % step === 0 || idx === xTicks.length - 1);
+    }
+    return xTicks;
+  }, [xTicks, isMobile, isMultiYearAll]);
 
   // Custom tick para el Eje X: 2 niveles en ALL multi-año exclusivo desktop, o 1 nivel continuo estándar en celular y YTD
   const renderCustomXAxisTick = useCallback((props: any) => {
@@ -731,7 +740,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <LoadingSpinner className="h-full" />
             ) : performanceData && performanceData.series && performanceData.series.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={performanceData.series} margin={{ top: 8, right: 0, left: 0, bottom: (isMultiYearAll && !isMobile) ? 12 : 2 }}>
+                <LineChart data={performanceData.series} margin={{ top: 8, right: 4, left: 8, bottom: (isMultiYearAll && !isMobile) ? 12 : 2 }}>
                   <XAxis 
                     dataKey="date" 
                     ticks={effectiveXTicks}
@@ -741,6 +750,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     interval={0}
                     tickLine={false}
                     axisLine={{ stroke: '#D8DEE6' }}
+                    padding={{ left: 20, right: 12 }}
                   />
                   <YAxis 
                     stroke="#94A3B8" 

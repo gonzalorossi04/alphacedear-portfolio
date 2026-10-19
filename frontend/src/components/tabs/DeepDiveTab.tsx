@@ -23,6 +23,7 @@ import {
 import { Asset360Response } from '../../types';
 import { fetchAsset360 } from '../../services/api';
 import { TradingViewChart } from '../common/TradingViewChart';
+import { FundamentalChartSection } from '../common/FundamentalChartSection';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { formatMoney, formatPct } from '../../utils/formatters';
@@ -135,7 +136,6 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   const [data, setData] = useState<Asset360Response | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [forecastHorizon, setForecastHorizon] = useState<'6M' | '12M'>('12M');
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
 
   useEffect(() => {
@@ -189,7 +189,6 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     let isMounted = true;
     setLoading(true);
     setError(null);
-    setForecastHorizon('12M');
 
     fetchAsset360(selectedTicker, '5y', '1d')
       .then((res) => {
@@ -209,81 +208,6 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
       isMounted = false;
     };
   }, [selectedTicker]);
-
-  // Curva histórica + 3 proyecciones para Previsión de Analistas (6 & 12 Meses)
-  // DEBE ESTAR ANTES DE CUALQUIER CONDITIONAL RETURN PARA CUMPLIR LAS REGLAS DE HOOKS
-  const forecastChartData = React.useMemo(() => {
-    if (!data) return [];
-    const pts: any[] = [];
-    const candles = data.chart_candles || [];
-    const price = Number(data.bloomberg?.profile?.price_usd ?? data.valuation?.current_price_usd ?? 0);
-    const fc = data.bloomberg?.analyst_forecast || {
-      target_high: price > 0 ? price * 1.35 : 180,
-      target_mean: price > 0 ? price * 1.18 : 160,
-      target_low: price > 0 ? price * 0.92 : 120,
-    };
-
-    if (candles.length > 0) {
-      // Reducir la densidad a la izquierda a un máximo de 2 fechas de referencia bien espaciadas
-      const idx1 = Math.max(0, Math.floor(candles.length * 0.25));
-      const idx2 = Math.min(candles.length - 1, Math.floor(candles.length * 0.70));
-      const c1 = candles[idx1];
-      const c2 = candles[idx2];
-
-      if (c1) {
-        pts.push({
-          label: c1.time.slice(5),
-          price: c1.close,
-          target_high: null,
-          target_mean: null,
-          target_low: null,
-        });
-      }
-
-      if (c2 && c2 !== c1) {
-        pts.push({
-          label: c2.time.slice(5),
-          price: c2.close,
-          target_high: null,
-          target_mean: null,
-          target_low: null,
-        });
-      }
-    } else {
-      pts.push({ label: 'T-4', price: price * 0.88, target_high: null, target_mean: null, target_low: null });
-      pts.push({ label: 'T-2', price: price * 0.95, target_high: null, target_mean: null, target_low: null });
-    }
-
-    // Hoy
-    pts.push({
-      label: 'Hoy',
-      price: price,
-      target_high: price,
-      target_mean: price,
-      target_low: price,
-    });
-
-    // Futuro: en escritorio renderizamos +6M y +12M; en celular renderizamos clásico +12M limpio
-    if (!isMobile) {
-      pts.push({
-        label: '+6M',
-        price: null,
-        target_high: Math.round(price + (fc.target_high - price) * 0.5),
-        target_mean: Math.round(price + (fc.target_mean - price) * 0.5),
-        target_low: Math.round(price + (fc.target_low - price) * 0.5),
-      });
-    }
-
-    pts.push({
-      label: '+12M',
-      price: null,
-      target_high: Math.round(fc.target_high),
-      target_mean: Math.round(fc.target_mean),
-      target_low: Math.round(fc.target_low),
-    });
-
-    return pts;
-  }, [data, isMobile]);
 
   const handleTickerChange = (ticker: string) => {
     const clean = ticker.trim().replace(/\.BA$/i, '').replace(/<GO>/i, '').trim().toUpperCase();
@@ -447,7 +371,13 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   const { company_name, sector, valuation, score, earnings, smart_money, news, chart_candles, bloomberg } = data;
   const cleanTicker = data.usd_ticker.replace(/\.BA$/i, '').toUpperCase();
   const displaySymbol = bloomberg?.profile?.display_symbol || `${cleanTicker} US EQUITY`;
-  const exchange = bloomberg?.profile?.exchange || (['AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL', 'META', 'TSLA'].includes(cleanTicker) ? 'NASDAQ' : 'NYSE');
+  // Map exchange codes to display names
+  const rawExchange = bloomberg?.profile?.exchange || '';
+  const exchange = (['NMS', 'NGM', 'NCM', 'NAS', 'NASDAQ'].some(c => rawExchange.toUpperCase().includes(c)) || ['AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL', 'META', 'TSLA', 'AVGO', 'AMD', 'QCOM', 'INTC', 'CRWD', 'PANW', 'ISRG', 'QQQ'].includes(cleanTicker))
+    ? 'NASDAQ'
+    : (['NYQ', 'NYS', 'NYSE'].some(c => rawExchange.toUpperCase().includes(c)) || rawExchange === '')
+    ? 'NYSE'
+    : rawExchange.toUpperCase();
 
   const priceUsd = Number(bloomberg?.profile?.price_usd ?? valuation?.current_price_usd ?? 0);
   const dayChangePct = Number(bloomberg?.profile?.day_change_pct ?? 0);
@@ -501,24 +431,6 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     recommendation: 'COMPRA',
   };
 
-  // Proyecciones dinámicas: 6 Meses vs 12 Meses
-  const targetHigh6m = Math.round(priceUsd + (forecast.target_high - priceUsd) * 0.5);
-  const targetMean6m = Math.round(priceUsd + (forecast.target_mean - priceUsd) * 0.5);
-  const targetLow6m = Math.round(priceUsd + (forecast.target_low - priceUsd) * 0.5);
-
-  const upsideHigh6m = priceUsd > 0 ? ((targetHigh6m - priceUsd) / priceUsd) * 100 : (forecast.upside_high_pct * 0.5);
-  const upsideMean6m = priceUsd > 0 ? ((targetMean6m - priceUsd) / priceUsd) * 100 : (forecast.upside_mean_pct * 0.5);
-  const upsideLow6m = priceUsd > 0 ? ((targetLow6m - priceUsd) / priceUsd) * 100 : (forecast.upside_low_pct * 0.5);
-
-  const is6M = forecastHorizon === '6M';
-  const activeTargetHigh = is6M ? targetHigh6m : forecast.target_high;
-  const activeTargetMean = is6M ? targetMean6m : forecast.target_mean;
-  const activeTargetLow = is6M ? targetLow6m : forecast.target_low;
-
-  const activeUpsideHigh = is6M ? upsideHigh6m : forecast.upside_high_pct;
-  const activeUpsideMean = is6M ? upsideMean6m : forecast.upside_mean_pct;
-  const activeUpsideLow = is6M ? upsideLow6m : forecast.upside_low_pct;
-
   const hist = bloomberg?.hist_avg || {
     pe_ttm: 28.0,
     forward_pe: 24.0,
@@ -554,9 +466,6 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                 <span className="rounded bg-[#0052FF]/30 border border-[#0052FF]/50 px-2 py-0.5 text-[11px] font-extrabold uppercase text-[#38BDF8]">
                   {exchange}
                 </span>
-                <span className="rounded bg-white/10 px-2 py-0.5 text-[11px] font-bold text-slate-300">
-                  USD
-                </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-400 font-medium truncate mt-0.5">
                 {company_name} • {sector}
@@ -567,7 +476,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           {/* Precio en Vivo + Rango 52 Semanas Interactivo */}
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-8 w-full lg:w-auto justify-between lg:justify-end">
             <div className="flex flex-col items-start sm:items-end">
-              <div className="flex items-baseline gap-2">
+              <div className="flex items-center gap-2 leading-none">
                 <span className="text-2xl sm:text-3xl font-black tabular-nums tracking-tight text-white">
                   {formatMoney(priceUsd, false, 'USD')}
                 </span>
@@ -666,74 +575,77 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
       {/* ── 2. 4 TARJETAS KPIS SUPERIORES COMPACTAS BLANCO MATE ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Precio USA vs Fair Value */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-3 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
           <div className="flex items-center justify-between gap-1 w-full">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs shrink-0">PRECIO & FAIR VALUE</span>
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#0052FF] whitespace-nowrap">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-[10px] sm:text-xs shrink-0">PRECIO &amp; FAIR VALUE</span>
+            <span className="text-[9px] sm:text-xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-[#EDEFF4] text-[#0052FF] whitespace-nowrap">
               USD
             </span>
           </div>
-          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+          <div className="mt-2 text-[20px] sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {formatMoney(priceUsd, false, 'USD')}
           </div>
-          <div className="mt-2 flex items-center gap-1.5 text-xs tabular-nums truncate">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] sm:text-xs tabular-nums leading-snug">
             <span className="text-[#64748B] font-semibold">Fair Value:</span>
             <span className="font-extrabold text-[#0F172A]">{formatMoney(fairValueUsd, false, 'USD')}</span>
-            <span className={`text-[11px] font-extrabold ${upsidePct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+            <span className={`font-extrabold ${upsidePct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
               ({formatPct(upsidePct, true, 1)})
             </span>
           </div>
         </div>
 
         {/* Card 2: Semáforo de Valuación */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-3 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
           <div className="flex items-center justify-between gap-1 w-full">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs shrink-0">VALUACIÓN</span>
-            <span className={`text-[10px] sm:text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap ${
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-[10px] sm:text-xs shrink-0">VALUACIÓN</span>
+            <span className={`text-[9px] sm:text-xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md whitespace-nowrap ${
               isCheap ? 'bg-[#ECFDF5] text-[#059669]' : isExp ? 'bg-[#FFF1F2] text-[#E11D48]' : 'bg-[#FFFBEB] text-[#D97706]'
             }`}>
               {valStatus}
             </span>
           </div>
-          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+          <div className="mt-2 text-[20px] sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {valMeta.pe_ttm ? `${Number(valMeta.pe_ttm).toFixed(1)}x` : (upsidePct >= 0 ? `+${upsidePct.toFixed(1)}%` : `-${Math.abs(upsidePct).toFixed(1)}%`)}
           </div>
-          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums truncate">
-            Fwd P/E: <span className="font-bold text-[#0F172A]">{valMeta.forward_pe ? `${Number(valMeta.forward_pe).toFixed(1)}x` : '—'}</span> • Margen: <span className="font-bold text-[#0F172A]">{marginOfSafety.toFixed(1)}%</span>
+          <div className="mt-1.5 flex flex-wrap gap-x-1 gap-y-0.5 text-[10px] sm:text-xs font-semibold text-[#64748B] tabular-nums leading-snug">
+            <span>Fwd P/E: <span className="font-bold text-[#0F172A]">{valMeta.forward_pe ? `${Number(valMeta.forward_pe).toFixed(1)}x` : '—'}</span></span>
+            <span>• Margen: <span className="font-bold text-[#0F172A]">{marginOfSafety.toFixed(1)}%</span></span>
           </div>
         </div>
 
         {/* Card 3: Score de Oportunidad */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-3 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
           <div className="flex items-start justify-between gap-1 w-full">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">SCORE DE OPORTUNIDAD</span>
-            <span className={`text-[10px] sm:text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-[10px] sm:text-xs">SCORE OPORTUNIDAD</span>
+            <span className={`text-[9px] sm:text-xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
               isScoreBull ? 'bg-[#ECFDF5] text-[#059669]' : isScoreBear ? 'bg-[#FFF1F2] text-[#E11D48]' : 'bg-[#FFFBEB] text-[#D97706]'
             }`}>
               {signal}
             </span>
           </div>
-          <div className="mt-1 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0052FF] tabular-nums">
+          <div className="mt-1.5 text-[20px] sm:text-3xl font-sans font-extrabold tracking-tight text-[#0052FF] tabular-nums">
             {scoreVal.toFixed(0)}/100
           </div>
-          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums truncate">
-            Fundamental: <span className="font-bold text-[#0F172A]">{score?.fundamental_pts ?? 0}/50</span> • Técnico: <span className="font-bold text-[#0F172A]">{score?.technical_pts ?? 0}/50</span>
+          <div className="mt-1.5 flex flex-wrap gap-x-1 gap-y-0.5 text-[10px] sm:text-xs font-semibold text-[#64748B] tabular-nums leading-snug">
+            <span>Fund.: <span className="font-bold text-[#0F172A]">{score?.fundamental_pts ?? 0}/50</span></span>
+            <span>• Tec.: <span className="font-bold text-[#0F172A]">{score?.technical_pts ?? 0}/50</span></span>
           </div>
         </div>
 
         {/* Card 4: Distancia Máximo 52 Semanas */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-3 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
           <div className="flex items-center justify-between gap-1 w-full">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs shrink-0">DISTANCIA MÁXIMO 52S</span>
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EDEFF4] text-[#64748B] whitespace-nowrap">
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-[10px] sm:text-xs shrink-0">DIST. MÁX. 52S</span>
+            <span className="text-[9px] sm:text-xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-[#EDEFF4] text-[#64748B] whitespace-nowrap">
               BETA: {bloomberg?.profile?.beta ? Number(bloomberg.profile.beta).toFixed(2) : '1.00'}
             </span>
           </div>
-          <div className="mt-3 text-2xl sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+          <div className="mt-2 text-[20px] sm:text-3xl font-sans font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {distHigh52w < 0 ? `-${Math.abs(distHigh52w).toFixed(1)}%` : `${distHigh52w.toFixed(1)}%`}
           </div>
-          <div className="mt-2 text-xs font-semibold text-[#64748B] tabular-nums truncate">
-            High: <span className="font-bold text-[#0F172A]">${high52w.toFixed(2)}</span> • Low: <span className="font-bold text-[#0F172A]">${low52w.toFixed(2)}</span>
+          <div className="mt-1.5 flex flex-wrap gap-x-1 gap-y-0.5 text-[10px] sm:text-xs font-semibold text-[#64748B] tabular-nums leading-snug">
+            <span>High: <span className="font-bold text-[#0F172A]">${high52w.toFixed(2)}</span></span>
+            <span>• Low: <span className="font-bold text-[#0F172A]">${low52w.toFixed(2)}</span></span>
           </div>
         </div>
       </div>
@@ -746,43 +658,17 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         height={500}
       />
 
-      {/* ── 4. PREVISIÓN DE ANALISTAS (6 & 12 MESES) CON PROYECCIONES PUNTEADAS ── */}
+      {/* ── 4. PREVISIÓN DE ANALISTAS (12 MESES) ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3">
           <div className="flex items-center gap-2">
             <Target className="h-4 w-4 text-[#0052FF]" />
             <h3 className="text-sm font-extrabold text-[#0F172A]">
-              {isMobile ? 'Previsión de Analistas (12 Meses)' : 'Previsión de Analistas (6 & 12 Meses)'}
+              Previsión de Analistas (12 Meses)
             </h3>
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            {/* Selector interactivo 6 Meses vs 12 Meses (oculto en móvil para vista clásica limpia) */}
-            <div className="hidden sm:flex items-center bg-[#EDEFF4] p-0.5 rounded-xl border border-[#D8DEE6]">
-              <button
-                type="button"
-                onClick={() => setForecastHorizon('6M')}
-                className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all ${
-                  forecastHorizon === '6M'
-                    ? 'bg-white text-[#0052FF] shadow-sm font-black'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                6 Meses
-              </button>
-              <button
-                type="button"
-                onClick={() => setForecastHorizon('12M')}
-                className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all ${
-                  forecastHorizon === '12M'
-                    ? 'bg-white text-[#0052FF] shadow-sm font-black'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                12 Meses
-              </button>
-            </div>
-
             <span className="rounded-lg bg-[#EDEFF4] border border-[#D8DEE6] px-2.5 py-1 text-xs font-bold text-[#64748B]">
               Consenso: <span className="font-extrabold text-[#0F172A]">{forecast.analyst_count} analistas</span>
             </span>
@@ -792,20 +678,20 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           </div>
         </div>
 
-        {/* 3 Tarjetas de Precio Objetivo (USD 1.000,00) dinámicas según horizonte 6M/12M */}
+        {/* 3 Tarjetas de Precio Objetivo (USD 1.000,00) fijas a 12 Meses */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {/* Máximo */}
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#10B981]">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#10B981]">
-                {isMobile ? 'Máximo Proyectado' : `Máximo Proyectado (${forecastHorizon})`}
+                Máximo Proyectado (12M)
               </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                {formatMoney(isMobile ? forecast.target_high : activeTargetHigh, false, 'USD')}
+                {formatMoney(forecast.target_high, false, 'USD')}
               </div>
             </div>
             <span className="rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-xs font-extrabold text-[#10B981] tabular-nums">
-              +{(isMobile ? forecast.upside_high_pct : activeUpsideHigh).toFixed(1)}%
+              +{forecast.upside_high_pct.toFixed(1)}%
             </span>
           </div>
 
@@ -813,14 +699,14 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#0052FF]">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#0052FF]">
-                {isMobile ? 'Promedio Consenso' : `Promedio Consenso (${forecastHorizon})`}
+                Promedio Consenso (12M)
               </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                {formatMoney(isMobile ? forecast.target_mean : activeTargetMean, false, 'USD')}
+                {formatMoney(forecast.target_mean, false, 'USD')}
               </div>
             </div>
             <span className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-extrabold text-[#0052FF] tabular-nums">
-              +{(isMobile ? forecast.upside_mean_pct : activeUpsideMean).toFixed(1)}%
+              +{forecast.upside_mean_pct.toFixed(1)}%
             </span>
           </div>
 
@@ -828,171 +714,21 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#EF4444]">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#EF4444]">
-                {isMobile ? 'Mínimo Proyectado' : `Mínimo Proyectado (${forecastHorizon})`}
+                Mínimo Proyectado (12M)
               </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                {formatMoney(isMobile ? forecast.target_low : activeTargetLow, false, 'USD')}
+                {formatMoney(forecast.target_low, false, 'USD')}
               </div>
             </div>
             <span className="rounded-lg bg-[#FEF2F2] px-2.5 py-1 text-xs font-extrabold text-[#EF4444] tabular-nums">
-              {formatPct(isMobile ? forecast.upside_low_pct : activeUpsideLow, true, 1)}
+              {formatPct(forecast.upside_low_pct, true, 1)}
             </span>
           </div>
         </div>
-
-        {/* Gráfico Recharts con Curva Histórica y Proyección Punteada */}
-        <div className="h-60 w-full pt-1">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart 
-              data={forecastChartData} 
-              margin={isMobile ? { top: 10, right: 6, left: 0, bottom: 10 } : { top: 10, right: 12, left: 0, bottom: 20 }}
-              onClick={(state: any) => {
-                if (!isMobile) {
-                  if (state?.activeLabel === '+6M') {
-                    setForecastHorizon('6M');
-                  } else if (state?.activeLabel === '+12M') {
-                    setForecastHorizon('12M');
-                  }
-                }
-              }}
-            >
-              <XAxis 
-                dataKey="label" 
-                interval={0}
-                stroke="#94A3B8" 
-                tick={{ fontSize: isMobile ? 10 : 11, fill: '#64748B', fontWeight: 700 }} 
-                tickLine={false} 
-                axisLine={{ stroke: '#D8DEE6' }} 
-              />
-              <YAxis 
-                stroke="#94A3B8" 
-                tick={{ fontSize: isMobile ? 10 : 11, fill: '#64748B', fontWeight: 700 }} 
-                tickFormatter={(v) => formatMoney(v, false, 'USD')} 
-                tickLine={false} 
-                axisLine={false} 
-                domain={['auto', 'auto']} 
-                orientation="right" 
-                width={isMobile ? 54 : 68} 
-              />
-              <Tooltip 
-                contentStyle={{ 
-                  backgroundColor: '#F7F8FA', 
-                  borderColor: '#D8DEE6', 
-                  borderRadius: '16px', 
-                  color: '#0F172A',
-                  fontSize: '11px',
-                  fontVariantNumeric: 'tabular-nums',
-                  boxShadow: '0 4px 20px -4px rgba(15,23,42,0.1)'
-                }}
-                formatter={(val: any, name: string) => [
-                  formatMoney(Number(val), false, 'USD'), 
-                  name === 'price' ? 'Precio' : name === 'target_high' ? 'Máximo' : name === 'target_mean' ? 'Promedio' : 'Mínimo'
-                ]}
-              />
-              <Line 
-                type="monotone" 
-                dataKey="price" 
-                name="price" 
-                stroke="#0052FF" 
-                strokeWidth={2.5} 
-                dot={((props: any) => {
-                  if (props.payload.label === '+6M' || props.payload.label === '+12M' || props.value === null) {
-                    return <g key={`price-null-${props.index}`} />;
-                  }
-                  return (
-                    <circle 
-                      cx={props.cx} 
-                      cy={props.cy} 
-                      r={props.payload.label === 'Hoy' ? 4 : 2} 
-                      fill="#0052FF" 
-                      key={`price-dot-${props.index}`} 
-                    />
-                  );
-                }) as any} 
-                connectNulls={false} 
-              />
-              <Line 
-                type="monotone" 
-                dataKey="target_high" 
-                name="target_high" 
-                stroke="#10B981" 
-                strokeWidth={2} 
-                strokeDasharray="4 4" 
-                dot={((props: any) => {
-                  if (props.payload.label === 'Hoy' || props.value === null) {
-                    return <g key={`high-null-${props.index}`} />;
-                  }
-                  const isSelected = (props.payload.label === '+6M' && forecastHorizon === '6M') || (props.payload.label === '+12M' && forecastHorizon === '12M');
-                  return (
-                    <circle 
-                      cx={props.cx} 
-                      cy={props.cy} 
-                      r={isSelected ? 5.5 : 4} 
-                      fill="#10B981" 
-                      stroke="#FFFFFF" 
-                      strokeWidth={isSelected ? 2.5 : 1.5} 
-                      className="cursor-pointer transition-all"
-                      key={`high-dot-${props.index}`} 
-                    />
-                  );
-                }) as any} 
-              />
-              <Line 
-                type="monotone" 
-                dataKey="target_mean" 
-                name="target_mean" 
-                stroke="#0052FF" 
-                strokeWidth={2} 
-                strokeDasharray="4 4" 
-                dot={((props: any) => {
-                  if (props.payload.label === 'Hoy' || props.value === null) {
-                    return <g key={`mean-null-${props.index}`} />;
-                  }
-                  const isSelected = (props.payload.label === '+6M' && forecastHorizon === '6M') || (props.payload.label === '+12M' && forecastHorizon === '12M');
-                  return (
-                    <circle 
-                      cx={props.cx} 
-                      cy={props.cy} 
-                      r={isSelected ? 5.5 : 4} 
-                      fill="#0052FF" 
-                      stroke="#FFFFFF" 
-                      strokeWidth={isSelected ? 2.5 : 1.5} 
-                      className="cursor-pointer transition-all"
-                      key={`mean-dot-${props.index}`} 
-                    />
-                  );
-                }) as any} 
-              />
-              <Line 
-                type="monotone" 
-                dataKey="target_low" 
-                name="target_low" 
-                stroke="#EF4444" 
-                strokeWidth={2} 
-                strokeDasharray="4 4" 
-                dot={((props: any) => {
-                  if (props.payload.label === 'Hoy' || props.value === null) {
-                    return <g key={`low-null-${props.index}`} />;
-                  }
-                  const isSelected = (props.payload.label === '+6M' && forecastHorizon === '6M') || (props.payload.label === '+12M' && forecastHorizon === '12M');
-                  return (
-                    <circle 
-                      cx={props.cx} 
-                      cy={props.cy} 
-                      r={isSelected ? 5.5 : 4} 
-                      fill="#EF4444" 
-                      stroke="#FFFFFF" 
-                      strokeWidth={isSelected ? 2.5 : 1.5} 
-                      className="cursor-pointer transition-all"
-                      key={`low-dot-${props.index}`} 
-                    />
-                  );
-                }) as any} 
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
       </div>
+
+      {/* ── NUEVO MÓDULO: FUNDAMENTAL CHART (ESTILO STOCK ANALYSIS - DESKTOP ONLY) ── */}
+      <FundamentalChartSection ticker={cleanTicker} availableTickers={availableTickers} />
 
       {/* ── 5. GRILLA INSTITUCIONAL: PANEL FUNDAMENTAL Y PANEL TÉCNICO ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -138,7 +138,7 @@ export const App: React.FC = () => {
     <ErrorBoundary>
       <PinGate>
         <ErrorBoundary>
-          <div className="min-h-screen bg-[#E6E9EF] text-[#0F172A] flex flex-col font-sans">
+          <div className="min-h-screen bg-[#E6E9EF] text-[#0F172A] flex flex-col font-sans overflow-x-hidden">
             {/* Toast Notification */}
             {notification && (
               <div
@@ -162,7 +162,7 @@ export const App: React.FC = () => {
             />
 
             {/* Contenido Principal por Pestañas */}
-            <main className="flex-1 max-w-[1600px] w-full mx-auto p-4 sm:p-6 pb-24 md:pb-12">
+            <main className="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-24 md:pb-12 overflow-x-hidden">
               {activeTab === 'portfolio' && (
                 <PortfolioTab
                   data={portfolio}

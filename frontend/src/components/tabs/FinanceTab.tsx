@@ -5,15 +5,12 @@ import {
   Wallet,
   TrendingUp,
   TrendingDown,
-  DollarSign,
   PiggyBank,
   Plus,
   Trash2,
   RefreshCw,
   X,
-  CheckCircle2,
   Calendar,
-  Tag,
   CreditCard,
   Search,
   Filter,
@@ -21,7 +18,12 @@ import {
   BarChart3,
   ArrowUpRight,
   ArrowDownRight,
-  Percent
+  Percent,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Layers,
+  Sparkles,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -30,114 +32,122 @@ import {
   XAxis,
   YAxis,
   Tooltip,
-  Legend,
   CartesianGrid,
-  Cell
+  Legend,
 } from 'recharts';
 import {
   fetchFinanceSummary,
   fetchFinanceTransactions,
+  fetchFinanceInstallments,
   addFinanceTransaction,
-  deleteFinanceTransaction
+  deleteFinanceTransaction,
 } from '../../services/api';
 import { formatMoney, formatPct } from '../../utils/formatters';
 import { LoadingSpinner } from '../common/LoadingSpinner';
+import { FinanceInstallmentPlan } from '../../types';
 
-const PRESET_CATEGORIES = [
+const CATEGORIES = [
   'Sueldo',
-  'Honorarios',
-  'Alquiler',
-  'Supermercado',
-  'Servicios',
-  'Inversiones',
-  'Ocio',
   'Transporte',
-  'Salud',
+  'Comida',
+  'Salidas',
   'Educación',
-  'Tecnología',
-  'Otros'
-];
+  'Ocio',
+  'Salud',
+] as const;
 
-const PRESET_ACCOUNTS = [
+const PAYMENT_METHODS = [
   'Efectivo',
-  'Banco Galicia',
-  'IEB',
-  'Santander',
-  'Mercado Pago',
-  'Binance',
-  'Wise',
-  'Otros'
-];
+  'Transferencia',
+  'Tarjeta de Crédito Santander',
+  'Tarjeta de Crédito Mercado Pago',
+] as const;
 
 const CATEGORY_COLORS: Record<string, string> = {
   Sueldo: '#10B981',
-  Honorarios: '#059669',
-  Inversiones: '#0052FF',
-  Alquiler: '#EF4444',
-  Supermercado: '#F59E0B',
-  Servicios: '#8B5CF6',
-  Ocio: '#EC4899',
   Transporte: '#3B82F6',
-  Salud: '#14B8A6',
+  Comida: '#F59E0B',
+  Salidas: '#EC4899',
   Educación: '#6366F1',
-  Tecnología: '#06B6D4',
-  Otros: '#64748B'
+  Ocio: '#8B5CF6',
+  Salud: '#14B8A6',
 };
+
+const MONTH_NAMES_SHORT = [
+  'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+  'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+];
 
 export const FinanceTab: React.FC = () => {
   const queryClient = useQueryClient();
 
-  // Estados locales
-  const [currency, setCurrency] = useState<'USD' | 'ARS'>('USD');
+  const currentYear = new Date().getFullYear();
+  const currentMonthNum = new Date().getMonth() + 1;
+
+  // Estados locales (100% en ARS)
+  const [selectedMonth, setSelectedMonth] = useState<number>(currentMonthNum);
   const [filterType, setFilterType] = useState<'ALL' | 'income' | 'expense'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [showCuotasSection, setShowCuotasSection] = useState(true);
 
-  // Formulario nuevo movimiento
+  // Formulario de nuevo movimiento
   const [formData, setFormData] = useState({
     type: 'expense' as 'income' | 'expense',
     amount: '',
-    category: 'Supermercado',
-    customCategory: '',
-    account: 'Banco Galicia',
-    customAccount: '',
+    category: 'Comida' as string,
+    account: 'Transferencia' as string,
     date: new Date().toISOString().split('T')[0],
-    description: ''
+    description: '',
+    isInstallment: false,
+    totalInstallments: 3,
   });
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Queries
+  // 1. Resumen financiero mensual (KPIs, desglose de categorías y evolución anual)
   const {
     data: summary,
     isLoading: isLoadingSummary,
     isRefetching: isRefetchingSummary,
-    refetch: refetchSummary
+    refetch: refetchSummary,
   } = useQuery({
-    queryKey: ['financeSummary', currency],
-    queryFn: () => fetchFinanceSummary(currency),
-    staleTime: 30000
+    queryKey: ['financeSummary', 'ARS', currentYear, selectedMonth],
+    queryFn: () => fetchFinanceSummary('ARS', currentYear, selectedMonth),
+    staleTime: 30000,
   });
 
+  // 2. Transacciones del mes seleccionado
   const {
     data: transactions = [],
     isLoading: isLoadingTx,
-    refetch: refetchTx
+    refetch: refetchTx,
   } = useQuery({
-    queryKey: ['financeTransactions', currency],
-    queryFn: () => fetchFinanceTransactions(currency),
-    staleTime: 30000
+    queryKey: ['financeTransactions', 'ARS', currentYear, selectedMonth],
+    queryFn: () => fetchFinanceTransactions('ARS', currentYear, selectedMonth),
+    staleTime: 30000,
+  });
+
+  // 3. Planes de cuotas activos
+  const {
+    data: installmentPlans = [],
+    refetch: refetchInstallments,
+  } = useQuery<FinanceInstallmentPlan[]>({
+    queryKey: ['financeInstallments', 'ARS'],
+    queryFn: () => fetchFinanceInstallments('ARS'),
+    staleTime: 30000,
   });
 
   const handleRefresh = () => {
     refetchSummary();
     refetchTx();
+    refetchInstallments();
   };
 
-  // Filtrado de transacciones
+  // Filtrado interactivo de transacciones por buscador y tipo
   const filteredTransactions = useMemo(() => {
-    return transactions.filter(t => {
+    return transactions.filter((t) => {
       const matchType = filterType === 'ALL' || t.type === filterType;
       const term = searchTerm.toLowerCase();
       const matchSearch =
@@ -149,52 +159,45 @@ export const FinanceTab: React.FC = () => {
     });
   }, [transactions, filterType, searchTerm]);
 
-  // Manejo de guardado
+  // Manejo de guardado en el Modal
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
-    const amt = parseFloat(formData.amount.replace(',', '.'));
+    const amt = parseFloat(formData.amount.replace(/\./g, '').replace(',', '.'));
     if (isNaN(amt) || amt <= 0) {
       setFormError('Ingresa un monto válido mayor a 0');
       return;
     }
-
-    const cat =
-      formData.category === 'Otros' && formData.customCategory.trim()
-        ? formData.customCategory.trim()
-        : formData.category;
-
-    const acc =
-      formData.account === 'Otros' && formData.customAccount.trim()
-        ? formData.customAccount.trim()
-        : formData.account;
 
     setIsSubmitting(true);
     try {
       await addFinanceTransaction({
         date: formData.date || new Date().toISOString().split('T')[0],
         type: formData.type,
-        category: cat,
+        category: formData.category,
         description: formData.description.trim(),
         amount: amt,
-        currency,
-        account: acc
+        currency: 'ARS',
+        account: formData.account,
+        is_installment: formData.type === 'expense' && formData.isInstallment,
+        total_installments: formData.type === 'expense' && formData.isInstallment ? formData.totalInstallments : 1,
       });
 
-      queryClient.invalidateQueries({ queryKey: ['financeSummary', currency] });
-      queryClient.invalidateQueries({ queryKey: ['financeTransactions', currency] });
+      queryClient.invalidateQueries({ queryKey: ['financeSummary'] });
+      queryClient.invalidateQueries({ queryKey: ['financeTransactions'] });
+      queryClient.invalidateQueries({ queryKey: ['financeInstallments'] });
 
       // Reset form & close
       setFormData({
         type: 'expense',
         amount: '',
-        category: 'Supermercado',
-        customCategory: '',
-        account: 'Banco Galicia',
-        customAccount: '',
+        category: 'Comida',
+        account: 'Transferencia',
         date: new Date().toISOString().split('T')[0],
-        description: ''
+        description: '',
+        isInstallment: false,
+        totalInstallments: 3,
       });
       setIsModalOpen(false);
     } catch (err: any) {
@@ -210,8 +213,9 @@ export const FinanceTab: React.FC = () => {
     setDeletingId(id);
     try {
       await deleteFinanceTransaction(id);
-      queryClient.invalidateQueries({ queryKey: ['financeSummary', currency] });
-      queryClient.invalidateQueries({ queryKey: ['financeTransactions', currency] });
+      queryClient.invalidateQueries({ queryKey: ['financeSummary'] });
+      queryClient.invalidateQueries({ queryKey: ['financeTransactions'] });
+      queryClient.invalidateQueries({ queryKey: ['financeInstallments'] });
     } catch (err: any) {
       alert(`Error al eliminar: ${err.message}`);
     } finally {
@@ -226,372 +230,468 @@ export const FinanceTab: React.FC = () => {
   const categories = summary?.categories ?? [];
   const monthlyHistory = summary?.monthly_history ?? [];
 
+  // Conversión automática a USD para Ahorro Neto usando CCL
+  const cclRate = summary?.ccl_rate && summary.ccl_rate > 0 ? summary.ccl_rate : 1615.0;
+  const netSavingsUsd = netSavings / cclRate;
+
+  // Formato de fecha para mostrar como dd/mm/aaaa
+  const formatDateDisplay = (isoDate: string) => {
+    if (!isoDate || isoDate.length < 10) return isoDate;
+    const parts = isoDate.slice(0, 10).split('-');
+    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    return isoDate;
+  };
+
   return (
-    <div className="space-y-6 pb-20">
-      {/* ── Encabezado & Controles ────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 p-4 sm:p-5 rounded-2xl shadow-xl backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded-xl text-blue-400">
-            <Wallet className="w-6 h-6" />
+    <div className="space-y-6 pb-20 font-sans text-[#0F172A]">
+      {/* ── 1. BANNER SUPERIOR BLANCO MATE LIMPIO ─────────────────────────── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-2xl bg-[#0052FF]/10 text-[#0052FF] border border-[#0052FF]/20 shadow-sm shrink-0">
+            <Wallet className="h-5 w-5 sm:h-6 sm:w-6" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">Finanzas Personales</h1>
-              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                100% Manual & Privado
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 mt-0.5">Control de flujo de caja, ingresos, egresos y tasa de ahorro.</p>
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#0F172A]">
+              Finanzas Personales
+            </h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-end sm:self-center">
-          {/* Selector de Moneda */}
-          <div className="inline-flex p-1 bg-slate-950 border border-slate-800 rounded-xl">
-            <button
-              onClick={() => setCurrency('USD')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                currency === 'USD'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+        {/* Controles: Selector de Mes ene-2026, Refresco y + Nuevo Movimiento */}
+        <div className="flex items-center gap-2 sm:gap-3 flex-wrap self-end sm:self-center">
+          {/* Selector de Mes Formato ene-2026 */}
+          <div className="relative">
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(Number(e.target.value))}
+              className="h-10 appearance-none rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] pl-3.5 pr-8 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:outline-none transition-all cursor-pointer shadow-sm"
             >
-              USD
-            </button>
-            <button
-              onClick={() => setCurrency('ARS')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                currency === 'ARS'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              ARS
-            </button>
+              {MONTH_NAMES_SHORT.map((mName, idx) => {
+                const mNum = idx + 1;
+                return (
+                  <option key={mNum} value={mNum}>
+                    {`${mName}-${currentYear}`}
+                  </option>
+                );
+              })}
+            </select>
+            <ChevronDown className="absolute right-2.5 top-3 h-4 w-4 text-[#64748B] pointer-events-none" />
           </div>
 
           {/* Botón Refresco */}
           <button
             onClick={handleRefresh}
             title="Refrescar métricas"
-            className="p-2 bg-slate-800/80 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700/60 transition-all"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] text-[#64748B] hover:text-[#0F172A] transition-all shadow-sm"
           >
-            <RefreshCw className={`w-4 h-4 ${isRefetchingSummary ? 'animate-spin text-blue-400' : ''}`} />
+            <RefreshCw className={`h-4 w-4 ${isRefetchingSummary ? 'animate-spin text-[#0052FF]' : ''}`} />
           </button>
 
-          {/* Botón Nuevo Movimiento */}
+          {/* Botón + Nuevo Movimiento */}
           <button
             onClick={() => setIsModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-lg shadow-blue-600/20 transition-all cursor-pointer"
+            className="flex h-10 items-center gap-1.5 rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-4 text-xs font-black text-white shadow-md transition-all active:scale-95"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="h-4 w-4" />
             <span>Nuevo Movimiento</span>
           </button>
         </div>
       </div>
 
-      {/* ── 4 KPI Cards ─────────────────────────────────────────────────── */}
+      {/* ── 2. 4 TARJETAS KPIS BLANCO MATE (100% EN ARS) ─────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Ingresos */}
-        <div className="bg-slate-900/80 border border-emerald-500/20 p-4 rounded-xl shadow-sm relative overflow-hidden">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider">Ingresos Totales</span>
-            <div className="p-1.5 bg-emerald-500/10 rounded-lg text-emerald-400">
-              <TrendingUp className="w-4 h-4" />
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">INGRESOS</span>
+            <div className="p-1.5 bg-[#ECFDF5] text-[#059669] rounded-lg">
+              <TrendingUp className="h-4 w-4" />
             </div>
           </div>
-          <div className="mt-2">
-            <div className="text-lg sm:text-2xl font-bold text-white tracking-tight">
-              {formatMoney(totalIncome, false, currency, currency)}
-            </div>
-            <p className="text-[11px] text-emerald-400/80 mt-0.5 flex items-center gap-1 font-medium">
-              <ArrowUpRight className="w-3 h-3" /> Entradas registradas
-            </p>
+          <div className="mt-3 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+            {formatMoney(totalIncome, false, 'ARS', 'ARS')}
+          </div>
+          <div className="mt-2 text-xs font-semibold text-[#059669] flex items-center gap-1">
+            <ArrowUpRight className="h-3.5 w-3.5" />
+            <span>Entradas registradas</span>
           </div>
         </div>
 
         {/* Card 2: Gastos */}
-        <div className="bg-slate-900/80 border border-rose-500/20 p-4 rounded-xl shadow-sm relative overflow-hidden">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-rose-400 uppercase tracking-wider">Gastos Totales</span>
-            <div className="p-1.5 bg-rose-500/10 rounded-lg text-rose-400">
-              <TrendingDown className="w-4 h-4" />
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">GASTOS</span>
+            <div className="p-1.5 bg-[#FFF1F2] text-[#E11D48] rounded-lg">
+              <TrendingDown className="h-4 w-4" />
             </div>
           </div>
-          <div className="mt-2">
-            <div className="text-lg sm:text-2xl font-bold text-white tracking-tight">
-              {formatMoney(totalExpense, false, currency, currency)}
-            </div>
-            <p className="text-[11px] text-rose-400/80 mt-0.5 flex items-center gap-1 font-medium">
-              <ArrowDownRight className="w-3 h-3" /> Salidas registradas
-            </p>
+          <div className="mt-3 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+            {formatMoney(totalExpense, false, 'ARS', 'ARS')}
+          </div>
+          <div className="mt-2 text-xs font-semibold text-[#E11D48] flex items-center gap-1">
+            <ArrowDownRight className="h-3.5 w-3.5" />
+            <span>Salidas registradas</span>
           </div>
         </div>
 
-        {/* Card 3: Ahorro Neto */}
-        <div className="bg-slate-900/80 border border-blue-500/20 p-4 rounded-xl shadow-sm relative overflow-hidden">
+        {/* Card 3: Ahorro Neto (ARS + Conversión USD + Leyenda Disponible para Inversión) */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-blue-400 uppercase tracking-wider">Ahorro Neto</span>
-            <div className="p-1.5 bg-blue-500/10 rounded-lg text-blue-400">
-              <PiggyBank className="w-4 h-4" />
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">AHORRO NETO</span>
+            <div className="p-1.5 bg-[#EFF6FF] text-[#0052FF] rounded-lg">
+              <PiggyBank className="h-4 w-4" />
             </div>
           </div>
-          <div className="mt-2">
-            <div
-              className={`text-lg sm:text-2xl font-bold tracking-tight ${
-                netSavings >= 0 ? 'text-emerald-400' : 'text-rose-400'
-              }`}
-            >
-              {formatMoney(netSavings, true, currency, currency)}
-            </div>
-            <p className="text-[11px] text-slate-400 mt-0.5">Ingresos menos Gastos</p>
+          <div className={`mt-3 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight tabular-nums ${
+            netSavings >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+          }`}>
+            {formatMoney(netSavings, true, 'ARS', 'ARS')}
+          </div>
+          <div className="mt-2 text-[11px] font-bold text-[#64748B] tabular-nums truncate">
+            ≈ USD {netSavingsUsd.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • <span className="text-[#0052FF] font-extrabold">Disponible para Inversión</span>
           </div>
         </div>
 
         {/* Card 4: Tasa de Ahorro */}
-        <div className="bg-slate-900/80 border border-purple-500/20 p-4 rounded-xl shadow-sm relative overflow-hidden">
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-purple-400 uppercase tracking-wider">Tasa de Ahorro</span>
-            <div className="p-1.5 bg-purple-500/10 rounded-lg text-purple-400">
-              <Percent className="w-4 h-4" />
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">TASA DE AHORRO</span>
+            <div className="p-1.5 bg-[#FAF5FF] text-[#8B5CF6] rounded-lg">
+              <Percent className="h-4 w-4" />
             </div>
           </div>
-          <div className="mt-2">
+          <div className="mt-3 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
+            {formatPct(savingsRate, false, 1)}
+          </div>
+          <div className="mt-2.5 w-full bg-[#E2E8F0] rounded-full h-2 overflow-hidden">
             <div
-              className={`text-lg sm:text-2xl font-bold tracking-tight ${
-                savingsRate >= 20 ? 'text-purple-300' : savingsRate > 0 ? 'text-blue-300' : 'text-rose-400'
+              className={`h-full transition-all duration-500 rounded-full ${
+                savingsRate >= 30
+                  ? 'bg-[#10B981]'
+                  : savingsRate >= 15
+                  ? 'bg-[#0052FF]'
+                  : 'bg-[#F59E0B]'
               }`}
-            >
-              {formatPct(savingsRate, false, 1)}
-            </div>
-            <div className="w-full bg-slate-800 rounded-full h-1.5 mt-1.5 overflow-hidden">
-              <div
-                className={`h-full transition-all duration-500 ${
-                  savingsRate >= 30
-                    ? 'bg-emerald-500'
-                    : savingsRate >= 15
-                    ? 'bg-blue-500'
-                    : 'bg-purple-500'
-                }`}
-                style={{ width: `${Math.min(Math.max(savingsRate, 0), 100)}%` }}
-              />
-            </div>
+              style={{ width: `${Math.min(Math.max(savingsRate, 0), 100)}%` }}
+            />
           </div>
         </div>
       </div>
 
-      {/* ── Gráficos Comparativos ────────────────────────────────────────── */}
+      {/* ── 3. GRÁFICOS: EVOLUCIÓN MENSUAL AÑO COMPLETO & DESGLOSE CATEGORÍAS ── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Gráfico 1: Evolución Ingresos vs Gastos */}
-        <div className="lg:col-span-2 bg-slate-900/90 border border-slate-800 p-4 sm:p-5 rounded-2xl shadow-xl flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-4">
+        {/* Gráfico 1: Evolución Mensual (Año Completo con Año en Globo Derecho) */}
+        <div className="lg:col-span-2 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-3">
             <div className="flex items-center gap-2">
-              <BarChart3 className="w-5 h-5 text-blue-400" />
-              <h2 className="text-sm sm:text-base font-bold text-white">Evolución Mensual (Ingresos vs Gastos)</h2>
+              <BarChart3 className="h-4 w-4 text-[#0052FF]" />
+              <h2 className="text-sm font-extrabold text-[#0F172A]">Evolución Mensual</h2>
             </div>
-            <span className="text-xs text-slate-400">Últimos meses</span>
+            {/* Globo con el Año Únicamente */}
+            <span className="rounded-xl bg-[#EDEFF4] border border-[#CBD5E1] px-3 py-1 text-xs font-black text-[#0F172A] tabular-nums shadow-sm">
+              {summary?.year || currentYear}
+            </span>
           </div>
 
-          <div className="h-64 sm:h-72 w-full">
+          <div className="h-64 sm:h-72 w-full pt-1">
             {monthlyHistory.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-xs text-slate-500">
-                Sin movimientos históricos suficientes para graficar
+              <div className="h-full flex items-center justify-center text-xs text-[#64748B]">
+                Sin registros históricos para el año
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={monthlyHistory} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.4} />
-                  <XAxis dataKey="month" stroke="#94A3B8" fontSize={11} tickLine={false} />
+                <BarChart data={monthlyHistory} margin={{ top: 10, right: 12, left: 0, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey="month_name"
+                    stroke="#94A3B8"
+                    tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }}
+                    tickLine={false}
+                    axisLine={{ stroke: '#D8DEE6' }}
+                  />
                   <YAxis
                     stroke="#94A3B8"
-                    fontSize={11}
+                    tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }}
+                    tickFormatter={(v) => {
+                      if (v >= 1e6) return `$${(v / 1e6).toFixed(1)}M`;
+                      if (v >= 1e3) return `$${(v / 1e3).toFixed(0)}k`;
+                      return `$${v}`;
+                    }}
                     tickLine={false}
-                    tickFormatter={val => (val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val)}
+                    axisLine={false}
+                    orientation="right"
+                    width={56}
                   />
                   <Tooltip
-                    contentStyle={{ backgroundColor: '#0F172A', borderColor: '#334155', borderRadius: '12px' }}
-                    labelStyle={{ color: '#F8FAFC', fontWeight: 'bold', marginBottom: '4px' }}
-                    formatter={(val: number) => [formatMoney(val, false, currency, currency), '']}
+                    contentStyle={{
+                      backgroundColor: '#F7F8FA',
+                      borderColor: '#D8DEE6',
+                      borderRadius: '16px',
+                      color: '#0F172A',
+                      fontSize: '11px',
+                      fontVariantNumeric: 'tabular-nums',
+                      boxShadow: '0 4px 20px -4px rgba(15,23,42,0.1)',
+                    }}
+                    formatter={(val: any, name: string) => [
+                      formatMoney(Number(val), false, 'ARS', 'ARS'),
+                      name === 'income' ? 'Ingresos' : 'Gastos',
+                    ]}
                   />
                   <Legend
-                    wrapperStyle={{ paddingTop: '8px', fontSize: '12px' }}
-                    formatter={val => (val === 'income' ? 'Ingresos' : 'Gastos')}
+                    verticalAlign="top"
+                    align="right"
+                    wrapperStyle={{ fontSize: '11px', fontWeight: 700, paddingBottom: '6px' }}
+                    formatter={(v) => (v === 'income' ? 'Ingresos' : 'Gastos')}
                   />
-                  <Bar dataKey="income" name="income" fill="#10B981" radius={[4, 4, 0, 0]} maxBarSize={40} />
-                  <Bar dataKey="expense" name="expense" fill="#EF4444" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                  {/* Ingresos: Verde #10B981, Gastos: Rojo #EF4444 */}
+                  <Bar dataKey="income" name="income" fill="#10B981" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                  <Bar dataKey="expense" name="expense" fill="#EF4444" radius={[4, 4, 0, 0]} maxBarSize={32} />
                 </BarChart>
               </ResponsiveContainer>
             )}
           </div>
         </div>
 
-        {/* Gráfico 2: Desglose por Categoría */}
-        <div className="bg-slate-900/90 border border-slate-800 p-4 sm:p-5 rounded-2xl shadow-xl flex flex-col">
-          <div className="flex items-center justify-between mb-3">
+        {/* Gráfico 2: Desglose por Categoría del Mes Seleccionado */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
+          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-3">
             <div className="flex items-center gap-2">
-              <PieChartIcon className="w-5 h-5 text-purple-400" />
-              <h2 className="text-sm sm:text-base font-bold text-white">Desglose de Gastos</h2>
+              <PieChartIcon className="h-4 w-4 text-[#0052FF]" />
+              <h2 className="text-sm font-extrabold text-[#0F172A]">Gastos por Categoría</h2>
             </div>
-            <span className="text-xs text-slate-400">Por categoría</span>
+            <span className="text-[11px] font-bold text-[#64748B]">
+              {MONTH_NAMES_SHORT[selectedMonth - 1]}-{currentYear}
+            </span>
           </div>
 
-          {categories.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-xs text-slate-500 py-10">
-              No hay egresos registrados en este período
-            </div>
-          ) : (
-            <div className="space-y-2.5 overflow-y-auto max-h-64 sm:max-h-72 pr-1">
-              {categories.map((cat, idx) => {
-                const color = CATEGORY_COLORS[cat.category] || '#64748B';
+          <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+            {categories.length === 0 ? (
+              <div className="h-48 flex items-center justify-center text-xs text-[#64748B]">
+                No hay gastos registrados en este mes
+              </div>
+            ) : (
+              categories.map((c) => {
+                const color = CATEGORY_COLORS[c.category] || '#64748B';
                 return (
-                  <div key={idx} className="bg-slate-950/60 border border-slate-800/80 p-2.5 rounded-xl">
-                    <div className="flex items-center justify-between text-xs font-semibold mb-1">
-                      <span className="text-slate-200 flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: color }} />
-                        {cat.category}
-                      </span>
-                      <span className="text-white">{formatMoney(cat.amount, false, currency, currency)}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-300"
-                          style={{ width: `${cat.percentage}%`, backgroundColor: color }}
-                        />
+                  <div key={c.category} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
+                        <span className="font-extrabold text-[#0F172A]">{c.category}</span>
                       </div>
-                      <span className="text-[10px] text-slate-400 font-medium w-8 text-right">
-                        {cat.percentage}%
-                      </span>
+                      <div className="flex items-center gap-2 tabular-nums">
+                        <span className="font-bold text-[#64748B]">{formatMoney(c.amount, false, 'ARS', 'ARS')}</span>
+                        <span className="font-black text-[#0F172A] w-10 text-right">{c.percentage.toFixed(0)}%</span>
+                      </div>
+                    </div>
+                    <div className="w-full bg-[#E2E8F0] rounded-full h-1.5 overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${Math.min(c.percentage, 100)}%`, backgroundColor: color }}
+                      />
                     </div>
                   </div>
                 );
-              })}
-            </div>
-          )}
+              })
+            )}
+          </div>
         </div>
       </div>
 
-      {/* ── Tabla de Movimientos ─────────────────────────────────────────── */}
-      <div className="bg-slate-900/90 border border-slate-800 p-4 sm:p-5 rounded-2xl shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+      {/* ── 4. SECCIÓN CUOTAS: PLANES DE CUOTAS ACTIVOS Y PROYECCIÓN ──────── */}
+      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+        <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-[#0052FF]" />
+            <h2 className="text-sm font-extrabold text-[#0F172A]">Planes de Cuotas Activos</h2>
+            <span className="rounded-lg bg-[#EDEFF4] px-2 py-0.5 text-[10px] font-black text-[#0052FF]">
+              {installmentPlans.length} activos
+            </span>
+          </div>
+          <button
+            onClick={() => setShowCuotasSection((prev) => !prev)}
+            className="text-xs font-bold text-[#64748B] hover:text-[#0F172A] flex items-center gap-1 transition-colors"
+          >
+            <span>{showCuotasSection ? 'Ocultar' : 'Ver detalle'}</span>
+            {showCuotasSection ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+        </div>
+
+        {showCuotasSection && (
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-white">Movimientos Recientes</h2>
-            <p className="text-xs text-slate-400">{filteredTransactions.length} registros en {currency}</p>
+            {installmentPlans.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[#64748B] font-semibold">
+                No tienes compras en cuotas pendientes registradas.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {installmentPlans.map((plan) => {
+                  const progressPct = plan.total_installments > 0
+                    ? Math.round((plan.paid_installments / plan.total_installments) * 100)
+                    : 100;
+                  return (
+                    <div
+                      key={plan.installment_group_id}
+                      className="rounded-xl border border-[#D8DEE6] bg-white p-3.5 space-y-2.5 shadow-sm hover:border-[#0052FF]/40 transition-all flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <h4 className="text-xs font-black text-[#0F172A] line-clamp-1">{plan.description}</h4>
+                          <span className="rounded-md bg-[#EDEFF4] px-2 py-0.5 text-[10px] font-extrabold text-[#0052FF] whitespace-nowrap">
+                            {plan.category}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-semibold text-[#64748B] mt-0.5 truncate">{plan.account}</p>
+                      </div>
+
+                      {/* Progreso de cuotas */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-extrabold">
+                          <span className="text-[#64748B]">
+                            {plan.paid_installments} de {plan.total_installments} cuotas pagadas
+                          </span>
+                          <span className="text-[#0052FF]">{progressPct}%</span>
+                        </div>
+                        <div className="w-full bg-[#E2E8F0] rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className="bg-[#0052FF] h-full rounded-full transition-all"
+                            style={{ width: `${Math.min(progressPct, 100)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Montos */}
+                      <div className="flex items-center justify-between pt-1 border-t border-[#F1F5F9] text-xs tabular-nums">
+                        <div>
+                          <span className="text-[10px] text-[#64748B] font-bold block">Valor cuota:</span>
+                          <span className="font-extrabold text-[#0F172A]">
+                            {formatMoney(plan.amount_per_installment, false, 'ARS', 'ARS')}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] text-[#64748B] font-bold block">Saldo pendiente:</span>
+                          <span className="font-extrabold text-[#E11D48]">
+                            {formatMoney(plan.remaining_balance, false, 'ARS', 'ARS')}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ── 5. LISTADO DE MOVIMIENTOS CON BÚSQUEDA Y FILTROS ─────────────── */}
+      <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-extrabold text-[#0F172A]">
+              Movimientos de {MONTH_NAMES_SHORT[selectedMonth - 1]}-{currentYear}
+            </h2>
+            <span className="rounded-lg bg-[#EDEFF4] px-2 py-0.5 text-xs font-black text-[#64748B] tabular-nums">
+              {filteredTransactions.length}
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Filtros Tipo & Buscador */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Toggle Tipo */}
+            <div className="flex items-center bg-[#EDEFF4] p-0.5 rounded-xl border border-[#D8DEE6] text-xs font-bold">
+              {(['ALL', 'income', 'expense'] as const).map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setFilterType(t)}
+                  className={`px-2.5 py-1 rounded-lg transition-all ${
+                    filterType === t
+                      ? 'bg-white text-[#0052FF] shadow-sm font-black'
+                      : 'text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  {t === 'ALL' ? 'Todos' : t === 'income' ? 'Ingresos' : 'Gastos'}
+                </button>
+              ))}
+            </div>
+
             {/* Buscador */}
             <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#94A3B8]" />
               <input
                 type="text"
                 placeholder="Buscar movimiento..."
                 value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 w-44 sm:w-56"
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="h-8 w-44 rounded-xl border border-[#D8DEE6] bg-white pl-8 pr-3 text-xs font-bold text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:outline-none transition-all"
               />
-            </div>
-
-            {/* Filtro de Tipo */}
-            <div className="inline-flex p-1 bg-slate-950 border border-slate-800 rounded-xl text-xs font-medium">
-              <button
-                onClick={() => setFilterType('ALL')}
-                className={`px-2.5 py-1 rounded-lg transition-all ${
-                  filterType === 'ALL' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Todos
-              </button>
-              <button
-                onClick={() => setFilterType('income')}
-                className={`px-2.5 py-1 rounded-lg transition-all ${
-                  filterType === 'income' ? 'bg-emerald-600/30 text-emerald-400 font-semibold' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Ingresos
-              </button>
-              <button
-                onClick={() => setFilterType('expense')}
-                className={`px-2.5 py-1 rounded-lg transition-all ${
-                  filterType === 'expense' ? 'bg-rose-600/30 text-rose-400 font-semibold' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Gastos
-              </button>
             </div>
           </div>
         </div>
 
-        {/* Listado / Tabla */}
-        {isLoadingTx ? (
-          <div className="py-12 flex flex-col items-center justify-center">
-            <LoadingSpinner className="h-16" />
-            <p className="text-xs text-slate-400 mt-2">Cargando movimientos financieros...</p>
-          </div>
-        ) : filteredTransactions.length === 0 ? (
-          <div className="py-12 text-center text-slate-500 text-xs">
-            No se encontraron movimientos registrados con los filtros seleccionados.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
+        {/* Tabla Responsiva */}
+        <div className="overflow-x-auto">
+          {filteredTransactions.length === 0 ? (
+            <div className="py-10 text-center text-xs text-[#64748B] font-semibold">
+              No hay movimientos que coincidan con la búsqueda en este mes.
+            </div>
+          ) : (
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider">
-                  <th className="pb-3 px-3">Fecha</th>
-                  <th className="pb-3 px-3">Tipo</th>
-                  <th className="pb-3 px-3">Categoría</th>
-                  <th className="pb-3 px-3">Descripción</th>
-                  <th className="pb-3 px-3">Cuenta</th>
-                  <th className="pb-3 px-3 text-right">Monto</th>
-                  <th className="pb-3 px-3 text-center">Acción</th>
+                <tr className="border-b border-[#D8DEE6] text-[11px] font-black uppercase tracking-wider text-[#64748B]">
+                  <th className="py-2.5 px-3">Fecha</th>
+                  <th className="py-2.5 px-3">Categoría</th>
+                  <th className="py-2.5 px-3">Descripción</th>
+                  <th className="py-2.5 px-3">Medio de Pago</th>
+                  <th className="py-2.5 px-3 text-right">Monto (ARS)</th>
+                  <th className="py-2.5 px-2 text-center w-10"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {filteredTransactions.map(tx => {
-                  const isIncome = tx.type === 'income';
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {filteredTransactions.map((tx) => {
+                  const isInc = tx.type === 'income';
                   return (
-                    <tr key={tx.id} className="hover:bg-slate-800/40 transition-colors">
-                      <td className="py-3 px-3 text-slate-300 font-mono">{tx.date}</td>
-                      <td className="py-3 px-3">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-md font-semibold text-[10px] ${
-                            isIncome
-                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                              : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
-                          }`}
-                        >
-                          {isIncome ? 'Ingreso' : 'Gasto'}
-                        </span>
+                    <tr key={tx.id} className="hover:bg-white/80 transition-colors">
+                      <td className="py-3 px-3 font-bold text-[#64748B] tabular-nums whitespace-nowrap">
+                        {formatDateDisplay(tx.date)}
                       </td>
-                      <td className="py-3 px-3 font-medium text-slate-200">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span
-                            className="w-2 h-2 rounded-full"
-                            style={{ backgroundColor: CATEGORY_COLORS[tx.category] || '#64748B' }}
-                          />
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className="px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold"
+                          style={{
+                            backgroundColor: `${CATEGORY_COLORS[tx.category] || '#64748B'}15`,
+                            color: CATEGORY_COLORS[tx.category] || '#0F172A',
+                          }}
+                        >
                           {tx.category}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-slate-400 max-w-xs truncate" title={tx.description}>
-                        {tx.description || '—'}
+                      <td className="py-3 px-3 font-semibold text-[#0F172A]">
+                        <div className="flex items-center gap-1.5">
+                          <span>{tx.description || '—'}</span>
+                          {tx.is_installment && (
+                            <span className="rounded bg-[#EDEFF4] px-1.5 py-0.5 text-[10px] font-black text-[#0052FF]">
+                              Cuota
+                            </span>
+                          )}
+                        </div>
                       </td>
-                      <td className="py-3 px-3 text-slate-400">{tx.account}</td>
-                      <td
-                        className={`py-3 px-3 text-right font-bold font-mono ${
-                          isIncome ? 'text-emerald-400' : 'text-rose-400'
-                        }`}
-                      >
-                        {isIncome ? '+' : '-'}
-                        {formatMoney(tx.amount, false, tx.currency, tx.currency)}
+                      <td className="py-3 px-3 font-medium text-[#64748B] whitespace-nowrap">
+                        {tx.account}
                       </td>
-                      <td className="py-3 px-3 text-center">
+                      <td className={`py-3 px-3 text-right font-black tabular-nums whitespace-nowrap ${
+                        isInc ? 'text-[#059669]' : 'text-[#E11D48]'
+                      }`}>
+                        {formatMoney(tx.amount, isInc, 'ARS', 'ARS')}
+                      </td>
+                      <td className="py-3 px-2 text-center">
                         <button
                           onClick={() => handleDelete(tx.id)}
                           disabled={deletingId === tx.id}
+                          className="text-[#94A3B8] hover:text-[#E11D48] p-1 rounded-lg transition-colors disabled:opacity-50"
                           title="Eliminar movimiento"
-                          className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </td>
                     </tr>
@@ -599,189 +699,182 @@ export const FinanceTab: React.FC = () => {
                 })}
               </tbody>
             </table>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {/* ── Modal Nuevo Movimiento ───────────────────────────────────────── */}
+      {/* ── 6. MODAL "+ NUEVO MOVIMIENTO" ─────────────────────────────────── */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-lg rounded-2xl p-5 sm:p-6 shadow-2xl relative">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="p-2 bg-blue-500/10 text-blue-400 rounded-xl">
-                  <Plus className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white">Nuevo Movimiento Manual</h3>
-                  <p className="text-xs text-slate-400">Registra un ingreso o gasto en {currency}</p>
-                </div>
-              </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="relative w-full max-w-md rounded-2xl border border-[#D8DEE6] bg-white p-6 shadow-2xl space-y-4">
+            {/* Header sin subtítulo */}
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+              <h3 className="text-base font-black text-[#0F172A]">Nuevo Movimiento</h3>
               <button
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
+                className="text-[#64748B] hover:text-[#0F172A] p-1 rounded-lg transition-colors"
               >
-                <X className="w-5 h-5" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-              {formError && (
-                <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs">
-                  {formError}
-                </div>
-              )}
+            {formError && (
+              <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] p-2.5 text-xs font-bold text-[#E11D48]">
+                {formError}
+              </div>
+            )}
 
-              {/* Tipo: Ingreso / Gasto */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Tipo de Movimiento</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setFormData(p => ({ ...p, type: 'expense' }))}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
-                      formData.type === 'expense'
-                        ? 'bg-rose-600 text-white shadow-md'
-                        : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
-                    }`}
-                  >
-                    <TrendingDown className="w-4 h-4" /> Gasto / Egreso
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormData(p => ({ ...p, type: 'income' }))}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
-                      formData.type === 'income'
-                        ? 'bg-emerald-600 text-white shadow-md'
-                        : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
-                    }`}
-                  >
-                    <TrendingUp className="w-4 h-4" /> Ingreso / Entrada
-                  </button>
-                </div>
+            <form onSubmit={handleSubmit} className="space-y-3.5 text-xs font-bold">
+              {/* Tipo de movimiento: Gasto vs Ingreso */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFormData((p) => ({ ...p, type: 'expense' }))}
+                  className={`py-2 rounded-xl border text-xs font-black transition-all ${
+                    formData.type === 'expense'
+                      ? 'bg-[#E11D48] text-white border-[#E11D48] shadow-sm'
+                      : 'bg-[#EDEFF4] text-[#64748B] border-[#D8DEE6]'
+                  }`}
+                >
+                  Gasto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormData((p) => ({ ...p, type: 'income', isInstallment: false }))}
+                  className={`py-2 rounded-xl border text-xs font-black transition-all ${
+                    formData.type === 'income'
+                      ? 'bg-[#059669] text-white border-[#059669] shadow-sm'
+                      : 'bg-[#EDEFF4] text-[#64748B] border-[#D8DEE6]'
+                  }`}
+                >
+                  Ingreso
+                </button>
               </div>
 
-              {/* Monto y Fecha */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Monto ({currency}) *
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs font-bold">
-                      $
-                    </span>
-                    <input
-                      type="number"
-                      step="any"
-                      required
-                      placeholder="0.00"
-                      value={formData.amount}
-                      onChange={e => setFormData(p => ({ ...p, amount: e.target.value }))}
-                      className="w-full pl-7 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Fecha *</label>
-                  <input
-                    type="date"
-                    required
-                    value={formData.date}
-                    onChange={e => setFormData(p => ({ ...p, date: e.target.value }))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
+              {/* Monto (ARS) */}
+              <div>
+                <label className="text-[11px] font-black uppercase text-[#64748B] block mb-1">
+                  Monto (ARS $)
+                </label>
+                <input
+                  type="text"
+                  placeholder="ej. 45000"
+                  value={formData.amount}
+                  onChange={(e) => setFormData((p) => ({ ...p, amount: e.target.value }))}
+                  required
+                  className="w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-2 text-sm font-black text-[#0F172A] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all tabular-nums"
+                />
               </div>
 
-              {/* Categoría */}
+              {/* Categoría (7 opciones oficiales) */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Categoría</label>
+                <label className="text-[11px] font-black uppercase text-[#64748B] block mb-1">
+                  Categoría
+                </label>
                 <select
                   value={formData.category}
-                  onChange={e => setFormData(p => ({ ...p, category: e.target.value }))}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
+                  onChange={(e) => setFormData((p) => ({ ...p, category: e.target.value }))}
+                  className="w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-2 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all cursor-pointer"
                 >
-                  {PRESET_CATEGORIES.map(cat => (
-                    <option key={cat} value={cat}>
-                      {cat}
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
                     </option>
                   ))}
                 </select>
-                {formData.category === 'Otros' && (
-                  <input
-                    type="text"
-                    placeholder="Especificar categoría..."
-                    value={formData.customCategory}
-                    onChange={e => setFormData(p => ({ ...p, customCategory: e.target.value }))}
-                    className="mt-2 w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
-                  />
-                )}
               </div>
 
-              {/* Cuenta / Medio */}
+              {/* Medio de Pago (4 opciones oficiales) */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Cuenta / Medio</label>
+                <label className="text-[11px] font-black uppercase text-[#64748B] block mb-1">
+                  Medio de pago
+                </label>
                 <select
                   value={formData.account}
-                  onChange={e => setFormData(p => ({ ...p, account: e.target.value }))}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
+                  onChange={(e) => setFormData((p) => ({ ...p, account: e.target.value }))}
+                  className="w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-2 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all cursor-pointer"
                 >
-                  {PRESET_ACCOUNTS.map(acc => (
-                    <option key={acc} value={acc}>
-                      {acc}
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
                     </option>
                   ))}
                 </select>
-                {formData.account === 'Otros' && (
-                  <input
-                    type="text"
-                    placeholder="Especificar cuenta o billetera..."
-                    value={formData.customAccount}
-                    onChange={e => setFormData(p => ({ ...p, customAccount: e.target.value }))}
-                    className="mt-2 w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
-                  />
-                )}
+              </div>
+
+              {/* Fecha (formato dd/mm/aaaa) */}
+              <div>
+                <label className="text-[11px] font-black uppercase text-[#64748B] block mb-1">
+                  Fecha (dd/mm/aaaa)
+                </label>
+                <input
+                  type="date"
+                  value={formData.date}
+                  onChange={(e) => setFormData((p) => ({ ...p, date: e.target.value }))}
+                  required
+                  className="w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-2 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all"
+                />
               </div>
 
               {/* Descripción */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Descripción (opcional)</label>
+                <label className="text-[11px] font-black uppercase text-[#64748B] block mb-1">
+                  Descripción (Opcional)
+                </label>
                 <input
                   type="text"
-                  placeholder="Ej: Pago de tarjeta, Honorarios cliente X..."
+                  placeholder="ej. Almuerzo o Compra"
                   value={formData.description}
-                  onChange={e => setFormData(p => ({ ...p, description: e.target.value }))}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"
+                  onChange={(e) => setFormData((p) => ({ ...p, description: e.target.value }))}
+                  className="w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-2 text-xs font-bold text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all"
                 />
               </div>
 
-              {/* Botones de acción */}
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
+              {/* Toggle de Pago en Cuotas (Solo para Gastos) */}
+              {formData.type === 'expense' && (
+                <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4]/70 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-[#0F172A]">¿Pago en cuotas?</span>
+                    <input
+                      type="checkbox"
+                      checked={formData.isInstallment}
+                      onChange={(e) => setFormData((p) => ({ ...p, isInstallment: e.target.checked }))}
+                      className="h-4 w-4 rounded accent-[#0052FF] cursor-pointer"
+                    />
+                  </div>
+
+                  {formData.isInstallment && (
+                    <div className="space-y-2 pt-1 border-t border-[#D8DEE6]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-[#64748B]">Cantidad de cuotas:</span>
+                        <select
+                          value={formData.totalInstallments}
+                          onChange={(e) => setFormData((p) => ({ ...p, totalInstallments: Number(e.target.value) }))}
+                          className="rounded-lg border border-[#D8DEE6] bg-white px-2.5 py-1 text-xs font-black text-[#0052FF]"
+                        >
+                          {[2, 3, 6, 9, 12, 18, 24].map((n) => (
+                            <option key={n} value={n}>
+                              {n} cuotas
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <p className="text-[10px] text-[#64748B] font-semibold leading-relaxed">
+                        Se generarán automáticamente {formData.totalInstallments} registros mensuales consecutivos y se proyectarán en el gráfico anual.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Botón de Enviar */}
+              <div className="pt-2">
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl transition-all shadow-lg shadow-blue-600/20 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+                  className="w-full rounded-xl bg-[#0052FF] hover:bg-[#0040D0] py-2.5 text-xs font-black text-white shadow-md transition-all active:scale-95 disabled:opacity-50"
                 >
-                  {isSubmitting ? (
-                    <>
-                      <LoadingSpinner size="sm" />
-                      <span>Guardando...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Guardar Movimiento</span>
-                    </>
-                  )}
+                  {isSubmitting ? 'Guardando...' : 'Guardar Movimiento'}
                 </button>
               </div>
             </form>

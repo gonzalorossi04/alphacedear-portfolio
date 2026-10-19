@@ -116,6 +116,21 @@ export async function fetchAsset360(
   return res.json();
 }
 
+export async function fetchFundamentalChart(
+  ticker: string,
+  compare?: string,
+  period = 'annual'
+): Promise<any> {
+  const clean = ticker.trim().toUpperCase();
+  let url = `${API_BASE}/fundamental-chart/${clean}?period=${encodeURIComponent(period)}`;
+  if (compare) {
+    url += `&compare=${encodeURIComponent(compare)}`;
+  }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
 export async function fetchSwing(refresh = false): Promise<SwingResponse> {
   const url = `${API_BASE}/swing${refresh ? '?refresh=true' : ''}`;
   const res = await fetch(url);
@@ -270,6 +285,14 @@ export async function deleteFinanceTransaction(
   const res = await fetch(`${API_BASE}/finance/transactions/${id}`, {
     method: 'DELETE',
   });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function fetchFinanceInstallments(
+  currency: string = 'ARS'
+): Promise<any[]> {
+  const res = await fetch(`${API_BASE}/finance/installments?currency=${encodeURIComponent(currency)}`);
   if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
   return res.json();
 }

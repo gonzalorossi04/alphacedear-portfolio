@@ -42,6 +42,7 @@ except Exception:
 
 # ── Núcleo y Motores Cuantitativos ─────────────────────────────────────────────
 from cedear_catalog import CEDEAR_CATALOG, lookup_cedear, is_valid_cedear
+from fundamental_chart_engine import get_fundamental_chart_data
 from core_backend_init import (
     ASSET_UNIVERSE,
     parse_yahoo_portfolio_csv,
@@ -65,6 +66,7 @@ from database import (
     get_portfolios_meta, update_portfolio_name, seed_portfolio_from_csv,
     get_synced_boletos, get_synced_boletos_count,
     get_finance_summary, get_finance_transactions, add_finance_transaction, delete_finance_transaction,
+    get_finance_installments,
     PortfolioTransaction, SessionLocal,
 )
 from live_market_engine import (
@@ -189,11 +191,13 @@ class PortfolioNameUpdate(BaseModel):
 class FinanceTransactionCreate(BaseModel):
     date: Optional[str] = None
     type: str = "expense"
-    category: str = "General"
+    category: str = "Comida"
     description: Optional[str] = ""
     amount: float
-    currency: Optional[str] = "USD"
+    currency: Optional[str] = "ARS"
     account: Optional[str] = "Efectivo"
+    total_installments: Optional[int] = 1
+    is_installment: Optional[bool] = False
 
 
 # ── Serialización JSON Segura ──────────────────────────────────────────────────
@@ -919,6 +923,22 @@ def search_screener(q: str = Query(..., description="Ticker o nombre de activo")
     return sanitize_for_json({"asset": item})
 
 
+@app.get("/api/fundamental-chart/{ticker}")
+def get_fundamental_chart(
+    ticker: str,
+    compare: Optional[str] = Query(None, description="Tickers separados por coma para comparar"),
+    period: str = Query("annual", description="annual o quarterly")
+):
+    clean_ticker = ticker.upper().strip().replace(".BA", "")
+    if not is_valid_cedear(clean_ticker):
+        raise HTTPException(
+            status_code=400,
+            detail="Activo no disponible en el universo CEDEAR (BYMA). Solo se permite consultar activos con programa de CEDEAR autorizado en Argentina."
+        )
+    data = get_fundamental_chart_data(clean_ticker, compare=compare, period=period)
+    return sanitize_for_json(data)
+
+
 @app.get("/api/asset/{ticker}")
 def get_asset_detail(
     ticker: str,
@@ -1478,19 +1498,31 @@ async def test_bot_notification_endpoint():
 # ═══════════════════════════════════════════════════════════════════════════════
 @app.get("/api/finance/summary")
 def get_finance_summary_endpoint(
-    currency: str = Query("USD", description="Moneda (USD o ARS)"),
+    currency: str = Query("ARS", description="Moneda (ARS o USD)"),
     year: Optional[int] = Query(None, description="Año"),
     month: Optional[int] = Query(None, description="Mes (1-12)"),
 ):
     try:
-        return sanitize_for_json(get_finance_summary(currency=currency, year=year, month=month))
+        summary = get_finance_summary(currency=currency, year=year, month=month)
+        rates = LIVE_STATE.get("rates", {})
+        ccl = float(rates.get("ccl", 1615.0))
+        summary["ccl_rate"] = ccl
+        return sanitize_for_json(summary)
     except Exception as e:
         raise HTTPException(500, f"Error obteniendo resumen financiero: {e}")
 
 
+@app.get("/api/finance/installments")
+def get_finance_installments_endpoint(currency: str = Query("ARS")):
+    try:
+        return sanitize_for_json(get_finance_installments(currency=currency))
+    except Exception as e:
+        raise HTTPException(500, f"Error obteniendo cuotas activas: {e}")
+
+
 @app.get("/api/finance/transactions")
 def get_finance_transactions_endpoint(
-    currency: Optional[str] = Query(None, description="Moneda (USD o ARS)"),
+    currency: Optional[str] = Query("ARS", description="Moneda (ARS o USD)"),
     year: Optional[int] = Query(None, description="Año"),
     month: Optional[int] = Query(None, description="Mes (1-12)"),
     type: Optional[str] = Query(None, description="income o expense"),

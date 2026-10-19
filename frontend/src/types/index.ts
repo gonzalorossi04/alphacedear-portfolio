@@ -596,6 +596,10 @@ export interface FinanceTransaction {
   amount: number;
   currency: 'USD' | 'ARS';
   account: string;
+  installment_group_id?: string | null;
+  installment_number?: number;
+  total_installments?: number;
+  is_installment?: boolean;
   created_at?: string;
 }
 
@@ -607,6 +611,7 @@ export interface FinanceCategorySummary {
 
 export interface FinanceMonthlyHistory {
   month: string;
+  month_name?: string;
   income: number;
   expense: number;
   savings: number;
@@ -614,11 +619,13 @@ export interface FinanceMonthlyHistory {
 
 export interface FinanceSummaryResponse {
   currency: string;
+  year?: number;
   period: string;
   total_income: number;
   total_expense: number;
   net_savings: number;
   savings_rate_pct: number;
+  ccl_rate?: number;
   categories: FinanceCategorySummary[];
   monthly_history: FinanceMonthlyHistory[];
 }
@@ -631,5 +638,22 @@ export interface NewFinanceTransaction {
   amount: number;
   currency?: 'USD' | 'ARS';
   account?: string;
+  total_installments?: number;
+  is_installment?: boolean;
+}
+
+export interface FinanceInstallmentPlan {
+  installment_group_id: string;
+  description: string;
+  category: string;
+  account: string;
+  amount_per_installment: number;
+  total_amount: number;
+  total_installments: number;
+  paid_installments: number;
+  remaining_installments: number;
+  remaining_balance: number;
+  start_date: string;
+  end_date: string;
 }
 

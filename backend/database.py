@@ -13,10 +13,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 import os
+import uuid
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import (
-    Column, Float, Integer, String, Text, create_engine, Boolean, DateTime
+    Column, Float, Integer, String, Text, create_engine, Boolean, DateTime, text
 )
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -150,16 +151,41 @@ class FinanceTransaction(Base):
     id          = Column(Integer, primary_key=True, autoincrement=True)
     date        = Column(String(10), nullable=False, index=True)   # "YYYY-MM-DD"
     type        = Column(String(10), nullable=False, index=True)   # "income" | "expense"
-    category    = Column(String(50), nullable=False, index=True)   # "Sueldo", "Alquiler", "Supermercado", etc.
+    category    = Column(String(50), nullable=False, index=True)   # "Sueldo", "Comida", "Transporte", etc.
     description = Column(Text, nullable=True, default="")
     amount      = Column(Float, nullable=False)
-    currency    = Column(String(5), nullable=False, default="USD", index=True) # "USD" | "ARS"
-    account     = Column(String(50), nullable=False, default="Efectivo") # "Efectivo", "Banco", "IEB", etc.
+    currency    = Column(String(5), nullable=False, default="ARS", index=True) # "ARS"
+    account     = Column(String(50), nullable=False, default="Efectivo") # "Efectivo", "Transferencia", etc.
+    installment_group_id = Column(String(64), nullable=True, index=True)
+    installment_number = Column(Integer, nullable=True, default=1)
+    total_installments = Column(Integer, nullable=True, default=1)
+    is_installment = Column(Boolean, nullable=False, default=False)
     created_at  = Column(DateTime, default=datetime.utcnow)
 
 
 # ── Crear tablas ───────────────────────────────────────────────────────────────
 Base.metadata.create_all(bind=engine)
+
+def _migrate_finance_columns():
+    """Migración defensiva de columnas para cuotas en SQLite y PostgreSQL."""
+    try:
+        with engine.connect() as conn:
+            res = conn.execute(text("PRAGMA table_info(finance_transactions)"))
+            cols = [row[1] for row in res.fetchall()]
+            if cols:
+                if "installment_group_id" not in cols:
+                    conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN installment_group_id VARCHAR(64)"))
+                if "installment_number" not in cols:
+                    conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN installment_number INTEGER DEFAULT 1"))
+                if "total_installments" not in cols:
+                    conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN total_installments INTEGER DEFAULT 1"))
+                if "is_installment" not in cols:
+                    conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN is_installment BOOLEAN DEFAULT 0"))
+                conn.commit()
+    except Exception:
+        pass
+
+_migrate_finance_columns()
 
 
 # ── Seeder: portfolio.csv → portfolio_1 / portfolio_2.csv → portfolio_2 ─────────
@@ -814,33 +840,100 @@ def get_bot_performance_summary() -> Dict[str, Any]:
 # ── Finanzas Personales (Personal Cashflow Tracker) ───────────────────────────
 
 def add_finance_transaction(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Crea una nueva transacción manual de ingreso o egreso."""
+    """Crea una nueva transacción manual de ingreso o egreso (soporta planes en cuotas)."""
     db = SessionLocal()
     try:
-        tx = FinanceTransaction(
-            date=str(data.get("date") or datetime.utcnow().strftime("%Y-%m-%d")),
-            type=str(data.get("type", "expense")).lower(),
-            category=str(data.get("category", "General")),
-            description=str(data.get("description", "") or ""),
-            amount=round(float(data.get("amount", 0.0)), 2),
-            currency=str(data.get("currency", "USD")).upper(),
-            account=str(data.get("account", "Efectivo") or "Efectivo"),
-            created_at=datetime.utcnow(),
-        )
-        db.add(tx)
-        db.commit()
-        db.refresh(tx)
-        return {
-            "id": tx.id,
-            "date": tx.date,
-            "type": tx.type,
-            "category": tx.category,
-            "description": tx.description,
-            "amount": tx.amount,
-            "currency": tx.currency,
-            "account": tx.account,
-            "created_at": tx.created_at.isoformat() if tx.created_at else None,
-        }
+        base_date_str = str(data.get("date") or datetime.utcnow().strftime("%Y-%m-%d"))
+        tx_type = str(data.get("type", "expense")).lower()
+        category = str(data.get("category", "Comida"))
+        base_desc = str(data.get("description", "") or "").strip()
+        amount = round(float(data.get("amount", 0.0)), 2)
+        currency = str(data.get("currency", "ARS")).upper()
+        account = str(data.get("account", "Efectivo") or "Efectivo")
+
+        is_inst = bool(data.get("is_installment", False))
+        total_inst = int(data.get("total_installments", 1) or 1)
+
+        if is_inst and total_inst > 1 and tx_type == "expense":
+            group_id = f"inst_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+            base_dt = datetime.strptime(base_date_str[:10], "%Y-%m-%d")
+            created_items = []
+            for n in range(1, total_inst + 1):
+                # Desplazamiento mensual seguro (n - 1 meses)
+                m_idx = (base_dt.month - 1) + (n - 1)
+                y_new = base_dt.year + (m_idx // 12)
+                m_new = (m_idx % 12) + 1
+                d_new = min(base_dt.day, 28)
+                inst_date = f"{y_new:04d}-{m_new:02d}-{d_new:02d}"
+                desc = f"{base_desc} (Cuota {n}/{total_inst})" if base_desc else f"Cuota {n}/{total_inst}"
+
+                tx = FinanceTransaction(
+                    date=inst_date,
+                    type="expense",
+                    category=category,
+                    description=desc,
+                    amount=amount,
+                    currency=currency,
+                    account=account,
+                    installment_group_id=group_id,
+                    installment_number=n,
+                    total_installments=total_inst,
+                    is_installment=True,
+                    created_at=datetime.utcnow(),
+                )
+                db.add(tx)
+                created_items.append(tx)
+            db.commit()
+            first_tx = created_items[0]
+            db.refresh(first_tx)
+            return {
+                "id": first_tx.id,
+                "date": first_tx.date,
+                "type": first_tx.type,
+                "category": first_tx.category,
+                "description": first_tx.description,
+                "amount": first_tx.amount,
+                "currency": first_tx.currency,
+                "account": first_tx.account,
+                "installment_group_id": group_id,
+                "installment_number": 1,
+                "total_installments": total_inst,
+                "is_installment": True,
+                "created_at": first_tx.created_at.isoformat() if first_tx.created_at else None,
+            }
+        else:
+            tx = FinanceTransaction(
+                date=base_date_str,
+                type=tx_type,
+                category=category,
+                description=base_desc,
+                amount=amount,
+                currency=currency,
+                account=account,
+                installment_group_id=None,
+                installment_number=1,
+                total_installments=1,
+                is_installment=False,
+                created_at=datetime.utcnow(),
+            )
+            db.add(tx)
+            db.commit()
+            db.refresh(tx)
+            return {
+                "id": tx.id,
+                "date": tx.date,
+                "type": tx.type,
+                "category": tx.category,
+                "description": tx.description,
+                "amount": tx.amount,
+                "currency": tx.currency,
+                "account": tx.account,
+                "installment_group_id": None,
+                "installment_number": 1,
+                "total_installments": 1,
+                "is_installment": False,
+                "created_at": tx.created_at.isoformat() if tx.created_at else None,
+            }
     finally:
         db.close()
 
@@ -879,6 +972,10 @@ def get_finance_transactions(
                 "amount": t.amount,
                 "currency": t.currency,
                 "account": t.account,
+                "installment_group_id": t.installment_group_id,
+                "installment_number": t.installment_number,
+                "total_installments": t.total_installments,
+                "is_installment": bool(t.is_installment),
                 "created_at": t.created_at.isoformat() if t.created_at else None,
             }
             for t in items
@@ -901,27 +998,82 @@ def delete_finance_transaction(transaction_id: int) -> bool:
         db.close()
 
 
-def get_finance_summary(
-    currency: str = "USD",
-    year: Optional[int] = None,
-    month: Optional[int] = None,
-) -> Dict[str, Any]:
-    """Genera métricas consolidadas (KPIs, desglose de categorías y evolución mensual)."""
+def get_finance_installments(currency: str = "ARS") -> List[Dict[str, Any]]:
+    """Devuelve listado agrupado de planes de cuotas activos y sus saldos pendientes."""
     _seed_sample_finance_if_empty()
     db = SessionLocal()
     try:
         curr = currency.upper()
+        inst_txs = (
+            db.query(FinanceTransaction)
+            .filter(
+                FinanceTransaction.currency == curr,
+                FinanceTransaction.is_installment == True,
+                FinanceTransaction.installment_group_id.isnot(None),
+            )
+            .order_by(FinanceTransaction.date.asc())
+            .all()
+        )
+        groups: Dict[str, List[FinanceTransaction]] = {}
+        for t in inst_txs:
+            if t.installment_group_id:
+                groups.setdefault(t.installment_group_id, []).append(t)
+
+        today_str = datetime.utcnow().strftime("%Y-%m-%d")
+        results = []
+        for g_id, tx_list in groups.items():
+            if not tx_list:
+                continue
+            first_tx = tx_list[0]
+            raw_desc = first_tx.description or ""
+            clean_desc = raw_desc.split(" (Cuota ")[0] if " (Cuota " in raw_desc else raw_desc
+            total = first_tx.total_installments or len(tx_list)
+            amount_per_cuota = first_tx.amount
+            total_amount = round(amount_per_cuota * total, 2)
+
+            paid_count = sum(1 for t in tx_list if t.date <= today_str)
+            remaining_count = max(0, total - paid_count)
+            remaining_balance = round(remaining_count * amount_per_cuota, 2)
+
+            results.append({
+                "installment_group_id": g_id,
+                "description": clean_desc or "Compra en Cuotas",
+                "category": first_tx.category,
+                "account": first_tx.account,
+                "amount_per_installment": amount_per_cuota,
+                "total_amount": total_amount,
+                "total_installments": total,
+                "paid_installments": paid_count,
+                "remaining_installments": remaining_count,
+                "remaining_balance": remaining_balance,
+                "start_date": tx_list[0].date,
+                "end_date": tx_list[-1].date,
+            })
+        return results
+    finally:
+        db.close()
+
+
+def get_finance_summary(
+    currency: str = "ARS",
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Genera métricas consolidadas (KPIs, desglose de categorías y evolución mensual de año completo)."""
+    _seed_sample_finance_if_empty()
+    db = SessionLocal()
+    try:
+        curr = currency.upper()
+        target_year = year if year else datetime.utcnow().year
         q = db.query(FinanceTransaction).filter(FinanceTransaction.currency == curr)
 
         # Filtro de período para KPIs y categorías
-        if year and month:
-            prefix = f"{int(year):04d}-{int(month):02d}"
-            period_txs = q.filter(FinanceTransaction.date.startswith(prefix)).all()
-        elif year:
-            prefix = f"{int(year):04d}"
+        if month:
+            prefix = f"{int(target_year):04d}-{int(month):02d}"
             period_txs = q.filter(FinanceTransaction.date.startswith(prefix)).all()
         else:
-            period_txs = q.all()
+            prefix = f"{int(target_year):04d}"
+            period_txs = q.filter(FinanceTransaction.date.startswith(prefix)).all()
 
         total_income = sum(t.amount for t in period_txs if t.type == "income")
         total_expense = sum(t.amount for t in period_txs if t.type == "expense")
@@ -943,26 +1095,33 @@ def get_finance_summary(
                 "percentage": pct,
             })
 
-        # Historial mensual de los últimos 6 meses
-        all_txs = q.order_by(FinanceTransaction.date.asc()).all()
+        # Gráfico "Evolución Mensual": AÑO COMPLETO (12 meses de enero a diciembre)
+        # Incluye cuotas futuras proyectadas para visualización integral de flujos
+        year_prefix = f"{int(target_year):04d}-"
+        year_txs = q.filter(FinanceTransaction.date.startswith(year_prefix)).all()
+
+        month_names_es = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
         month_map: Dict[str, Dict[str, float]] = {}
-        for t in all_txs:
-            m_key = t.date[:7] if len(t.date) >= 7 else "Otros"
-            if m_key not in month_map:
-                month_map[m_key] = {"income": 0.0, "expense": 0.0}
-            if t.type == "income":
-                month_map[m_key]["income"] += t.amount
-            elif t.type == "expense":
-                month_map[m_key]["expense"] += t.amount
+        for m_num in range(1, 13):
+            m_key = f"{int(target_year):04d}-{m_num:02d}"
+            month_map[m_key] = {"income": 0.0, "expense": 0.0}
+
+        for t in year_txs:
+            m_key = t.date[:7]
+            if m_key in month_map:
+                if t.type == "income":
+                    month_map[m_key]["income"] += t.amount
+                elif t.type == "expense":
+                    month_map[m_key]["expense"] += t.amount
 
         monthly_history = []
-        sorted_months = sorted(month_map.keys())
-        last_months = sorted_months[-6:] if len(sorted_months) >= 6 else sorted_months
-        for m_key in last_months:
+        for m_num in range(1, 13):
+            m_key = f"{int(target_year):04d}-{m_num:02d}"
             inc = round(month_map[m_key]["income"], 2)
             exp = round(month_map[m_key]["expense"], 2)
             monthly_history.append({
                 "month": m_key,
+                "month_name": month_names_es[m_num - 1],
                 "income": inc,
                 "expense": exp,
                 "savings": round(inc - exp, 2),
@@ -970,7 +1129,8 @@ def get_finance_summary(
 
         return {
             "currency": curr,
-            "period": f"{year}-{month:02d}" if (year and month) else (str(year) if year else "ALL"),
+            "year": int(target_year),
+            "period": f"{target_year}-{int(month):02d}" if month else str(target_year),
             "total_income": round(total_income, 2),
             "total_expense": round(total_expense, 2),
             "net_savings": round(net_savings, 2),
@@ -983,7 +1143,7 @@ def get_finance_summary(
 
 
 def _seed_sample_finance_if_empty() -> None:
-    """Inserta registros iniciales de ejemplo si la tabla está vacía."""
+    """Inserta registros iniciales de ejemplo en ARS si la tabla está vacía."""
     db = SessionLocal()
     try:
         count = db.query(FinanceTransaction).count()
@@ -991,35 +1151,47 @@ def _seed_sample_finance_if_empty() -> None:
             return
 
         today = datetime.utcnow()
-        m_curr = today.strftime("%Y-%m")
-        # Mes anterior
-        first_of_curr = today.replace(day=1)
-        prev_month_date = first_of_curr - datetime.resolution
-        m_prev = prev_month_date.strftime("%Y-%m")
+        yr = today.year
 
+        # Seed en ARS con las categorías institucionales
         samples = [
-            # Mes actual USD
-            FinanceTransaction(date=f"{m_curr}-01", type="income", category="Sueldo", description="Honorarios / Salario mensual", amount=3500.0, currency="USD", account="Banco Galicia"),
-            FinanceTransaction(date=f"{m_curr}-03", type="expense", category="Alquiler", description="Alquiler mensual dpto", amount=750.0, currency="USD", account="Banco Galicia"),
-            FinanceTransaction(date=f"{m_curr}-05", type="expense", category="Supermercado", description="Compras quincenales", amount=280.0, currency="USD", account="Efectivo"),
-            FinanceTransaction(date=f"{m_curr}-08", type="expense", category="Servicios", description="Luz, Gas, Internet y Celular", amount=120.0, currency="USD", account="Banco Galicia"),
-            FinanceTransaction(date=f"{m_curr}-10", type="expense", category="Inversiones", description="Aporte portafolio CEDEARs", amount=600.0, currency="USD", account="IEB"),
-            FinanceTransaction(date=f"{m_curr}-12", type="expense", category="Ocio", description="Cenas y entretenimiento", amount=150.0, currency="USD", account="Efectivo"),
+            # Enero 2026
+            FinanceTransaction(date=f"{yr}-01-05", type="income", category="Sueldo", description="Sueldo en mano", amount=2450000.0, currency="ARS", account="Transferencia"),
+            FinanceTransaction(date=f"{yr}-01-08", type="expense", category="Comida", description="Compras de supermercado", amount=380000.0, currency="ARS", account="Tarjeta de Crédito Santander"),
+            FinanceTransaction(date=f"{yr}-01-12", type="expense", category="Transporte", description="Combustible y peajes", amount=120000.0, currency="ARS", account="Efectivo"),
+            FinanceTransaction(date=f"{yr}-01-18", type="expense", category="Salidas", description="Cena con amigos", amount=75000.0, currency="ARS", account="Tarjeta de Crédito Mercado Pago"),
+            FinanceTransaction(date=f"{yr}-01-22", type="expense", category="Salud", description="Medicación y farmacia", amount=45000.0, currency="ARS", account="Transferencia"),
 
-            # Mes anterior USD
-            FinanceTransaction(date=f"{m_prev}-01", type="income", category="Sueldo", description="Honorarios / Salario mensual", amount=3500.0, currency="USD", account="Banco Galicia"),
-            FinanceTransaction(date=f"{m_prev}-03", type="expense", category="Alquiler", description="Alquiler mensual dpto", amount=750.0, currency="USD", account="Banco Galicia"),
-            FinanceTransaction(date=f"{m_prev}-06", type="expense", category="Supermercado", description="Compras de víveres", amount=310.0, currency="USD", account="Efectivo"),
-            FinanceTransaction(date=f"{m_prev}-09", type="expense", category="Servicios", description="Servicios del hogar", amount=115.0, currency="USD", account="Banco Galicia"),
-            FinanceTransaction(date=f"{m_prev}-14", type="expense", category="Inversiones", description="Aporte CEDEARs y Bonos", amount=550.0, currency="USD", account="IEB"),
-            FinanceTransaction(date=f"{m_prev}-18", type="expense", category="Ocio", description="Salidas y eventos", amount=180.0, currency="USD", account="Efectivo"),
-
-            # Mes actual ARS
-            FinanceTransaction(date=f"{m_curr}-01", type="income", category="Sueldo", description="Sueldo en pesos", amount=1850000.0, currency="ARS", account="Banco Galicia"),
-            FinanceTransaction(date=f"{m_curr}-04", type="expense", category="Servicios", description="Expensas y ABL", amount=210000.0, currency="ARS", account="Banco Galicia"),
-            FinanceTransaction(date=f"{m_curr}-06", type="expense", category="Supermercado", description="Supermercado Carrefour", amount=290000.0, currency="ARS", account="Efectivo"),
-            FinanceTransaction(date=f"{m_curr}-11", type="expense", category="Ocio", description="Salidas y suscripciones", amount=95000.0, currency="ARS", account="Efectivo"),
+            # Febrero 2026
+            FinanceTransaction(date=f"{yr}-02-05", type="income", category="Sueldo", description="Sueldo mensual", amount=2550000.0, currency="ARS", account="Transferencia"),
+            FinanceTransaction(date=f"{yr}-02-07", type="expense", category="Comida", description="Supermercado mensual", amount=410000.0, currency="ARS", account="Tarjeta de Crédito Santander"),
+            FinanceTransaction(date=f"{yr}-02-10", type="expense", category="Transporte", description="Transporte y nafta", amount=135000.0, currency="ARS", account="Efectivo"),
+            FinanceTransaction(date=f"{yr}-02-14", type="expense", category="Salidas", description="Restaurante fin de semana", amount=85000.0, currency="ARS", account="Tarjeta de Crédito Mercado Pago"),
+            FinanceTransaction(date=f"{yr}-02-19", type="expense", category="Educación", description="Curso de inversión cuantitativa", amount=160000.0, currency="ARS", account="Transferencia"),
+            FinanceTransaction(date=f"{yr}-02-23", type="expense", category="Ocio", description="Suscripciones streaming y cine", amount=52000.0, currency="ARS", account="Tarjeta de Crédito Santander"),
         ]
+
+        # Ejemplo de gasto en cuotas (Notebook en 6 cuotas)
+        inst_group = f"inst_seed_{yr}_notebook"
+        for i in range(1, 7):
+            m = i
+            d_str = f"{yr}-{m:02d}-15"
+            samples.append(
+                FinanceTransaction(
+                    date=d_str,
+                    type="expense",
+                    category="Educación",
+                    description=f"Notebook Lenovo ThinkPad (Cuota {i}/6)",
+                    amount=185000.0,
+                    currency="ARS",
+                    account="Tarjeta de Crédito Santander",
+                    installment_group_id=inst_group,
+                    installment_number=i,
+                    total_installments=6,
+                    is_installment=True
+                )
+            )
+
         db.add_all(samples)
         db.commit()
     except Exception:
