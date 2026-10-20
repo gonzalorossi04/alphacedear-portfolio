@@ -10,6 +10,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   SlidersHorizontal,
+  ChevronDown,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -20,7 +21,6 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
-  Legend,
 } from 'recharts';
 import { fetchFundamentalChart } from '../../services/api';
 import { LoadingSpinner } from './LoadingSpinner';
@@ -217,27 +217,50 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
 
   const metricKeyToRender = (sym: string) => (showYoY ? `${sym}_yoy` : sym);
 
+  // Formato para etiquetas de Eje X (en modo trimestral: "Q3 '23", "Q4 '25", "Q3 '26")
+  const formatXDate = (dateStr: string) => {
+    if (!dateStr) return '';
+    if (period === 'quarterly') {
+      const match = dateStr.match(/^(\d{4})[-_ ]?Q([1-4])$/i);
+      if (match) {
+        return `Q${match[2]} '${match[1].slice(-2)}`;
+      }
+      const match2 = dateStr.match(/^Q([1-4])[-_ ]?(\d{4})$/i);
+      if (match2) {
+        return `Q${match2[1]} '${match2[2].slice(-2)}`;
+      }
+    }
+    return dateStr;
+  };
+
   return (
     <div className="hidden md:block rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
       {/* ── Encabezado Principal y Controles Globales ──────────────────────── */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3">
+        {/* Título Limpio: solo ícono y nombre "Fundamental Chart" */}
         <div className="flex items-center gap-2">
           <BarChart2 className="h-5 w-5 text-[#0052FF]" />
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-extrabold text-[#0F172A]">Fundamental Chart</h3>
-              <span className="rounded bg-[#EDEFF4] border border-[#CBD5E1] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#0052FF]">
-                Estilo Stock Analysis
-              </span>
-            </div>
-            <p className="text-[11px] text-[#64748B]">
-              Histórico financiero institucional con comparativas entre pares
-            </p>
-          </div>
+          <h3 className="text-sm font-extrabold text-[#0F172A]">Fundamental Chart</h3>
         </div>
 
-        {/* Controles: Anual/Trimestral, 3A/5A/10A, Barras/Líneas, YoY% */}
+        {/* Controles: Selector Dropdown de KPI, Anual/Trimestral, 3A/5A/10A, Barras/Líneas, YoY% */}
         <div className="flex items-center gap-2 flex-wrap">
+          {/* Selector Desplegable de KPIs */}
+          <div className="relative">
+            <select
+              value={selectedMetric}
+              onChange={(e) => setSelectedMetric(e.target.value as MetricKey)}
+              className="h-8 appearance-none rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] pl-3 pr-8 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:outline-none transition-all cursor-pointer shadow-sm"
+            >
+              {(Object.keys(METRIC_CONFIG) as MetricKey[]).map((key) => (
+                <option key={key} value={key}>
+                  {METRIC_CONFIG[key].label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="absolute right-2 top-2 h-4 w-4 text-[#64748B] pointer-events-none" />
+          </div>
+
           {/* Toggle Anual / Trimestral */}
           <div className="flex items-center bg-[#EDEFF4] p-0.5 rounded-xl border border-[#D8DEE6] text-xs font-bold">
             <button
@@ -314,96 +337,98 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
         </div>
       </div>
 
-      {/* ── Selector de Métricas (Scroll horizontal en pills) ───────────────── */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-        {(Object.keys(METRIC_CONFIG) as MetricKey[]).map((key) => {
-          const isSelected = selectedMetric === key;
-          return (
-            <button
-              key={key}
-              onClick={() => setSelectedMetric(key)}
-              className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                isSelected
-                  ? 'bg-[#0052FF] text-white shadow-sm font-black'
-                  : 'bg-[#EDEFF4] text-[#64748B] hover:bg-[#E2E8F0] hover:text-[#0F172A]'
-              }`}
-            >
-              {METRIC_CONFIG[key].label}
-            </button>
-          );
-        })}
-      </div>
+      {/* ── Barra de Comparación con Empresas Pares y Leyenda con Círculos (●) ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Bloque Izquierdo: Comparar */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-bold text-[#64748B]">Comparar:</span>
 
-      {/* ── Barra de Comparación con Empresas Pares ────────────────────────── */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-xs font-bold text-[#64748B]">Comparar:</span>
+          {/* Chip Ticker Principal */}
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0052FF]/10 border border-[#0052FF]/30 text-xs font-black text-[#0052FF]">
+            {cleanTicker}
+          </span>
 
-        {/* Chip Ticker Principal */}
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0052FF]/10 border border-[#0052FF]/30 text-xs font-black text-[#0052FF]">
-          {cleanTicker}
-        </span>
-
-        {/* Chips de Empresas Comparadas */}
-        {compareTickers.map((cSym, idx) => {
-          const color = COMPARISON_COLORS[idx % COMPARISON_COLORS.length];
-          return (
-            <span
-              key={cSym}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-extrabold"
-              style={{
-                backgroundColor: `${color}15`,
-                borderColor: `${color}40`,
-                color: color,
-              }}
-            >
-              {cSym}
-              <button
-                type="button"
-                onClick={() => removeComparison(cSym)}
-                className="hover:opacity-75 focus:outline-none"
+          {/* Chips de Empresas Comparadas */}
+          {compareTickers.map((cSym, idx) => {
+            const color = COMPARISON_COLORS[idx % COMPARISON_COLORS.length];
+            return (
+              <span
+                key={cSym}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-extrabold"
+                style={{
+                  backgroundColor: `${color}15`,
+                  borderColor: `${color}40`,
+                  color: color,
+                }}
               >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          );
-        })}
+                {cSym}
+                <button
+                  type="button"
+                  onClick={() => removeComparison(cSym)}
+                  className="hover:opacity-75 focus:outline-none"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            );
+          })}
 
-        {/* Autocomplete para Agregar Empresa Comparada */}
-        {compareTickers.length < 3 && (
-          <div className="relative">
-            <div className="flex items-center">
-              <input
-                type="text"
-                placeholder="+ Comparar activo..."
-                value={compSearchInput}
-                onChange={(e) => {
-                  setCompSearchInput(e.target.value);
-                  setIsCompSearchOpen(true);
-                }}
-                onFocus={() => {
-                  if (compSearchInput.trim().length > 0) setIsCompSearchOpen(true);
-                }}
-                className="h-7 w-36 rounded-lg border border-[#D8DEE6] bg-white px-2 text-xs font-bold text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:outline-none"
-              />
-            </div>
-
-            {isCompSearchOpen && suggestions.length > 0 && (
-              <div className="absolute left-0 mt-1 w-48 rounded-xl border border-[#D8DEE6] bg-white py-1 shadow-xl z-50 overflow-hidden">
-                {suggestions.map((s) => (
-                  <button
-                    key={s.ticker_usd}
-                    type="button"
-                    onClick={() => addComparison(s.ticker_usd)}
-                    className="w-full px-3 py-1.5 text-left text-xs font-bold text-[#0F172A] hover:bg-[#EDEFF4] flex items-center justify-between"
-                  >
-                    <span className="text-[#0052FF] font-black">{s.ticker_usd}</span>
-                    <span className="text-[10px] text-[#64748B] truncate max-w-[100px]">{s.name}</span>
-                  </button>
-                ))}
+          {/* Autocomplete para Agregar Empresa Comparada */}
+          {compareTickers.length < 3 && (
+            <div className="relative">
+              <div className="flex items-center">
+                <input
+                  type="text"
+                  placeholder="+ Comparar activo..."
+                  value={compSearchInput}
+                  onChange={(e) => {
+                    setCompSearchInput(e.target.value);
+                    setIsCompSearchOpen(true);
+                  }}
+                  onFocus={() => {
+                    if (compSearchInput.trim().length > 0) setIsCompSearchOpen(true);
+                  }}
+                  className="h-7 w-36 rounded-lg border border-[#D8DEE6] bg-white px-2 text-xs font-bold text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0052FF] focus:outline-none"
+                />
               </div>
-            )}
+
+              {isCompSearchOpen && suggestions.length > 0 && (
+                <div className="absolute left-0 mt-1 w-48 rounded-xl border border-[#D8DEE6] bg-white py-1 shadow-xl z-50 overflow-hidden">
+                  {suggestions.map((s) => (
+                    <button
+                      key={s.ticker_usd}
+                      type="button"
+                      onClick={() => addComparison(s.ticker_usd)}
+                      className="w-full px-3 py-1.5 text-left text-xs font-bold text-[#0F172A] hover:bg-[#EDEFF4] flex items-center justify-between"
+                    >
+                      <span className="text-[#0052FF] font-black">{s.ticker_usd}</span>
+                      <span className="text-[10px] text-[#64748B] truncate max-w-[100px]">{s.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Bloque Derecho: Leyenda de colores con Puntos Circulares (●) */}
+        <div className="flex items-center gap-3.5 text-xs font-extrabold flex-wrap self-end sm:self-center">
+          {/* Ticker Principal */}
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#0052FF] shrink-0" />
+            <span className="text-[#0F172A]">{cleanTicker}</span>
           </div>
-        )}
+          {/* Tickers Comparados */}
+          {compareTickers.map((cSym, idx) => {
+            const color = COMPARISON_COLORS[idx % COMPARISON_COLORS.length];
+            return (
+              <div key={cSym} className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                <span className="text-[#0F172A]">{cSym}</span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* ── Gráfico ComposedChart (Barras o Líneas con Tooltip) ─────────────── */}
@@ -424,8 +449,11 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
                 dataKey="date"
                 stroke="#94A3B8"
                 tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }}
+                tickFormatter={formatXDate}
                 tickLine={false}
                 axisLine={{ stroke: '#D8DEE6' }}
+                padding={{ left: 28, right: 36 }}
+                tickMargin={10}
               />
               <YAxis
                 stroke="#94A3B8"
@@ -434,7 +462,9 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
                 tickLine={false}
                 axisLine={false}
                 orientation="right"
-                width={70}
+                width={68}
+                tickMargin={12}
+                mirror={false}
                 domain={['auto', 'auto']}
               />
               <Tooltip
@@ -447,12 +477,8 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
                   fontVariantNumeric: 'tabular-nums',
                   boxShadow: '0 4px 20px -4px rgba(15,23,42,0.1)',
                 }}
+                labelFormatter={(label) => formatXDate(String(label))}
                 formatter={(val: any, name: string) => [formatVal(val), name]}
-              />
-              <Legend
-                verticalAlign="top"
-                align="right"
-                wrapperStyle={{ fontSize: '11px', fontWeight: 700, paddingBottom: '8px' }}
               />
 
               {/* Ticker Principal */}

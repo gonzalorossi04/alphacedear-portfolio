@@ -1,5 +1,5 @@
 // src/components/tabs/FinanceTab.tsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Wallet,
@@ -92,6 +92,7 @@ export const FinanceTab: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [showCuotasSection, setShowCuotasSection] = useState(true);
+  const dateInputRef = useRef<HTMLInputElement>(null);
 
   // Formulario de nuevo movimiento
   const [formData, setFormData] = useState({
@@ -232,7 +233,7 @@ export const FinanceTab: React.FC = () => {
   const categories = summary?.categories ?? [];
   const monthlyHistory = summary?.monthly_history ?? [];
 
-  // Selector de Mes: únicamente el mes actual más aquellos meses con transacciones
+  // Selector de Mes: únicamente el mes actual más aquellos meses con transacciones (orden cronológico ascendente)
   const availableMonths = useMemo(() => {
     const monthsWithData = new Set<number>();
     monthsWithData.add(currentMonthNum);
@@ -243,7 +244,8 @@ export const FinanceTab: React.FC = () => {
         }
       });
     }
-    return Array.from(monthsWithData).sort((a, b) => b - a);
+    // Cronológico ascendente: primero el mes más antiguo y hacia abajo los siguientes meses
+    return Array.from(monthsWithData).sort((a, b) => a - b);
   }, [currentMonthNum, monthlyHistory]);
 
   // Si el mes seleccionado deja de estar en availableMonths, seleccionar el primero
@@ -252,6 +254,15 @@ export const FinanceTab: React.FC = () => {
       setSelectedMonth(availableMonths[0]);
     }
   }, [availableMonths, selectedMonth]);
+
+  // Gráfico Evolución Mensual: solo meses a partir de Octubre (Oct, Nov, Dic)
+  const filteredMonthlyHistory = useMemo(() => {
+    if (!monthlyHistory || monthlyHistory.length === 0) return [];
+    return monthlyHistory.filter((item: any) => {
+      const mNum = parseInt(item.month?.slice(5, 7) || '0', 10);
+      return mNum >= 10;
+    });
+  }, [monthlyHistory]);
 
   // Conversión automática a USD para Ahorro Neto usando CCL
   const cclRate = summary?.ccl_rate && summary.ccl_rate > 0 ? summary.ccl_rate : 1615.0;
@@ -326,16 +337,16 @@ export const FinanceTab: React.FC = () => {
         {/* Card 1: Ingresos */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">INGRESOS</span>
-            <div className="p-1.5 bg-[#ECFDF5] text-[#059669] rounded-lg">
-              <TrendingUp className="h-4 w-4" />
+            <span className="font-sans text-xs md:text-[14px] font-extrabold uppercase tracking-wider text-[#64748B]">INGRESOS</span>
+            <div className="w-10 h-10 md:w-11 md:h-11 flex items-center justify-center bg-[#ECFDF5] text-[#059669] rounded-xl shadow-sm">
+              <TrendingUp className="w-5 h-5 md:w-6 md:h-6" />
             </div>
           </div>
           <div className="mt-3 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {formatMoney(totalIncome, false, 'ARS', 'ARS')}
           </div>
-          <div className="mt-2 text-xs font-semibold text-[#059669] flex items-center gap-1">
-            <ArrowUpRight className="h-3.5 w-3.5" />
+          <div className="mt-2 text-xs md:text-[14px] font-bold text-[#059669] flex items-center gap-1.5">
+            <ArrowUpRight className="h-4 w-4" />
             <span>Entradas registradas</span>
           </div>
         </div>
@@ -343,16 +354,16 @@ export const FinanceTab: React.FC = () => {
         {/* Card 2: Gastos */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">GASTOS</span>
-            <div className="p-1.5 bg-[#FFF1F2] text-[#E11D48] rounded-lg">
-              <TrendingDown className="h-4 w-4" />
+            <span className="font-sans text-xs md:text-[14px] font-extrabold uppercase tracking-wider text-[#64748B]">GASTOS</span>
+            <div className="w-10 h-10 md:w-11 md:h-11 flex items-center justify-center bg-[#FFF1F2] text-[#E11D48] rounded-xl shadow-sm">
+              <TrendingDown className="w-5 h-5 md:w-6 md:h-6" />
             </div>
           </div>
           <div className="mt-3 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {formatMoney(totalExpense, false, 'ARS', 'ARS')}
           </div>
-          <div className="mt-2 text-xs font-semibold text-[#E11D48] flex items-center gap-1">
-            <ArrowDownRight className="h-3.5 w-3.5" />
+          <div className="mt-2 text-xs md:text-[14px] font-bold text-[#E11D48] flex items-center gap-1.5">
+            <ArrowDownRight className="h-4 w-4" />
             <span>Salidas registradas</span>
           </div>
         </div>
@@ -360,9 +371,9 @@ export const FinanceTab: React.FC = () => {
         {/* Card 3: Ahorro Neto (ARS + Conversión USD + Leyenda Disponible para Invertir) */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">AHORRO NETO</span>
-            <div className="p-1.5 bg-[#EFF6FF] text-[#0052FF] rounded-lg">
-              <PiggyBank className="h-4 w-4" />
+            <span className="font-sans text-xs md:text-[14px] font-extrabold uppercase tracking-wider text-[#64748B]">AHORRO NETO</span>
+            <div className="w-10 h-10 md:w-11 md:h-11 flex items-center justify-center bg-[#EFF6FF] text-[#0052FF] rounded-xl shadow-sm">
+              <PiggyBank className="w-5 h-5 md:w-6 md:h-6" />
             </div>
           </div>
           <div className={`mt-3 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight tabular-nums ${
@@ -370,7 +381,7 @@ export const FinanceTab: React.FC = () => {
           }`}>
             {formatMoney(netSavings, true, 'ARS', 'ARS')}
           </div>
-          <div className="mt-2.5 space-y-0.5 text-[10px] sm:text-xs font-bold leading-snug">
+          <div className="mt-2 space-y-0.5 text-xs md:text-[14px] font-bold leading-snug">
             <div className="text-[#64748B] tabular-nums">
               ≈ USD {netSavingsUsd.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
@@ -383,34 +394,26 @@ export const FinanceTab: React.FC = () => {
         {/* Card 4: Tasa de Ahorro */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">TASA DE AHORRO</span>
-            <div className="p-1.5 bg-[#FAF5FF] text-[#8B5CF6] rounded-lg">
-              <Percent className="h-4 w-4" />
+            <span className="font-sans text-xs md:text-[14px] font-extrabold uppercase tracking-wider text-[#64748B]">TASA DE AHORRO</span>
+            <div className="w-10 h-10 md:w-11 md:h-11 flex items-center justify-center bg-[#FAF5FF] text-[#8B5CF6] rounded-xl shadow-sm">
+              <Percent className="w-5 h-5 md:w-6 md:h-6" />
             </div>
           </div>
           <div className="mt-3 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-[#0F172A] tabular-nums">
             {formatPct(savingsRate, false, 1)}
           </div>
-          <div className="mt-2.5 w-full bg-[#E2E8F0] rounded-full h-2 overflow-hidden">
-            <div
-              className={`h-full transition-all duration-500 rounded-full ${
-                savingsRate >= 30
-                  ? 'bg-[#10B981]'
-                  : savingsRate >= 15
-                  ? 'bg-[#0052FF]'
-                  : 'bg-[#F59E0B]'
-              }`}
-              style={{ width: `${Math.min(Math.max(savingsRate, 0), 100)}%` }}
-            />
+          <div className="mt-2 text-xs md:text-[14px] font-bold text-[#8B5CF6] flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4 md:w-5 md:h-5 text-[#8B5CF6]" />
+            <span>Ratio sobre ingresos</span>
           </div>
         </div>
       </div>
 
-      {/* ── 3. GRÁFICOS: EVOLUCIÓN MENSUAL AÑO COMPLETO & DESGLOSE CATEGORÍAS ── */}
+      {/* ── 3. GRÁFICOS: EVOLUCIÓN MENSUAL & DESGLOSE CATEGORÍAS ── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Gráfico 1: Evolución Mensual (Año Completo con Año en Globo Derecho) */}
+        {/* Gráfico 1: Evolución Mensual (A partir de Octubre con Leyenda Arriba Izquierda) */}
         <div className="lg:col-span-2 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-3">
+          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-2">
             <div className="flex items-center gap-2">
               <BarChart3 className="h-4 w-4 text-[#0052FF]" />
               <h2 className="text-sm font-extrabold text-[#0F172A]">Evolución Mensual</h2>
@@ -421,14 +424,26 @@ export const FinanceTab: React.FC = () => {
             </span>
           </div>
 
+          {/* Leyenda con Puntos Circulares (●) situada arriba a la izquierda justo debajo de la divisoria */}
+          <div className="mt-1 mb-2 flex items-center gap-4 text-xs font-extrabold">
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#10B981]" />
+              <span className="text-[#0F172A]">Ingresos</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#EF4444]" />
+              <span className="text-[#0F172A]">Gastos</span>
+            </div>
+          </div>
+
           <div className="h-64 sm:h-72 w-full pt-1">
-            {monthlyHistory.length === 0 ? (
+            {filteredMonthlyHistory.length === 0 ? (
               <div className="h-full flex items-center justify-center text-xs text-[#64748B]">
-                Sin registros históricos para el año
+                Sin registros históricos para el período seleccionado
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={monthlyHistory} margin={{ top: 10, right: 12, left: 0, bottom: 8 }}>
+                <BarChart data={filteredMonthlyHistory} margin={{ top: 10, right: 12, left: 0, bottom: 8 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                   <XAxis
                     dataKey="month_name"
@@ -465,12 +480,6 @@ export const FinanceTab: React.FC = () => {
                       name === 'income' ? 'Ingresos' : 'Gastos',
                     ]}
                   />
-                  <Legend
-                    verticalAlign="top"
-                    align="right"
-                    wrapperStyle={{ fontSize: '11px', fontWeight: 700, paddingBottom: '6px' }}
-                    formatter={(v) => (v === 'income' ? 'Ingresos' : 'Gastos')}
-                  />
                   {/* Ingresos: Verde #10B981, Gastos: Rojo #EF4444 */}
                   <Bar dataKey="income" name="income" fill="#10B981" radius={[4, 4, 0, 0]} maxBarSize={32} />
                   <Bar dataKey="expense" name="expense" fill="#EF4444" radius={[4, 4, 0, 0]} maxBarSize={32} />
@@ -480,9 +489,9 @@ export const FinanceTab: React.FC = () => {
           </div>
         </div>
 
-        {/* Gráfico 2: Desglose por Categoría del Mes Seleccionado */}
-        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
-          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-3">
+        {/* Gráfico 2: Desglose por Categoría del Mes Seleccionado (Ocupa todo el espacio vertical disponible) */}
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col h-full justify-between">
+          <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-2">
             <div className="flex items-center gap-2">
               <PieChartIcon className="h-4 w-4 text-[#0052FF]" />
               <h2 className="text-sm font-extrabold text-[#0F172A]">Gastos por Categoría</h2>
@@ -492,29 +501,29 @@ export const FinanceTab: React.FC = () => {
             </span>
           </div>
 
-          <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+          <div className="flex-1 flex flex-col justify-around py-2 min-h-[220px]">
             {categories.length === 0 ? (
-              <div className="h-48 flex items-center justify-center text-xs text-[#64748B]">
+              <div className="h-full flex items-center justify-center text-xs text-[#64748B]">
                 No hay gastos registrados en este mes
               </div>
             ) : (
               categories.map((c) => {
                 const color = CATEGORY_COLORS[c.category] || '#64748B';
                 return (
-                  <div key={c.category} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
+                  <div key={c.category} className="space-y-1.5 my-1">
+                    <div className="flex items-center justify-between text-sm md:text-[15px]">
                       <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
+                        <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: color }} />
                         <span className="font-extrabold text-[#0F172A]">{c.category}</span>
                       </div>
                       <div className="flex items-center gap-2 tabular-nums">
                         <span className="font-bold text-[#64748B]">{formatMoney(c.amount, false, 'ARS', 'ARS')}</span>
-                        <span className="font-black text-[#0F172A] w-10 text-right">{c.percentage.toFixed(0)}%</span>
+                        <span className="font-black text-[#0F172A] w-12 text-right">{c.percentage.toFixed(0)}%</span>
                       </div>
                     </div>
-                    <div className="w-full bg-[#E2E8F0] rounded-full h-1.5 overflow-hidden">
+                    <div className="w-full bg-[#E2E8F0] rounded-full h-2.5 md:h-3 overflow-hidden">
                       <div
-                        className="h-full rounded-full"
+                        className="h-full rounded-full transition-all duration-300"
                         style={{ width: `${Math.min(c.percentage, 100)}%`, backgroundColor: color }}
                       />
                     </div>
@@ -851,18 +860,34 @@ export const FinanceTab: React.FC = () => {
                 </div>
               )}
 
-              {/* Fecha (formato dd/mm/aaaa) */}
+              {/* Fecha (formato estricto dd/mm/aaaa con selector integrado) */}
               <div>
                 <label className="text-[11px] font-black uppercase text-[#64748B] block mb-1">
-                  Fecha (dd/mm/aaaa)
+                  FECHA
                 </label>
-                <input
-                  type="date"
-                  value={formData.date}
-                  onChange={(e) => setFormData((p) => ({ ...p, date: e.target.value }))}
-                  required
-                  className="w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-2 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all"
-                />
+                <div
+                  onClick={() => {
+                    try {
+                      dateInputRef.current?.showPicker();
+                    } catch {
+                      dateInputRef.current?.focus();
+                    }
+                  }}
+                  className="relative flex items-center justify-between w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] hover:border-[#0052FF] px-3 py-2 cursor-pointer transition-all group"
+                >
+                  <span className="text-xs font-black text-[#0F172A] tabular-nums select-none">
+                    {formatDateDisplay(formData.date)}
+                  </span>
+                  <Calendar className="h-4 w-4 text-[#64748B] group-hover:text-[#0052FF] transition-colors pointer-events-none" />
+                  <input
+                    ref={dateInputRef}
+                    type="date"
+                    value={formData.date}
+                    onChange={(e) => setFormData((p) => ({ ...p, date: e.target.value }))}
+                    required
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  />
+                </div>
               </div>
 
               {/* Descripción */}
