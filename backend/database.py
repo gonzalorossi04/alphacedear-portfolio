@@ -166,26 +166,34 @@ class FinanceTransaction(Base):
 # ── Crear tablas ───────────────────────────────────────────────────────────────
 Base.metadata.create_all(bind=engine)
 
-def _migrate_finance_columns():
-    """Migración defensiva de columnas para cuotas en SQLite y PostgreSQL."""
+def ensure_finance_schema():
+    """Garantiza defensivamente la existencia de las columnas de cuotas en PostgreSQL y SQLite."""
     try:
-        with engine.connect() as conn:
-            res = conn.execute(text("PRAGMA table_info(finance_transactions)"))
-            cols = [row[1] for row in res.fetchall()]
-            if cols:
-                if "installment_group_id" not in cols:
-                    conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN installment_group_id VARCHAR(64)"))
-                if "installment_number" not in cols:
-                    conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN installment_number INTEGER DEFAULT 1"))
-                if "total_installments" not in cols:
-                    conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN total_installments INTEGER DEFAULT 1"))
-                if "is_installment" not in cols:
-                    conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN is_installment BOOLEAN DEFAULT 0"))
-                conn.commit()
-    except Exception:
-        pass
+        dialect_name = engine.dialect.name
+        if dialect_name == "postgresql":
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS installment_group_id VARCHAR(64);"))
+                conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS installment_number INTEGER DEFAULT 1;"))
+                conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS total_installments INTEGER DEFAULT 1;"))
+                conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS is_installment BOOLEAN DEFAULT FALSE;"))
+        else:
+            with engine.connect() as conn:
+                res = conn.execute(text("PRAGMA table_info(finance_transactions)"))
+                cols = [row[1] for row in res.fetchall()]
+                if cols:
+                    if "installment_group_id" not in cols:
+                        conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN installment_group_id VARCHAR(64)"))
+                    if "installment_number" not in cols:
+                        conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN installment_number INTEGER DEFAULT 1"))
+                    if "total_installments" not in cols:
+                        conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN total_installments INTEGER DEFAULT 1"))
+                    if "is_installment" not in cols:
+                        conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN is_installment BOOLEAN DEFAULT 0"))
+                    conn.commit()
+    except Exception as e:
+        logger.warning(f"Error en ensure_finance_schema: {e}")
 
-_migrate_finance_columns()
+ensure_finance_schema()
 
 
 # ── Seeder: portfolio.csv → portfolio_1 / portfolio_2.csv → portfolio_2 ─────────
@@ -841,6 +849,7 @@ def get_bot_performance_summary() -> Dict[str, Any]:
 
 def add_finance_transaction(data: Dict[str, Any]) -> Dict[str, Any]:
     """Crea una nueva transacción manual de ingreso o egreso (soporta planes en cuotas)."""
+    ensure_finance_schema()
     db = SessionLocal()
     try:
         base_date_str = str(data.get("date") or datetime.utcnow().strftime("%Y-%m-%d"))
@@ -945,6 +954,7 @@ def get_finance_transactions(
     tx_type: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Devuelve listado de transacciones financieras ordenadas cronológicamente descendente."""
+    ensure_finance_schema()
     _seed_sample_finance_if_empty()
     db = SessionLocal()
     try:
@@ -1000,6 +1010,7 @@ def delete_finance_transaction(transaction_id: int) -> bool:
 
 def get_finance_installments(currency: str = "ARS") -> List[Dict[str, Any]]:
     """Devuelve listado agrupado de planes de cuotas activos y sus saldos pendientes."""
+    ensure_finance_schema()
     _seed_sample_finance_if_empty()
     db = SessionLocal()
     try:
@@ -1060,6 +1071,7 @@ def get_finance_summary(
     month: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Genera métricas consolidadas (KPIs, desglose de categorías y evolución mensual de año completo)."""
+    ensure_finance_schema()
     _seed_sample_finance_if_empty()
     db = SessionLocal()
     try:

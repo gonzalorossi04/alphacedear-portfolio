@@ -221,26 +221,68 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return years.size > 1;
   }, [timeframe, performanceData?.series]);
 
-  // Eje X sin meses repetidos: ticks calculados con la primera fecha de cada mes único
+  // Eje X sin meses repetidos ni meses iniciales parciales superpuestos ("MayJun")
   const xTicks = useMemo(() => {
     if (!performanceData?.series || performanceData.series.length === 0) return [];
     const seenMonths = new Set<string>();
-    const ticks: string[] = [];
-    for (const pt of performanceData.series) {
-      if (!pt.date) continue;
+    const ticksWithMeta: { date: string; seriesIndex: number; day: number }[] = [];
+
+    performanceData.series.forEach((pt, sIdx) => {
+      if (!pt.date) return;
       const ym = pt.date.slice(0, 7); // 'YYYY-MM'
       if (!seenMonths.has(ym)) {
         seenMonths.add(ym);
-        ticks.push(pt.date);
+        const day = parseInt(pt.date.slice(8, 10), 10) || 1;
+        ticksWithMeta.push({ date: pt.date, seriesIndex: sIdx, day });
+      }
+    });
+
+    if (ticksWithMeta.length === 0) return [];
+
+    // Si el primer mes es un mes inicial parcial demasiado cerca del siguiente mes
+    // (ej. serie empezó después del día 15 del mes o hay menos de 10 ruedas hasta el siguiente mes),
+    // se descarta para evitar que se superpongan en el eje X ("MayJun").
+    let filteredTicks = ticksWithMeta;
+    if (ticksWithMeta.length > 1) {
+      const pointsInFirstMonth = ticksWithMeta[1].seriesIndex - ticksWithMeta[0].seriesIndex;
+      const startsLate = ticksWithMeta[0].day > 15;
+      if (pointsInFirstMonth < 10 || startsLate) {
+        filteredTicks = ticksWithMeta.slice(1);
       }
     }
-    return ticks;
+
+    return filteredTicks.map(t => t.date);
   }, [performanceData?.series]);
+
+  // Eje X adaptado: saltos inteligentes con distancia visual SIEMPRE equidistante
+  // NUNCA forzar el último mes si no cae en el paso regular (evita empalmes "Sep Oct")
+  const effectiveXTicks = useMemo(() => {
+    if (xTicks.length === 0) return xTicks;
+
+    // Desktop ALL multi-año: paso regular cada 2 o 3 meses
+    if (!isMobile && isMultiYearAll && xTicks.length > 8) {
+      const step = xTicks.length > 20 ? 3 : 2;
+      return xTicks.filter((_, idx) => idx % step === 0);
+    }
+
+    // Mobile (Galaxy S24 y similares): paso regular estricto (máximo 4-5 etiquetas)
+    if (isMobile && xTicks.length > 4) {
+      const step = Math.ceil(xTicks.length / 4);
+      return xTicks.filter((_, idx) => idx % step === 0);
+    }
+
+    // Desktop YTD o series medianas: si hay muchos meses, paso de 2 meses
+    if (!isMobile && xTicks.length > 8) {
+      return xTicks.filter((_, idx) => idx % 2 === 0);
+    }
+
+    return xTicks;
+  }, [xTicks, isMobile, isMultiYearAll]);
 
   // Agrupación jerárquica de meses por año para renderizar el año una sola vez centrado
   const yearGroups = useMemo(() => {
     const groups: Record<string, { year: string; indices: number[]; centerIndex: number; startIndex: number; endIndex: number }> = {};
-    xTicks.forEach((tickDate, idx) => {
+    effectiveXTicks.forEach((tickDate, idx) => {
       const yr = tickDate.slice(0, 4);
       if (!groups[yr]) {
         groups[yr] = { year: yr, indices: [], centerIndex: 0, startIndex: idx, endIndex: idx };
@@ -254,23 +296,58 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     });
 
     return groups;
-  }, [xTicks]);
+  }, [effectiveXTicks]);
 
-  // Eje X adaptado: saltos inteligentes en mobile Y en desktop ALL para evitar empalmes
-  const effectiveXTicks = useMemo(() => {
-    if (xTicks.length === 0) return xTicks;
-    // Desktop ALL multi-año: mostrar cada 2-3 meses para no saturar
-    if (!isMobile && isMultiYearAll && xTicks.length > 10) {
-      const step = xTicks.length > 20 ? 3 : 2;
-      return xTicks.filter((_, idx) => idx % step === 0 || idx === xTicks.length - 1);
+  // Dominio dinámico del Eje Y: ajustado al punto más bajo y alto de las líneas visibles activas
+  // Elimina espacio negativo vacío innecesario (ej. -40%)
+  const yAxisConfig = useMemo(() => {
+    if (!performanceData?.series || performanceData.series.length === 0) {
+      return { domain: [-5, 10] as [number, number], ticks: [-5, 0, 5, 10] };
     }
-    // Mobile: máximo 5-6 etiquetas visibles (adaptar según cantidad total)
-    if (isMobile && xTicks.length > 6) {
-      const step = Math.ceil(xTicks.length / 5);
-      return xTicks.filter((_, idx) => idx % step === 0 || idx === xTicks.length - 1);
+
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+
+    for (const pt of performanceData.series) {
+      if (typeof pt.return_pct === 'number' && !isNaN(pt.return_pct)) {
+        minVal = Math.min(minVal, pt.return_pct);
+        maxVal = Math.max(maxVal, pt.return_pct);
+      }
+      if ((compareMode === 'spy' || compareMode === 'todos') && typeof pt.benchmark_spy_pct === 'number' && !isNaN(pt.benchmark_spy_pct)) {
+        minVal = Math.min(minVal, pt.benchmark_spy_pct);
+        maxVal = Math.max(maxVal, pt.benchmark_spy_pct);
+      }
+      if ((compareMode === 'qqq' || compareMode === 'todos') && typeof pt.benchmark_qqq_pct === 'number' && !isNaN(pt.benchmark_qqq_pct)) {
+        minVal = Math.min(minVal, pt.benchmark_qqq_pct);
+        maxVal = Math.max(maxVal, pt.benchmark_qqq_pct);
+      }
     }
-    return xTicks;
-  }, [xTicks, isMobile, isMultiYearAll]);
+
+    if (!isFinite(minVal) || !isFinite(maxVal)) {
+      return { domain: [-5, 10] as [number, number], ticks: [-5, 0, 5, 10] };
+    }
+
+    // Margen de 1-2% arriba y abajo para que las curvas no toquen el borde
+    const span = maxVal - minVal;
+    const padding = Math.max(1, Math.round(span * 0.05));
+
+    // El mínimo arranca en el punto más bajo real (ej. Math.floor(minVal)) sin caer a -40%
+    const minDomain = Math.floor(minVal - padding);
+    const maxDomain = Math.ceil(maxVal + padding);
+
+    // Generar 4 o 5 ticks limpios entre minDomain y maxDomain
+    const totalRange = maxDomain - minDomain;
+    const step = Math.max(1, Math.round(totalRange / (isMobile ? 3 : 5)));
+    const ticks: number[] = [];
+    for (let t = minDomain; t <= maxDomain; t += step) {
+      ticks.push(t);
+    }
+    if (ticks[ticks.length - 1] < maxDomain) {
+      ticks.push(maxDomain);
+    }
+
+    return { domain: [minDomain, maxDomain] as [number, number], ticks };
+  }, [performanceData?.series, compareMode, isMobile]);
 
   // Custom tick para el Eje X: 2 niveles en ALL multi-año exclusivo desktop, o 1 nivel continuo estándar en celular y YTD
   const renderCustomXAxisTick = useCallback((props: any) => {
@@ -758,7 +835,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     tickFormatter={(v) => `${v}%`}
                     tickLine={false}
                     axisLine={false}
-                    domain={['auto', 'auto']}
+                    domain={yAxisConfig.domain}
+                    ticks={yAxisConfig.ticks}
                     orientation="right"
                     width={48}
                     tickMargin={8}

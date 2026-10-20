@@ -66,7 +66,7 @@ from database import (
     get_portfolios_meta, update_portfolio_name, seed_portfolio_from_csv,
     get_synced_boletos, get_synced_boletos_count,
     get_finance_summary, get_finance_transactions, add_finance_transaction, delete_finance_transaction,
-    get_finance_installments,
+    get_finance_installments, ensure_finance_schema,
     PortfolioTransaction, SessionLocal,
 )
 from live_market_engine import (
@@ -117,7 +117,13 @@ def get_all_active_symbols() -> List[str]:
 # ── Ciclo de Vida Lifespan de FastAPI ──────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Refresco inicial de cotizaciones y arranque del worker de fondo
+    # Startup: Garantizar esquema de finanzas en PostgreSQL / SQLite
+    try:
+        ensure_finance_schema()
+    except Exception as e:
+        logger.warning(f"Error verificando esquema de finanzas en lifespan: {e}")
+
+    # Refresco inicial de cotizaciones y arranque del worker de fondo
     try:
         active_syms = get_all_active_symbols()
         await refresh_live_market_state(CEDEAR_CATALOG, active_syms)
@@ -1503,6 +1509,7 @@ def get_finance_summary_endpoint(
     month: Optional[int] = Query(None, description="Mes (1-12)"),
 ):
     try:
+        ensure_finance_schema()
         summary = get_finance_summary(currency=currency, year=year, month=month)
         rates = LIVE_STATE.get("rates", {})
         ccl = float(rates.get("ccl", 1615.0))
@@ -1515,6 +1522,7 @@ def get_finance_summary_endpoint(
 @app.get("/api/finance/installments")
 def get_finance_installments_endpoint(currency: str = Query("ARS")):
     try:
+        ensure_finance_schema()
         return sanitize_for_json(get_finance_installments(currency=currency))
     except Exception as e:
         raise HTTPException(500, f"Error obteniendo cuotas activas: {e}")
@@ -1528,6 +1536,7 @@ def get_finance_transactions_endpoint(
     type: Optional[str] = Query(None, description="income o expense"),
 ):
     try:
+        ensure_finance_schema()
         return sanitize_for_json(get_finance_transactions(currency=currency, year=year, month=month, tx_type=type))
     except Exception as e:
         raise HTTPException(500, f"Error obteniendo transacciones financieras: {e}")
@@ -1538,6 +1547,7 @@ def create_finance_transaction_endpoint(payload: FinanceTransactionCreate):
     if payload.amount <= 0:
         raise HTTPException(400, "El monto debe ser estrictamente mayor a 0.")
     try:
+        ensure_finance_schema()
         tx = add_finance_transaction(payload.dict())
         return sanitize_for_json({"ok": True, "transaction": tx})
     except Exception as e:

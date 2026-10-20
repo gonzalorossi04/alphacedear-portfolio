@@ -1,5 +1,5 @@
 // src/components/tabs/FinanceTab.tsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Wallet,
@@ -46,8 +46,8 @@ import { formatMoney, formatPct } from '../../utils/formatters';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { FinanceInstallmentPlan } from '../../types';
 
-const CATEGORIES = [
-  'Sueldo',
+const INCOME_CATEGORIES = ['Sueldo', 'Ingreso Extra'] as const;
+const EXPENSE_CATEGORIES = [
   'Transporte',
   'Comida',
   'Salidas',
@@ -65,6 +65,7 @@ const PAYMENT_METHODS = [
 
 const CATEGORY_COLORS: Record<string, string> = {
   Sueldo: '#10B981',
+  'Ingreso Extra': '#059669',
   Transporte: '#3B82F6',
   Comida: '#F59E0B',
   Salidas: '#EC4899',
@@ -73,9 +74,9 @@ const CATEGORY_COLORS: Record<string, string> = {
   Salud: '#14B8A6',
 };
 
-const MONTH_NAMES_SHORT = [
-  'ene', 'feb', 'mar', 'abr', 'may', 'jun',
-  'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+const MONTH_NAMES_CAPITALIZED = [
+  'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
+  'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
 ];
 
 export const FinanceTab: React.FC = () => {
@@ -170,6 +171,7 @@ export const FinanceTab: React.FC = () => {
       return;
     }
 
+    const isExpense = formData.type === 'expense';
     setIsSubmitting(true);
     try {
       await addFinanceTransaction({
@@ -179,9 +181,9 @@ export const FinanceTab: React.FC = () => {
         description: formData.description.trim(),
         amount: amt,
         currency: 'ARS',
-        account: formData.account,
-        is_installment: formData.type === 'expense' && formData.isInstallment,
-        total_installments: formData.type === 'expense' && formData.isInstallment ? formData.totalInstallments : 1,
+        account: isExpense ? formData.account : 'Ingreso',
+        is_installment: isExpense && formData.isInstallment,
+        total_installments: isExpense && formData.isInstallment ? formData.totalInstallments : 1,
       });
 
       queryClient.invalidateQueries({ queryKey: ['financeSummary'] });
@@ -230,6 +232,27 @@ export const FinanceTab: React.FC = () => {
   const categories = summary?.categories ?? [];
   const monthlyHistory = summary?.monthly_history ?? [];
 
+  // Selector de Mes: únicamente el mes actual más aquellos meses con transacciones
+  const availableMonths = useMemo(() => {
+    const monthsWithData = new Set<number>();
+    monthsWithData.add(currentMonthNum);
+    if (monthlyHistory && monthlyHistory.length > 0) {
+      monthlyHistory.forEach((h: any, idx: number) => {
+        if ((h.income && h.income > 0) || (h.expense && h.expense > 0)) {
+          monthsWithData.add(idx + 1);
+        }
+      });
+    }
+    return Array.from(monthsWithData).sort((a, b) => b - a);
+  }, [currentMonthNum, monthlyHistory]);
+
+  // Si el mes seleccionado deja de estar en availableMonths, seleccionar el primero
+  useEffect(() => {
+    if (availableMonths.length > 0 && !availableMonths.includes(selectedMonth)) {
+      setSelectedMonth(availableMonths[0]);
+    }
+  }, [availableMonths, selectedMonth]);
+
   // Conversión automática a USD para Ahorro Neto usando CCL
   const cclRate = summary?.ccl_rate && summary.ccl_rate > 0 ? summary.ccl_rate : 1615.0;
   const netSavingsUsd = netSavings / cclRate;
@@ -257,20 +280,20 @@ export const FinanceTab: React.FC = () => {
           </div>
         </div>
 
-        {/* Controles: Selector de Mes ene-2026, Refresco y + Nuevo Movimiento */}
+        {/* Controles: Selector de Mes Mmm YYYY, Refresco y + Nuevo Movimiento */}
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap self-end sm:self-center">
-          {/* Selector de Mes Formato ene-2026 */}
+          {/* Selector de Mes Formato Mmm YYYY (ej. Oct 2026, Sep 2026) */}
           <div className="relative">
             <select
               value={selectedMonth}
               onChange={(e) => setSelectedMonth(Number(e.target.value))}
               className="h-10 appearance-none rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] pl-3.5 pr-8 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:outline-none transition-all cursor-pointer shadow-sm"
             >
-              {MONTH_NAMES_SHORT.map((mName, idx) => {
-                const mNum = idx + 1;
+              {availableMonths.map((mNum) => {
+                const mName = MONTH_NAMES_CAPITALIZED[mNum - 1];
                 return (
                   <option key={mNum} value={mNum}>
-                    {`${mName}-${currentYear}`}
+                    {`${mName} ${currentYear}`}
                   </option>
                 );
               })}
@@ -334,7 +357,7 @@ export const FinanceTab: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 3: Ahorro Neto (ARS + Conversión USD + Leyenda Disponible para Inversión) */}
+        {/* Card 3: Ahorro Neto (ARS + Conversión USD + Leyenda Disponible para Invertir) */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-xs">AHORRO NETO</span>
@@ -347,8 +370,13 @@ export const FinanceTab: React.FC = () => {
           }`}>
             {formatMoney(netSavings, true, 'ARS', 'ARS')}
           </div>
-          <div className="mt-2 text-[11px] font-bold text-[#64748B] tabular-nums truncate">
-            ≈ USD {netSavingsUsd.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • <span className="text-[#0052FF] font-extrabold">Disponible para Inversión</span>
+          <div className="mt-2.5 space-y-0.5 text-[10px] sm:text-xs font-bold leading-snug">
+            <div className="text-[#64748B] tabular-nums">
+              ≈ USD {netSavingsUsd.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+            <div className="text-[#0052FF] font-extrabold">
+              Disponible para Invertir
+            </div>
           </div>
         </div>
 
@@ -460,7 +488,7 @@ export const FinanceTab: React.FC = () => {
               <h2 className="text-sm font-extrabold text-[#0F172A]">Gastos por Categoría</h2>
             </div>
             <span className="text-[11px] font-bold text-[#64748B]">
-              {MONTH_NAMES_SHORT[selectedMonth - 1]}-{currentYear}
+              {MONTH_NAMES_CAPITALIZED[selectedMonth - 1]} {currentYear}
             </span>
           </div>
 
@@ -589,7 +617,7 @@ export const FinanceTab: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-extrabold text-[#0F172A]">
-              Movimientos de {MONTH_NAMES_SHORT[selectedMonth - 1]}-{currentYear}
+              Movimientos de {MONTH_NAMES_CAPITALIZED[selectedMonth - 1]} {currentYear}
             </h2>
             <span className="rounded-lg bg-[#EDEFF4] px-2 py-0.5 text-xs font-black text-[#64748B] tabular-nums">
               {filteredTransactions.length}
@@ -729,7 +757,13 @@ export const FinanceTab: React.FC = () => {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setFormData((p) => ({ ...p, type: 'expense' }))}
+                  onClick={() =>
+                    setFormData((p) => ({
+                      ...p,
+                      type: 'expense',
+                      category: EXPENSE_CATEGORIES.includes(p.category as any) ? p.category : 'Comida',
+                    }))
+                  }
                   className={`py-2 rounded-xl border text-xs font-black transition-all ${
                     formData.type === 'expense'
                       ? 'bg-[#E11D48] text-white border-[#E11D48] shadow-sm'
@@ -740,7 +774,14 @@ export const FinanceTab: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFormData((p) => ({ ...p, type: 'income', isInstallment: false }))}
+                  onClick={() =>
+                    setFormData((p) => ({
+                      ...p,
+                      type: 'income',
+                      category: 'Sueldo',
+                      isInstallment: false,
+                    }))
+                  }
                   className={`py-2 rounded-xl border text-xs font-black transition-all ${
                     formData.type === 'income'
                       ? 'bg-[#059669] text-white border-[#059669] shadow-sm'
@@ -766,7 +807,7 @@ export const FinanceTab: React.FC = () => {
                 />
               </div>
 
-              {/* Categoría (7 opciones oficiales) */}
+              {/* Categoría (Exclusivas según Ingreso o Gasto) */}
               <div>
                 <label className="text-[11px] font-black uppercase text-[#64748B] block mb-1">
                   Categoría
@@ -776,31 +817,39 @@ export const FinanceTab: React.FC = () => {
                   onChange={(e) => setFormData((p) => ({ ...p, category: e.target.value }))}
                   className="w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-2 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all cursor-pointer"
                 >
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
+                  {formData.type === 'income'
+                    ? INCOME_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))
+                    : EXPENSE_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
                 </select>
               </div>
 
-              {/* Medio de Pago (4 opciones oficiales) */}
-              <div>
-                <label className="text-[11px] font-black uppercase text-[#64748B] block mb-1">
-                  Medio de pago
-                </label>
-                <select
-                  value={formData.account}
-                  onChange={(e) => setFormData((p) => ({ ...p, account: e.target.value }))}
-                  className="w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-2 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all cursor-pointer"
-                >
-                  {PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {/* Medio de Pago (Solo para Gastos: oculto completamente en Ingresos) */}
+              {formData.type === 'expense' && (
+                <div>
+                  <label className="text-[11px] font-black uppercase text-[#64748B] block mb-1">
+                    Medio de pago
+                  </label>
+                  <select
+                    value={formData.account}
+                    onChange={(e) => setFormData((p) => ({ ...p, account: e.target.value }))}
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-2 text-xs font-black text-[#0F172A] focus:border-[#0052FF] focus:bg-white focus:outline-none transition-all cursor-pointer"
+                  >
+                    {PAYMENT_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Fecha (formato dd/mm/aaaa) */}
               <div>
