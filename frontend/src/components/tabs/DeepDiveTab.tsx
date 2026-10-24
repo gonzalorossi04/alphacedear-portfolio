@@ -21,101 +21,13 @@ import {
   Tooltip,
 } from 'recharts';
 import { Asset360Response } from '../../types';
-import { fetchAsset360 } from '../../services/api';
+import { fetchAsset360, fetchCedearCatalog } from '../../services/api';
 import { TradingViewChart } from '../common/TradingViewChart';
 import { FundamentalChartSection } from '../common/FundamentalChartSection';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { formatMoney, formatPct } from '../../utils/formatters';
-
-const COMPREHENSIVE_TICKER_LIST = [
-  { ticker_usd: 'NVDA', name: 'NVIDIA Corporation' },
-  { ticker_usd: 'MU', name: 'Micron Technology Inc.' },
-  { ticker_usd: 'AAPL', name: 'Apple Inc.' },
-  { ticker_usd: 'MSFT', name: 'Microsoft Corporation' },
-  { ticker_usd: 'AMZN', name: 'Amazon.com Inc.' },
-  { ticker_usd: 'GOOGL', name: 'Alphabet Inc.' },
-  { ticker_usd: 'META', name: 'Meta Platforms Inc.' },
-  { ticker_usd: 'TSLA', name: 'Tesla Inc.' },
-  { ticker_usd: 'MELI', name: 'MercadoLibre Inc.' },
-  { ticker_usd: 'MCD', name: "McDonald's Corporation" },
-  { ticker_usd: 'MRK', name: 'Merck & Co. Inc.' },
-  { ticker_usd: 'AVGO', name: 'Broadcom Inc.' },
-  { ticker_usd: 'AMD', name: 'Advanced Micro Devices' },
-  { ticker_usd: 'INTC', name: 'Intel Corporation' },
-  { ticker_usd: 'QCOM', name: 'Qualcomm Inc.' },
-  { ticker_usd: 'TXN', name: 'Texas Instruments Inc.' },
-  { ticker_usd: 'AMAT', name: 'Applied Materials Inc.' },
-  { ticker_usd: 'LRCX', name: 'Lam Research Corporation' },
-  { ticker_usd: 'KLAC', name: 'KLA Corporation' },
-  { ticker_usd: 'MRVL', name: 'Marvell Technology Inc.' },
-  { ticker_usd: 'SMCI', name: 'Super Micro Computer Inc.' },
-  { ticker_usd: 'ARM', name: 'Arm Holdings plc' },
-  { ticker_usd: 'ASML', name: 'ASML Holding N.V.' },
-  { ticker_usd: 'TSM', name: 'Taiwan Semiconductor' },
-  { ticker_usd: 'ORCL', name: 'Oracle Corporation' },
-  { ticker_usd: 'CRM', name: 'Salesforce Inc.' },
-  { ticker_usd: 'ADBE', name: 'Adobe Inc.' },
-  { ticker_usd: 'NFLX', name: 'Netflix Inc.' },
-  { ticker_usd: 'UBER', name: 'Uber Technologies' },
-  { ticker_usd: 'BKNG', name: 'Booking Holdings' },
-  { ticker_usd: 'PLTR', name: 'Palantir Technologies' },
-  { ticker_usd: 'CRWD', name: 'CrowdStrike Holdings' },
-  { ticker_usd: 'PANW', name: 'Palo Alto Networks' },
-  { ticker_usd: 'COIN', name: 'Coinbase Global Inc.' },
-  { ticker_usd: 'SNOW', name: 'Snowflake Inc.' },
-  { ticker_usd: 'NOW', name: 'ServiceNow Inc.' },
-  { ticker_usd: 'INTU', name: 'Intuit Inc.' },
-  { ticker_usd: 'ABNB', name: 'Airbnb Inc.' },
-  { ticker_usd: 'SQ', name: 'Block Inc.' },
-  { ticker_usd: 'PYPL', name: 'PayPal Holdings Inc.' },
-  { ticker_usd: 'SHOP', name: 'Shopify Inc.' },
-  { ticker_usd: 'ISRG', name: 'Intuitive Surgical' },
-  { ticker_usd: 'JPM', name: 'JPMorgan Chase & Co.' },
-  { ticker_usd: 'BAC', name: 'Bank of America' },
-  { ticker_usd: 'WFC', name: 'Wells Fargo & Co.' },
-  { ticker_usd: 'V', name: 'Visa Inc.' },
-  { ticker_usd: 'MA', name: 'Mastercard Inc.' },
-  { ticker_usd: 'GS', name: 'Goldman Sachs Group' },
-  { ticker_usd: 'MS', name: 'Morgan Stanley' },
-  { ticker_usd: 'LLY', name: 'Eli Lilly and Company' },
-  { ticker_usd: 'JNJ', name: 'Johnson & Johnson' },
-  { ticker_usd: 'UNH', name: 'UnitedHealth Group' },
-  { ticker_usd: 'ABBV', name: 'AbbVie Inc.' },
-  { ticker_usd: 'PFE', name: 'Pfizer Inc.' },
-  { ticker_usd: 'XOM', name: 'Exxon Mobil Corporation' },
-  { ticker_usd: 'CVX', name: 'Chevron Corporation' },
-  { ticker_usd: 'COP', name: 'ConocoPhillips' },
-  { ticker_usd: 'WMT', name: 'Walmart Inc.' },
-  { ticker_usd: 'COST', name: 'Costco Wholesale Corp.' },
-  { ticker_usd: 'PG', name: 'Procter & Gamble Co.' },
-  { ticker_usd: 'KO', name: 'The Coca-Cola Company' },
-  { ticker_usd: 'PEP', name: 'PepsiCo Inc.' },
-  { ticker_usd: 'NKE', name: 'NIKE Inc.' },
-  { ticker_usd: 'HD', name: 'The Home Depot Inc.' },
-  { ticker_usd: 'DIS', name: 'The Walt Disney Company' },
-  { ticker_usd: 'CAT', name: 'Caterpillar Inc.' },
-  { ticker_usd: 'BA', name: 'The Boeing Company' },
-  { ticker_usd: 'GE', name: 'GE Aerospace' },
-  { ticker_usd: 'HON', name: 'Honeywell International' },
-  { ticker_usd: 'UNP', name: 'Union Pacific Corporation' },
-  { ticker_usd: 'VST', name: 'Vistra Corp.' },
-  { ticker_usd: 'CEG', name: 'Constellation Energy' },
-  { ticker_usd: 'BMA', name: 'Banco Macro S.A.' },
-  { ticker_usd: 'GGAL', name: 'Grupo Financiero Galicia' },
-  { ticker_usd: 'YPF', name: 'YPF Sociedad Anónima' },
-  { ticker_usd: 'PAMP', name: 'Pampa Energía S.A.' },
-  { ticker_usd: 'VIST', name: 'Vista Energy S.A.B.' },
-  { ticker_usd: 'BBAR', name: 'Banco BBVA Argentina' },
-  { ticker_usd: 'CRES', name: 'Cresud S.A.' },
-  { ticker_usd: 'EDN', name: 'Edenor S.A.' },
-  { ticker_usd: 'LOMA', name: 'Loma Negra C.I.A.S.A.' },
-  { ticker_usd: 'SUPV', name: 'Grupo Supervielle' },
-  { ticker_usd: 'SPY', name: 'SPDR S&P 500 ETF Trust' },
-  { ticker_usd: 'QQQ', name: 'Invesco QQQ Trust' },
-  { ticker_usd: 'DIA', name: 'SPDR Dow Jones Industrial Average' },
-  { ticker_usd: 'IWM', name: 'iShares Russell 2000 ETF' },
-];
+import { CEDEAR_UNIVERSE, CedearCatalogItem } from '../../utils/cedearUniverse';
 
 interface DeepDiveTabProps {
   initialTicker: string;
@@ -136,7 +48,33 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   const [data, setData] = useState<Asset360Response | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [remoteCatalog, setRemoteCatalog] = useState<CedearCatalogItem[]>([]);
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
+
+  useEffect(() => {
+    let active = true;
+    fetchCedearCatalog()
+      .then((res) => {
+        if (active && Array.isArray(res?.items) && res.items.length > 0) {
+          setRemoteCatalog(res.items);
+        }
+      })
+      .catch(() => {
+        // Fallback inmediato a CEDEAR_UNIVERSE embebido
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialTicker) {
+      const clean = initialTicker.replace(/\.BA$/i, '').trim().toUpperCase();
+      if (clean && clean !== selectedTicker) {
+        setSelectedTicker(clean);
+      }
+    }
+  }, [initialTicker]);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 640);
@@ -158,32 +96,60 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     };
   }, []);
 
-  // Autocompletado predictivo en tiempo real
+  // Universo global unificado de CEDEARs (EE.UU., Asia, Europa, LatAm, ETFs)
+  const fullCedearUniverse = useMemo(() => {
+    const map = new Map<string, { ticker_usd: string; ticker_ba: string; name: string; region: string }>();
+    const base = remoteCatalog.length > 0 ? remoteCatalog : CEDEAR_UNIVERSE;
+    for (const item of base) {
+      map.set(item.ticker_usd.toUpperCase(), {
+        ticker_usd: item.ticker_usd.toUpperCase(),
+        ticker_ba: item.ticker_ba.toUpperCase(),
+        name: item.name,
+        region: item.region || 'USA',
+      });
+    }
+    for (const t of availableTickers || []) {
+      const key = t.ticker_usd.toUpperCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          ticker_usd: key,
+          ticker_ba: (t.ticker_ba || `${key}.BA`).toUpperCase(),
+          name: t.name,
+          region: 'USA',
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [remoteCatalog, availableTickers]);
+
+  // Autocompletado predictivo en tiempo real sobre todo el universo CEDEAR
   const searchSuggestions = useMemo(() => {
-    const q = searchInput.trim().toUpperCase();
+    const q = searchInput.trim().replace(/\.BA$/i, '').toUpperCase();
     if (!q) return [];
 
-    const universe = [...COMPREHENSIVE_TICKER_LIST];
-    (availableTickers || []).forEach((t) => {
-      if (!universe.some((u) => u.ticker_usd === t.ticker_usd)) {
-        universe.push({ ticker_usd: t.ticker_usd, name: t.name });
-      }
+    const matches = fullCedearUniverse.filter((item) => {
+      const baClean = item.ticker_ba.replace(/\.BA$/i, '').toUpperCase();
+      return (
+        item.ticker_usd.includes(q) ||
+        baClean.includes(q) ||
+        item.name.toUpperCase().includes(q)
+      );
     });
 
-    const matches = universe.filter(
-      (item) => item.ticker_usd.toUpperCase().includes(q) || item.name.toUpperCase().includes(q)
-    );
-
     matches.sort((a, b) => {
-      const aStarts = a.ticker_usd.toUpperCase().startsWith(q);
-      const bStarts = b.ticker_usd.toUpperCase().startsWith(q);
+      const aExact = a.ticker_usd === q || a.ticker_ba.replace(/\.BA$/i, '') === q;
+      const bExact = b.ticker_usd === q || b.ticker_ba.replace(/\.BA$/i, '') === q;
+      if (aExact && !bExact) return -1;
+      if (!aExact && bExact) return 1;
+      const aStarts = a.ticker_usd.startsWith(q) || a.ticker_ba.startsWith(q);
+      const bStarts = b.ticker_usd.startsWith(q) || b.ticker_ba.startsWith(q);
       if (aStarts && !bStarts) return -1;
       if (!aStarts && bStarts) return 1;
       return a.ticker_usd.localeCompare(b.ticker_usd);
     });
 
-    return matches.slice(0, 8);
-  }, [searchInput, availableTickers]);
+    return matches.slice(0, 12);
+  }, [searchInput, fullCedearUniverse]);
 
   useEffect(() => {
     let isMounted = true;
@@ -304,15 +270,19 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
 
               {isDropdownOpen && searchSuggestions.length > 0 && (
                 <div className="absolute left-0 right-0 mt-2 py-1.5 bg-white border border-[#D8DEE6] rounded-xl shadow-2xl z-50 overflow-hidden">
-                  <div className="max-h-60 overflow-y-auto">
+                  <div className="max-h-64 overflow-y-auto">
                     {searchSuggestions.map((item) => (
                       <div
                         key={item.ticker_usd}
                         onClick={() => selectSuggestion(item.ticker_usd)}
-                        className="flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-[#EDEFF4] text-[#0F172A]"
+                        className="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer hover:bg-[#EDEFF4] text-[#0F172A]"
                       >
-                        <span className="font-extrabold text-xs text-[#0052FF]">{item.ticker_usd}</span>
-                        <span className="text-[11px] text-[#64748B] truncate max-w-[160px]">{item.name}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <StockLogo ticker={item.ticker_usd} size="sm" />
+                          <span className="font-extrabold text-xs text-[#0052FF] shrink-0">{item.ticker_usd}</span>
+                          <span className="text-[11px] text-[#64748B] truncate">{item.name}</span>
+                        </div>
+                        <span className="text-[10px] font-bold text-[#94A3B8] uppercase shrink-0">{item.region}</span>
                       </div>
                     ))}
                   </div>
@@ -534,11 +504,11 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
 
               {/* Menú desplegable flotante de autocompletado */}
               {isDropdownOpen && searchSuggestions.length > 0 && (
-                <div className="absolute left-0 right-0 sm:right-auto sm:w-72 mt-2 py-1.5 bg-[#0F172A] border border-white/10 rounded-xl shadow-2xl z-50 overflow-hidden backdrop-blur-md animate-in fade-in zoom-in-95 duration-100">
+                <div className="absolute left-0 right-0 sm:right-auto sm:w-80 mt-2 py-1.5 bg-[#0F172A] border border-white/10 rounded-xl shadow-2xl z-50 overflow-hidden backdrop-blur-md animate-in fade-in zoom-in-95 duration-100">
                   <div className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400 border-b border-white/5">
-                    Coincidencias ({searchSuggestions.length})
+                    Universo CEDEAR ({searchSuggestions.length})
                   </div>
-                  <div className="max-h-64 overflow-y-auto">
+                  <div className="max-h-72 overflow-y-auto">
                     {searchSuggestions.map((item, index) => {
                       const isHighlighted = index === highlightedIndex;
                       return (
@@ -546,20 +516,21 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                           key={item.ticker_usd}
                           onMouseEnter={() => setHighlightedIndex(index)}
                           onClick={() => selectSuggestion(item.ticker_usd)}
-                          className={`flex items-center justify-between px-3 py-2 cursor-pointer transition-colors ${
+                          className={`flex items-center justify-between gap-2 px-3 py-2 cursor-pointer transition-colors ${
                             isHighlighted ? 'bg-[#0052FF]/30 text-white' : 'text-slate-200 hover:bg-white/5'
                           }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-black text-xs text-[#38BDF8] tracking-wide">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <StockLogo ticker={item.ticker_usd} size="sm" />
+                            <span className="font-black text-xs text-[#38BDF8] tracking-wide shrink-0">
                               {item.ticker_usd}
                             </span>
-                            <span className="text-[11px] text-slate-400 font-medium truncate max-w-[140px]">
+                            <span className="text-[11px] text-slate-400 font-medium truncate">
                               {item.name}
                             </span>
                           </div>
-                          <span className="text-[10px] font-bold text-slate-500 uppercase">
-                            US
+                          <span className="text-[10px] font-bold text-slate-500 uppercase shrink-0">
+                            {item.region || 'US'}
                           </span>
                         </div>
                       );

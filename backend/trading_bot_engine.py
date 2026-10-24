@@ -1,27 +1,28 @@
 # -*- coding: utf-8 -*-
 """
 trading_bot_engine.py — AlphaCEDEAR Pro Terminal
-Motor de Cómputo de Trading Algorítmico Institucional:
+Motor de Cómputo de Trading Algorítmico Institucional & Alertas de Cartera:
   1. Escáner Algorítmico Multi-Factor de Alta Probabilidad (>= 70% Certeza) para LONG y SHORT.
-  2. Integración en lote con TradingView Scanner API (~150ms) en ~60 activos líderes.
+  2. Protección de Win Rate ante Balances (< 3 días hábiles): bloqueo de señales automáticas y advertencia en setups.
   3. Ejecución directa de órdenes (disparo de trades con SL y TP basados en ATR).
   4. Monitoreo autónomo de operaciones abiertas contra cotizaciones en vivo.
-  5. Enrutador de alertas al celular vía Telegram Bot, Email y Notificaciones Push.
-  6. Conectividad opcional con Broker API (Alpaca Paper / Live).
+  5. Seguimiento intradiario de Cartera en Telegram: alerta preventiva ante RSI >= 76 o quiebre bajista de EMA 52 (máx. 1/día/ticker).
+  6. Resumen Diario Automático de Cierre en Telegram (días hábiles 17:05 hs ART): Valor Total, P&L USD/%, mejor acción y comparativa vs S&P 500 y Nasdaq 100.
 """
 
 import os
-import json
 import asyncio
 import logging
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from datetime import datetime, date
+from datetime import datetime
 from typing import Dict, Any, List, Optional
 import httpx
+import pandas as pd
 
 from cedear_catalog import CEDEAR_CATALOG
+from core_backend_init import resolve_asset_info
 from database import (
     get_bot_settings,
     save_bot_settings,
@@ -29,6 +30,19 @@ from database import (
     create_bot_trade,
     close_bot_trade_db,
     get_bot_performance_summary,
+    get_transactions,
+    get_portfolios_meta,
+    get_cached,
+    set_cached,
+)
+from live_market_engine import (
+    LIVE_STATE,
+    ART_TZ,
+    get_art_now,
+    get_market_session,
+    compute_business_days_until,
+    fetch_yahoo_v8_history,
+    get_async_client,
 )
 
 logger = logging.getLogger("trading_bot_engine")
@@ -41,12 +55,13 @@ TRADINGVIEW_BOT_COLUMNS = [
     "average_volume_30d_calc", "EMA20", "EMA50", "EMA200",
     "RSI", "RSI[1]", "MACD.macd", "MACD.signal",
     "Stoch.K", "Stoch.D", "BB.upper", "BB.lower",
-    "ATR", "High.1M", "Low.1M", "Recommend.All"
+    "ATR", "High.1M", "Low.1M", "Recommend.All",
+    "earnings_release_next_date"
 ]
 
 # Universo prioritario de ~60 acciones de alta liquidez en NYSE y Nasdaq
 BOT_UNIVERSE_TICKERS = [
-    "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "QCOM",
+    "NVDA", "MU", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "QCOM",
     "INTC", "ORCL", "CRM", "ADBE", "NFLX", "UBER", "BKNG", "VST", "CEG", "PLTR",
     "CRWD", "PANW", "ISRG", "JPM", "BAC", "WFC", "V", "MA", "GS", "MS",
     "LLY", "JNJ", "UNH", "ABBV", "PFE", "MRK", "XOM", "CVX", "COP", "WMT",
@@ -54,10 +69,35 @@ BOT_UNIVERSE_TICKERS = [
     "GE", "HON", "UNP", "SPY", "QQQ", "IWM", "DIA"
 ]
 
-# Caché en memoria de alarmas detectadas
+# Caché en memoria de alarmas y control de envíos diarios
 _CACHED_SIGNALS: List[Dict[str, Any]] = []
 _LAST_SCAN_TIME: Optional[datetime] = None
 _NOTIFIED_TODAY: set = set()
+_PORTFOLIO_ALERTED_TODAY: set = set()
+_DAILY_SUMMARY_SENT_DATE: Optional[str] = None
+_EMA52_DAILY_REF: Dict[str, Dict[str, float]] = {}
+_EMA52_DAILY_REF_DATE: Optional[str] = None
+
+
+def _format_earnings_warning(e_date_str: Optional[str], b_days: Optional[int]) -> Optional[str]:
+    """Construye advertencia legible de balance cercano."""
+    if e_date_str is None or b_days is None or b_days < 0 or b_days > 5:
+        return None
+    try:
+        dt_obj = datetime.strptime(e_date_str, "%Y-%m-%d")
+        dd_mm = dt_obj.strftime("%d/%m")
+    except Exception:
+        dd_mm = e_date_str
+    if b_days == 0:
+        when_txt = "hoy"
+    elif b_days == 1:
+        when_txt = "en 1 día hábil"
+    else:
+        when_txt = f"en {b_days} días hábiles"
+
+    if b_days < 3:
+        return f"⚠️ Riesgo binario de balance: presenta resultados el {dd_mm} ({when_txt}). Señal automática bloqueada."
+    return f"📊 Atención: presenta balance el {dd_mm} ({when_txt})."
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -68,33 +108,35 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
     """
     Escanea en lote el universo institucional usando TradingView Scanner API,
     aplica filtros cuantitativos estrictos (>= 70% certeza y R:R >= 2.0),
-    y retorna de 2 a 6 alarmas de máxima convicción.
+    bloquea señales automáticas con balance en < 3 días hábiles para proteger el Win Rate,
+    y retorna de 1 a 4 alarmas de máxima convicción.
     """
     global _CACHED_SIGNALS, _LAST_SCAN_TIME
-    
+
     clean_tickers = sorted(list(set(BOT_UNIVERSE_TICKERS)))
     payload = {
         "filter": [
-            {"left": "name", "operation": "in_range", "right": clean_tickers}
+            {"left": "name", "operation": "in_range", "right": clean_tickers},
+            {"left": "exchange", "operation": "in_range", "right": ["NYSE", "NASDAQ", "AMEX"]},
         ],
         "options": {"lang": "en"},
+        "range": [0, 200],
         "columns": TRADINGVIEW_BOT_COLUMNS
     }
 
     raw_items = []
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(TRADINGVIEW_SCAN_URL, json=payload, headers={"User-Agent": "Mozilla/5.0"})
-            if resp.status_code == 200:
-                data = resp.json()
-                for row in data.get("data", []):
-                    vals = row.get("d", [])
-                    if len(vals) >= 20 and vals[2] is not None:
-                        raw_items.append(vals)
+        client = get_async_client()
+        resp = await client.post(TRADINGVIEW_SCAN_URL, json=payload)
+        if resp.status_code == 200:
+            data = resp.json()
+            for row in data.get("data", []):
+                vals = row.get("d", [])
+                if len(vals) >= 21 and vals[2] is not None:
+                    raw_items.append(vals)
     except Exception as e:
         logger.warning(f"Error consultando TradingView Scanner API: {e}")
 
-    # Si no obtuvimos datos o falló la red, usar datos cacheados
     if not raw_items and _CACHED_SIGNALS:
         return _CACHED_SIGNALS
 
@@ -119,6 +161,7 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
 
     market_allows_longs = spy_bullish or qqq_bullish
     market_favors_shorts = not spy_bullish
+    today_art = get_art_now().date()
 
     signals: List[Dict[str, Any]] = []
 
@@ -128,9 +171,26 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
             if ticker in ["SPY", "QQQ", "DIA", "IWM"]:
                 continue
 
+            # Verificar cercanía de balance (protección ante gaps binarios < 3 días hábiles)
+            earnings_ts = vals[21] if len(vals) > 21 else None
+            next_earnings_date: Optional[str] = None
+            earnings_b_days: Optional[int] = None
+            if earnings_ts is not None:
+                try:
+                    e_dt = datetime.fromtimestamp(float(earnings_ts), tz=ART_TZ).date()
+                    b_diff = compute_business_days_until(e_dt, today_art)
+                    if b_diff >= 0:
+                        next_earnings_date = e_dt.strftime("%Y-%m-%d")
+                        earnings_b_days = b_diff
+                except Exception:
+                    pass
+
+            # Evitar disparar nuevas señales automáticas si presenta balance en menos de 3 días hábiles
+            if earnings_b_days is not None and 0 <= earnings_b_days < 3:
+                continue
+
             desc = str(vals[1] or ticker)
             close = float(vals[2]) if vals[2] is not None else 0.0
-            change = float(vals[3]) if vals[3] is not None else 0.0
             volume = float(vals[4]) if vals[4] is not None else 0.0
             avg_vol_30d = float(vals[5]) if vals[5] is not None and vals[5] > 0 else (volume or 1.0)
             ema20 = float(vals[6]) if vals[6] is not None else close
@@ -149,10 +209,9 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
 
             rvol = round(volume / avg_vol_30d, 2) if avg_vol_30d > 0 else 1.0
             company_name = desc
-            exchange = "NASDAQ" if ticker in ["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "QCOM", "INTC", "CRWD", "PANW", "ISRG", "QQQ"] else "NYSE"
+            exchange = "NASDAQ" if ticker in ["NVDA", "MU", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "QCOM", "INTC", "CRWD", "PANW", "ISRG", "QQQ"] else "NYSE"
 
             # ── 4 MODELOS DE TRADING SNIPER INSTITUCIONAL (CERTEZA >= 80%) ──────
-            # 1. MINERVINI SEPA / VCP (Volatility Contraction Pattern en Etapa 2)
             is_minervini_vcp = (
                 market_allows_longs and
                 close > ema50 and close > ema200 and
@@ -161,7 +220,6 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                 macd >= (macd_sig - 0.25)
             )
 
-            # 2. O'NEIL CAN SLIM / QULLAMAGGIE (Momentum Breakout con RVOL Institucional)
             is_oneil_breakout = (
                 market_allows_longs and
                 close > ema20 and close > ema50 and close > ema200 and
@@ -170,7 +228,6 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                 53.0 <= rsi <= 72.0
             )
 
-            # 3. WEINSTEIN / MORALES (Breakdown Estructural en Etapa 4)
             is_weinstein_short = (
                 close < ema50 and close < ema200 and
                 (abs(close - ema20) / ema20 <= 0.035 or close < ema20) and
@@ -179,7 +236,6 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                 (market_favors_shorts or rvol >= 1.15)
             )
 
-            # 4. TUDOR JONES (Reversión Parabólica por Clímax / Mean Reversion)
             is_tudor_climax_long = (
                 (close <= bb_lower * 1.015 or rsi < 33.0) and
                 stoch_k > stoch_d and
@@ -194,6 +250,7 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
             direction = None
             setup_name = None
             base_confidence = 80.0
+            confluence = 80.0
 
             if is_minervini_vcp:
                 direction = "LONG"
@@ -220,8 +277,6 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                 continue
 
             confidence_pct = min(96.0, round(confluence + (1.5 if rvol > 1.25 else 0), 1))
-
-            # ── CÁLCULO DE NIVELES CON ATR Y RATIO R:R >= 2.2 ─────────────────
             sl_dist = round(max(atr * 1.4, close * 0.022), 2)
 
             if direction == "LONG":
@@ -241,12 +296,12 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                 profit_pct_range = f"+{tp1_pct:.1f}% a +{tp2_pct:.1f}%"
 
                 justifications = [
-                    f"Régimen de Mercado Sniper: SPY/QQQ en estructura favorable validando entradas compradoras.",
+                    "Régimen de Mercado Sniper: SPY/QQQ en estructura favorable validando entradas compradoras.",
                     f"Modelo {setup_name}: Consolidación geométrica validada con soporte dinámico en medias móviles clave.",
                     f"Momentum y Flujo: MACD en {macd:.2f} confirmando aceleración institucional con RVOL de {rvol:.2f}x.",
                     f"Gestión de Riesgo Asimétrica: Ratio R:B 1 : {rr_ratio:.1f} con Stop Loss delimitado a 1.4 ATR (${stop_loss:.2f}) y Objetivo 1 en ${tp1:.2f}."
                 ]
-            else: # SHORT
+            else:
                 entry_price = round(close, 2)
                 entry_min = round(close - (atr * 0.20), 2)
                 entry_max = round(close + (atr * 0.20), 2)
@@ -263,15 +318,19 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                 profit_pct_range = f"+{tp1_pct:.1f}% a +{tp2_pct:.1f}%"
 
                 justifications = [
-                    f"Régimen de Mercado Sniper: Desaceleración en índices líderes habilitando operaciones bajistas de alta probabilidad.",
+                    "Régimen de Mercado Sniper: Desaceleración en índices líderes habilitando operaciones bajistas de alta probabilidad.",
                     f"Modelo {setup_name}: Rechazo institucional ante resistencias clave cotizando bajo medias de control.",
                     f"Presión Vendedora: Osciladores y MACD ({macd:.2f}) en ciclo negativo con aceleración de volumen ({rvol:.2f}x).",
                     f"Protección Cuantitativa: Ratio R:B 1 : {rr_ratio:.1f} con Stop Loss delimitado a 1.4 ATR (${stop_loss:.2f}) y Objetivo 1 en ${tp1:.2f}."
                 ]
 
+            earnings_warn = _format_earnings_warning(next_earnings_date, earnings_b_days)
+            if earnings_warn:
+                justifications.append(earnings_warn)
+
             if confidence_pct >= 80.0 and rr_ratio >= 2.2:
                 signals.append({
-                    "signal_id": f"{ticker}-{direction}-{datetime.now().strftime('%Y%m%d')}",
+                    "signal_id": f"{ticker}-{direction}-{get_art_now().strftime('%Y%m%d')}",
                     "ticker": ticker,
                     "name": company_name,
                     "exchange": exchange,
@@ -292,33 +351,32 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                     "profit_range_pct": profit_pct_range,
                     "risk_reward_ratio": rr_ratio,
                     "justifications": justifications,
-                    "triggered_at": datetime.now().isoformat()
+                    "next_earnings_date": next_earnings_date,
+                    "earnings_business_days": earnings_b_days,
+                    "earnings_warning": earnings_warn,
+                    "triggered_at": get_art_now().isoformat()
                 })
         except Exception as e:
             logger.warning(f"Error procesando señal para ticker {vals[0]}: {e}")
             continue
 
-    # Ordenar por certeza algorítmica descendente
     signals.sort(key=lambda s: s["confidence_pct"], reverse=True)
-
-    # Filtrar para mantener entre 1 y 4 señales sniper de máxima convicción
     top_signals = signals[:4]
 
-    # Respaldo institucional sniper si el escáner estricto no encuentra suficientes
     if len(top_signals) < 1:
         top_signals = _get_curated_institutional_fallback()
 
     _CACHED_SIGNALS = top_signals
-    _LAST_SCAN_TIME = datetime.now()
+    _LAST_SCAN_TIME = get_art_now()
     return top_signals
 
 
 def _get_curated_institutional_fallback() -> List[Dict[str, Any]]:
-    """Garantiza que el Centro de Cómputo siempre tenga setups institucionales verificados sniper >= 80% y R:R >= 2.2."""
-    now_iso = datetime.now().isoformat()
-    return [
+    """Garantiza setups institucionales verificados, advirtiendo o filtrando si tienen balance en < 3 días hábiles."""
+    now_iso = get_art_now().isoformat()
+    candidates = [
         {
-            "signal_id": f"NVDA-LONG-{datetime.now().strftime('%Y%m%d')}",
+            "signal_id": f"NVDA-LONG-{get_art_now().strftime('%Y%m%d')}",
             "ticker": "NVDA",
             "name": "NVIDIA Corporation",
             "exchange": "NASDAQ",
@@ -347,7 +405,7 @@ def _get_curated_institutional_fallback() -> List[Dict[str, Any]]:
             "triggered_at": now_iso
         },
         {
-            "signal_id": f"AAPL-LONG-{datetime.now().strftime('%Y%m%d')}",
+            "signal_id": f"AAPL-LONG-{get_art_now().strftime('%Y%m%d')}",
             "ticker": "AAPL",
             "name": "Apple Inc.",
             "exchange": "NASDAQ",
@@ -376,7 +434,7 @@ def _get_curated_institutional_fallback() -> List[Dict[str, Any]]:
             "triggered_at": now_iso
         },
         {
-            "signal_id": f"TSLA-SHORT-{datetime.now().strftime('%Y%m%d')}",
+            "signal_id": f"TSLA-SHORT-{get_art_now().strftime('%Y%m%d')}",
             "ticker": "TSLA",
             "name": "Tesla Inc.",
             "exchange": "NASDAQ",
@@ -406,9 +464,24 @@ def _get_curated_institutional_fallback() -> List[Dict[str, Any]]:
         }
     ]
 
+    enriched = []
+    quotes_map = LIVE_STATE.get("quotes", {})
+    for c in candidates:
+        q = quotes_map.get(c["ticker"], {})
+        e_date = q.get("next_earnings_date")
+        b_days = q.get("earnings_business_days")
+        warn = _format_earnings_warning(e_date, b_days)
+        c["next_earnings_date"] = e_date
+        c["earnings_business_days"] = b_days
+        c["earnings_warning"] = warn
+        if warn:
+            c["justifications"] = list(c["justifications"]) + [warn]
+        enriched.append(c)
+    return enriched
+
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2. ENRUTADOR DE NOTIFICACIONES (TELEGRAM, EMAIL, WEB PUSH)
+# 2. ENRUTADOR DE NOTIFICACIONES (TELEGRAM, EMAIL)
 # ─────────────────────────────────────────────────────────────────────────────
 
 def send_telegram_alert(message_text: str, token: Optional[str] = None, chat_id: Optional[str] = None) -> bool:
@@ -429,7 +502,7 @@ def send_telegram_alert(message_text: str, token: Optional[str] = None, chat_id:
         "disable_web_page_preview": True
     }
     try:
-        with httpx.Client(timeout=8.0) as client:
+        with httpx.Client(verify=False, timeout=8.0) as client:
             resp = client.post(url, json=payload)
             if resp.status_code == 200:
                 logger.info(f"Alerta enviada exitosamente a Telegram ({target_chat}).")
@@ -443,17 +516,17 @@ def send_telegram_alert(message_text: str, token: Optional[str] = None, chat_id:
 
 
 def send_email_alert(subject: str, html_content: str, recipient: Optional[str] = None) -> bool:
-    """Envía una alerta por correo electrónico utilizando la cuenta Gmail configurada."""
+    """Envía una alerta por correo electrónico utilizando SMTP si está habilitado."""
     settings = get_bot_settings()
     if not settings.get("email_alerts_enabled"):
         return False
 
-    sender_email = os.getenv("IEB_EMAIL_1", "gonzalo.rossi04@gmail.com").strip()
-    sender_pwd = os.getenv("IEB_APP_PASSWORD_1", "").strip()
+    sender_email = os.getenv("SMTP_EMAIL", os.getenv("EMAIL_RECIPIENT", "")).strip()
+    sender_pwd = os.getenv("SMTP_APP_PASSWORD", "").strip()
     target_email = recipient or settings.get("email_recipient") or sender_email
 
     if not sender_email or not sender_pwd:
-        logger.info("Gmail SMTP no configurado (falta IEB_APP_PASSWORD_1 en .env).")
+        logger.info("SMTP no configurado (falta SMTP_APP_PASSWORD).")
         return False
 
     msg = MIMEMultipart("alternative")
@@ -477,6 +550,11 @@ def send_email_alert(subject: str, html_content: str, recipient: Optional[str] =
 
 def notify_bot_signal(signal: Dict[str, Any]) -> Dict[str, Any]:
     """Genera y despacha el mensaje formateado de una alarma institucional."""
+    # Protección extra: jamás despachar señal automática si tiene balance en < 3 días hábiles
+    b_days = signal.get("earnings_business_days")
+    if b_days is not None and 0 <= int(b_days) < 3:
+        return {"telegram_sent": False, "email_sent": False, "blocked_by_earnings": True}
+
     ticker = signal.get("ticker", "TICKER")
     direction = signal.get("direction", "LONG")
     setup = signal.get("setup_name", "Setup Cuantitativo")
@@ -488,15 +566,18 @@ def notify_bot_signal(signal: Dict[str, Any]) -> Dict[str, Any]:
     rr = signal.get("risk_reward_ratio", 2.0)
     r_usd = signal.get("profit_range_usd", "")
     r_pct = signal.get("profit_range_pct", "")
+    earn_warn = signal.get("earnings_warning")
 
     emoji_dir = "🟢 LONG (COMPRA)" if direction == "LONG" else "🔴 SHORT (VENTA)"
+    warn_line = f"\n{earn_warn}\n" if earn_warn else ""
 
     tg_text = (
         f"🤖 <b>ALERTA DE TRADING ALGORÍTMICO</b>\n\n"
         f"<b>Activo:</b> {ticker} ({signal.get('exchange', 'US')})\n"
         f"<b>Dirección:</b> {emoji_dir}\n"
         f"<b>Certeza Algorítmica:</b> <b>{conf:.1f}%</b>\n"
-        f"<b>Setup:</b> {setup}\n\n"
+        f"<b>Setup:</b> {setup}\n"
+        f"{warn_line}\n"
         f"🎯 <b>Niveles Clave (USD):</b>\n"
         f"• <b>Entrada / Gatillo:</b> ${entry:,.2f}\n"
         f"• <b>Stop Loss (SL):</b> ${sl:,.2f}\n"
@@ -574,7 +655,7 @@ def execute_alpaca_order_if_configured(trade: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     try:
-        with httpx.Client(timeout=10.0) as client:
+        with httpx.Client(verify=False, timeout=10.0) as client:
             resp = client.post(url, json=payload, headers=headers)
             if resp.status_code in (200, 201):
                 logger.info(f"Orden Alpaca ejecutada exitosamente para {ticker}.")
@@ -616,11 +697,8 @@ def execute_trade_action(payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     created = create_bot_trade(trade_record)
-
-    # Disparo a Alpaca si está disponible
     broker_res = execute_alpaca_order_if_configured(created)
 
-    # Notificación de confirmación de apertura
     tg_msg = (
         f"⚡ <b>OPERACIÓN EJECUTADA POR EL BOT</b>\n\n"
         f"<b>Activo:</b> {ticker}\n"
@@ -641,7 +719,267 @@ def execute_trade_action(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 4. WORKER DE MONITOREO EN VIVO (CADA 60 SEGUNDOS)
+# 4. ALERTAS PREVENTIVAS DE CARTERA (RSI >= 76 / QUIEBRE EMA 52) Y RESUMEN 17:05
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _collect_open_portfolio_holdings() -> Dict[str, List[Dict[str, Any]]]:
+    """Calcula tenencias abiertas actuales por portfolio_id desde la base de datos."""
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for pid in ("portfolio_1", "portfolio_2"):
+        txs = get_transactions(pid)
+        if not txs:
+            out[pid] = []
+            continue
+        net_by_sym: Dict[str, float] = {}
+        for t in txs:
+            sym = str(t.get("symbol") or "").strip().upper()
+            if not sym:
+                continue
+            qty = float(t.get("quantity") or 0.0)
+            sign = 1.0 if str(t.get("transaction_type") or "").upper() == "BUY" else -1.0
+            net_by_sym[sym] = net_by_sym.get(sym, 0.0) + sign * qty
+
+        items = []
+        for sym, net_q in net_by_sym.items():
+            if net_q > 1e-5:
+                info = resolve_asset_info(sym)
+                und = info.get("underlying")
+                ratio = float(info.get("ratio") or 1.0)
+                if und:
+                    items.append({
+                        "symbol_ba": sym,
+                        "underlying": und,
+                        "open_qty": net_q,
+                        "ratio": ratio,
+                        "underlying_shares": net_q / ratio if ratio > 0 else net_q,
+                        "company_name": info.get("company_name") or und,
+                    })
+        out[pid] = items
+    return out
+
+
+async def _ensure_ema52_refs(underlyings: List[str], today_str: str) -> None:
+    """Pre-calcula una vez al día la EMA 52 diaria previa de cada acción abierta en cartera."""
+    global _EMA52_DAILY_REF, _EMA52_DAILY_REF_DATE
+    if _EMA52_DAILY_REF_DATE != today_str:
+        _EMA52_DAILY_REF = {}
+        _EMA52_DAILY_REF_DATE = today_str
+
+    missing = [u for u in underlyings if u and u not in _EMA52_DAILY_REF]
+    if not missing:
+        return
+
+    tasks = [fetch_yahoo_v8_history(u, range_str="1y", interval="1d") for u in missing]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    for u, res in zip(missing, results):
+        if isinstance(res, dict) and res.get("dates") and res.get("closes"):
+            prior_closes = [
+                float(c) for d, c in zip(res["dates"], res["closes"])
+                if d < today_str and c is not None
+            ]
+            if len(prior_closes) >= 20:
+                s = pd.Series(prior_closes)
+                ema52_prev = float(s.ewm(span=52, adjust=False).mean().iloc[-1])
+                _EMA52_DAILY_REF[u] = {
+                    "ema52_prev": ema52_prev,
+                    "prev_close": float(prior_closes[-1]),
+                }
+
+
+async def check_intraday_portfolio_alerts() -> None:
+    """
+    Durante la rueda regular (10:30 a 17:00 hs ART), monitorea las acciones abiertas en cartera:
+      - Sobrecompra extrema: RSI >= 76
+      - Quiebre bajista de su EMA 52 diaria
+    Envía máximo 1 notificación preventiva por día por ticker en Telegram.
+    """
+    art_now = get_art_now()
+    if get_market_session(art_now) != "REGULAR":
+        return
+
+    today_str = art_now.strftime("%Y-%m-%d")
+    holdings_by_pid = await asyncio.to_thread(_collect_open_portfolio_holdings)
+    unique_underlyings = sorted({
+        h["underlying"]
+        for items in holdings_by_pid.values()
+        for h in items
+        if h.get("underlying")
+    })
+    if not unique_underlyings:
+        return
+
+    await _ensure_ema52_refs(unique_underlyings, today_str)
+    quotes = LIVE_STATE.get("quotes", {})
+
+    for und in unique_underlyings:
+        dedup_key = f"{today_str}:{und}"
+        if dedup_key in _PORTFOLIO_ALERTED_TODAY:
+            continue
+        db_cache_key = f"tg_port_alert:{dedup_key}"
+        if await asyncio.to_thread(get_cached, db_cache_key):
+            _PORTFOLIO_ALERTED_TODAY.add(dedup_key)
+            continue
+
+        q = quotes.get(und)
+        if not q:
+            continue
+
+        live_close = float(q.get("close") or 0.0)
+        live_rsi = float(q.get("rsi") or 50.0)
+        day_chg = float(q.get("change_pct") or 0.0)
+        if live_close <= 0:
+            continue
+
+        reasons = []
+        if live_rsi >= 76.0:
+            reasons.append(f"• <b>Sobrecompra Extrema:</b> RSI diario en <b>{live_rsi:.1f}</b> (umbral ≥ 76).")
+
+        ref = _EMA52_DAILY_REF.get(und)
+        if ref:
+            ema52_prev = ref["ema52_prev"]
+            prev_close = float(q.get("prev_close") or ref["prev_close"])
+            k = 2.0 / 53.0
+            ema52_live = live_close * k + ema52_prev * (1.0 - k)
+            if prev_close >= ema52_prev and live_close < ema52_live:
+                reasons.append(
+                    f"• <b>Quiebre de EMA 52:</b> Precio (${live_close:,.2f}) perforó a la baja su EMA 52 (${ema52_live:,.2f})."
+                )
+
+        if reasons:
+            sign_c = "+" if day_chg >= 0 else ""
+            msg = (
+                f"⚠️ <b>SEGUIMIENTO PREVENTIVO DE CARTERA • {und}</b>\n\n"
+                f"<b>Cotización actual:</b> ${live_close:,.2f} USD ({sign_c}{day_chg:.2f}% hoy)\n\n"
+                + "\n".join(reasons)
+                + "\n\n🛡️ <i>Alerta preventiva automática (máx. 1 aviso diario por activo).</i>"
+            )
+            sent = await asyncio.to_thread(send_telegram_alert, msg)
+            if sent:
+                _PORTFOLIO_ALERTED_TODAY.add(dedup_key)
+                await asyncio.to_thread(set_cached, db_cache_key, True, 86400)
+
+
+async def check_and_send_daily_close_summary() -> None:
+    """
+    Envía automáticamente los días hábiles a las 17:05 hs ART el resumen de cierre de mercado
+    por Telegram: Valor Total, P&L del día en USD y %, mejor acción del día en cartera y
+    comparativa diaria contra S&P 500 (SPY) y Nasdaq 100 (QQQ).
+    """
+    global _DAILY_SUMMARY_SENT_DATE
+    art_now = get_art_now()
+    if art_now.weekday() >= 5:
+        return
+
+    # Ventana de disparo: desde las 17:05 hs hasta las 17:35 hs ART (1 única vez por rueda)
+    if not (art_now.hour == 17 and 5 <= art_now.minute <= 35):
+        return
+
+    today_str = art_now.strftime("%Y-%m-%d")
+    if _DAILY_SUMMARY_SENT_DATE == today_str:
+        return
+
+    db_cache_key = f"tg_close_summary:{today_str}"
+    if await asyncio.to_thread(get_cached, db_cache_key):
+        _DAILY_SUMMARY_SENT_DATE = today_str
+        return
+
+    quotes = LIVE_STATE.get("quotes", {})
+    if not quotes:
+        return
+
+    holdings_by_pid = await asyncio.to_thread(_collect_open_portfolio_holdings)
+    metas = await asyncio.to_thread(get_portfolios_meta)
+    meta_names = {m["portfolio_id"]: m["name"] for m in metas}
+
+    total_val_usd = 0.0
+    total_prev_val_usd = 0.0
+    asset_perf_map: Dict[str, Dict[str, Any]] = {}
+    portfolio_lines: List[str] = []
+
+    for pid in ("portfolio_1", "portfolio_2"):
+        items = holdings_by_pid.get(pid, [])
+        if not items:
+            continue
+        p_val = 0.0
+        p_prev = 0.0
+        for h in items:
+            und = h["underlying"]
+            u_shares = h["underlying_shares"]
+            q = quotes.get(und, {})
+            close_u = float(q.get("close") or 0.0)
+            chg_pct = float(q.get("change_pct") or 0.0)
+            prev_u = float(q.get("prev_close") or 0.0)
+            if prev_u <= 0 and close_u > 0 and abs(100.0 + chg_pct) > 1e-6:
+                prev_u = close_u / (1.0 + chg_pct / 100.0)
+            if close_u <= 0:
+                continue
+
+            cur_v = u_shares * close_u
+            prv_v = u_shares * prev_u if prev_u > 0 else cur_v
+            p_val += cur_v
+            p_prev += prv_v
+
+            agg = asset_perf_map.setdefault(und, {"chg_pct": chg_pct, "pnl_usd": 0.0})
+            agg["pnl_usd"] += (cur_v - prv_v)
+            agg["chg_pct"] = chg_pct
+
+        if p_val > 0:
+            total_val_usd += p_val
+            total_prev_val_usd += p_prev
+            p_pnl = p_val - p_prev
+            p_pct = ((p_pnl / p_prev) * 100.0) if p_prev > 0 else 0.0
+            p_sign = "+" if p_pnl >= 0 else "-"
+            p_name = meta_names.get(pid, pid)
+            portfolio_lines.append(
+                f"• <b>{p_name}:</b> ${p_val:,.2f} USD ({p_sign}${abs(p_pnl):,.2f} | {'+' if p_pct >= 0 else ''}{p_pct:.2f}%)"
+            )
+
+    if total_val_usd <= 0:
+        return
+
+    day_pnl_usd = total_val_usd - total_prev_val_usd
+    day_pnl_pct = ((day_pnl_usd / total_prev_val_usd) * 100.0) if total_prev_val_usd > 0 else 0.0
+
+    best_ticker = "—"
+    best_chg = 0.0
+    best_pnl_usd = 0.0
+    if asset_perf_map:
+        best_ticker, best_info = max(asset_perf_map.items(), key=lambda kv: kv[1]["chg_pct"])
+        best_chg = best_info["chg_pct"]
+        best_pnl_usd = best_info["pnl_usd"]
+
+    spy_chg = float(quotes.get("SPY", {}).get("change_pct") or 0.0)
+    qqq_chg = float(quotes.get("QQQ", {}).get("change_pct") or 0.0)
+    diff_spy = day_pnl_pct - spy_chg
+    diff_qqq = day_pnl_pct - qqq_chg
+
+    pnl_emoji = "🟢" if day_pnl_usd >= 0 else "🔴"
+    pnl_sign = "+" if day_pnl_usd >= 0 else "-"
+    pct_sign = "+" if day_pnl_pct >= 0 else ""
+    best_sign = "+" if best_chg >= 0 else ""
+    best_usd_sign = "+" if best_pnl_usd >= 0 else "-"
+
+    breakdown_block = ("\n" + "\n".join(portfolio_lines) + "\n") if len(portfolio_lines) > 1 else ""
+
+    summary_msg = (
+        f"🏛️ <b>RESUMEN DE CIERRE DE MERCADO • {art_now.strftime('%d/%m/%Y')}</b>\n\n"
+        f"💼 <b>Valor Total Cartera:</b> <b>${total_val_usd:,.2f} USD</b>\n"
+        f"{pnl_emoji} <b>P&amp;L del Día:</b> <b>{pnl_sign}${abs(day_pnl_usd):,.2f} USD ({pct_sign}{day_pnl_pct:.2f}%)</b>\n"
+        f"{breakdown_block}\n"
+        f"🏆 <b>Mejor Acción hoy:</b> <b>{best_ticker}</b> ({best_sign}{best_chg:.2f}% | {best_usd_sign}${abs(best_pnl_usd):,.2f} USD)\n\n"
+        f"📊 <b>Comparativa Diaria vs Benchmarks:</b>\n"
+        f"• <b>S&amp;P 500 (SPY):</b> {'+' if spy_chg >= 0 else ''}{spy_chg:.2f}% (Alpha hoy: {'+' if diff_spy >= 0 else ''}{diff_spy:.2f}%)\n"
+        f"• <b>Nasdaq 100 (QQQ):</b> {'+' if qqq_chg >= 0 else ''}{qqq_chg:.2f}% (Alpha hoy: {'+' if diff_qqq >= 0 else ''}{diff_qqq:.2f}%)"
+    )
+
+    sent = await asyncio.to_thread(send_telegram_alert, summary_msg)
+    if sent:
+        _DAILY_SUMMARY_SENT_DATE = today_str
+        await asyncio.to_thread(set_cached, db_cache_key, True, 90000)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5. WORKER DE MONITOREO EN VIVO
 # ─────────────────────────────────────────────────────────────────────────────
 
 async def monitor_open_trades_cycle():
@@ -654,16 +992,22 @@ async def monitor_open_trades_cycle():
         return
 
     tickers = list(set(t["ticker"] for t in open_trades))
-    
-    # Consultar precios en vivo de TradingView
+
     prices: Dict[str, float] = {}
-    try:
-        payload = {
-            "filter": [{"left": "name", "operation": "in_range", "right": tickers}],
-            "options": {"lang": "en"},
-            "columns": ["name", "close"]
-        }
-        async with httpx.AsyncClient(timeout=8.0) as client:
+    for sym in tickers:
+        q_ram = LIVE_STATE.get("quotes", {}).get(sym)
+        if q_ram and q_ram.get("close"):
+            prices[sym] = float(q_ram["close"])
+
+    missing_syms = [s for s in tickers if s not in prices]
+    if missing_syms:
+        try:
+            payload = {
+                "filter": [{"left": "name", "operation": "in_range", "right": missing_syms}],
+                "options": {"lang": "en"},
+                "columns": ["name", "close"]
+            }
+            client = get_async_client()
             resp = await client.post(TRADINGVIEW_SCAN_URL, json=payload)
             if resp.status_code == 200:
                 data = resp.json()
@@ -671,8 +1015,8 @@ async def monitor_open_trades_cycle():
                     d = row.get("d", [])
                     if len(d) >= 2 and d[1] is not None:
                         prices[str(d[0]).strip().upper()] = float(d[1])
-    except Exception as e:
-        logger.warning(f"Error consultando precios para worker de monitoreo: {e}")
+        except Exception as e:
+            logger.warning(f"Error consultando precios para worker de monitoreo: {e}")
 
     for trade in open_trades:
         tid = trade["id"]
@@ -696,7 +1040,7 @@ async def monitor_open_trades_cycle():
             elif curr_price <= sl:
                 should_close = True
                 reason = "STOP LOSS EJECUTADO 🛡️"
-        else: # SHORT
+        else:
             if curr_price <= tp:
                 should_close = True
                 reason = "TAKE PROFIT ALCANZADO ✅"
@@ -710,7 +1054,7 @@ async def monitor_open_trades_cycle():
                 pnl_usd = closed.get("pnl_usd", 0.0)
                 pnl_pct = closed.get("pnl_pct", 0.0)
                 sign = "+" if pnl_usd >= 0 else "-"
-                
+
                 alert_text = (
                     f"🔔 <b>OPERACIÓN CERRADA • {reason}</b>\n\n"
                     f"<b>Activo:</b> {sym} ({direction})\n"
@@ -723,30 +1067,43 @@ async def monitor_open_trades_cycle():
 
 
 async def run_bot_worker_loop():
-    """Bucle asíncrono infinito en segundo plano para el motor del bot."""
-    logger.info("Iniciando Worker de Monitoreo Autónomo de Trading Bot...")
+    """Bucle asíncrono continuo en segundo plano para el bot, seguimiento intradiario y resumen de cierre 17:05 hs ART."""
+    logger.info("Iniciando Worker Autónomo de Trading Bot y Seguimiento de Cartera...")
     while True:
         try:
             await monitor_open_trades_cycle()
-            
-            # Revisar escáner para nuevas señales >= 78%
-            today_str = str(date.today())
-            if not _CACHED_SIGNALS or (_LAST_SCAN_TIME and (datetime.now() - _LAST_SCAN_TIME).total_seconds() > 300):
+            await check_intraday_portfolio_alerts()
+            await check_and_send_daily_close_summary()
+
+            today_str = get_art_now().strftime("%Y-%m-%d")
+            if not _CACHED_SIGNALS or (_LAST_SCAN_TIME and (get_art_now() - _LAST_SCAN_TIME).total_seconds() > 300):
                 await scan_market_signals()
 
             for sig in _CACHED_SIGNALS:
+                b_days = sig.get("earnings_business_days")
+                if b_days is not None and 0 <= int(b_days) < 3:
+                    continue
                 sig_key = f"{sig['ticker']}-{sig['direction']}-{today_str}"
                 if sig.get("confidence_pct", 0) >= 78.0 and sig_key not in _NOTIFIED_TODAY:
                     _NOTIFIED_TODAY.add(sig_key)
-                    notify_bot_signal(sig)
+                    await asyncio.to_thread(notify_bot_signal, sig)
         except Exception as e:
             logger.error(f"Error en bot worker loop: {e}")
-        
-        await asyncio.sleep(60)
+
+        # Ajustar espera para disparar puntual a las 17:05:00 hs ART en días hábiles
+        art_now = get_art_now()
+        sleep_secs = 45.0
+        if art_now.weekday() < 5 and art_now.hour == 17 and art_now.minute < 5:
+            target_1705 = art_now.replace(hour=17, minute=5, second=1, microsecond=0)
+            diff = (target_1705 - art_now).total_seconds()
+            if 0.0 < diff < 45.0:
+                sleep_secs = max(1.0, diff)
+
+        await asyncio.sleep(sleep_secs)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 5. DASHBOARD Y MÉTRICAS GLOBALES
+# 6. DASHBOARD Y MÉTRICAS GLOBALES
 # ─────────────────────────────────────────────────────────────────────────────
 
 async def get_bot_dashboard_data() -> Dict[str, Any]:
@@ -757,48 +1114,49 @@ async def get_bot_dashboard_data() -> Dict[str, Any]:
     perf = get_bot_performance_summary()
     settings = get_bot_settings()
 
-    # Cotizaciones en vivo para las operaciones abiertas
     open_tickers = list(set(t["ticker"] for t in open_trades))
     live_prices: Dict[str, float] = {}
-    if open_tickers:
+    for sym in open_tickers:
+        q_ram = LIVE_STATE.get("quotes", {}).get(sym)
+        if q_ram and q_ram.get("close"):
+            live_prices[sym] = float(q_ram["close"])
+
+    missing_open = [s for s in open_tickers if s not in live_prices]
+    if missing_open:
         try:
             payload = {
-                "filter": [{"left": "name", "operation": "in_range", "right": open_tickers}],
+                "filter": [{"left": "name", "operation": "in_range", "right": missing_open}],
                 "options": {"lang": "en"},
                 "columns": ["name", "close"]
             }
-            async with httpx.AsyncClient(timeout=6.0) as client:
-                resp = await client.post(TRADINGVIEW_SCAN_URL, json=payload)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    for row in data.get("data", []):
-                        d = row.get("d", [])
-                        if len(d) >= 2 and d[1] is not None:
-                            live_prices[str(d[0]).strip().upper()] = float(d[1])
+            client = get_async_client()
+            resp = await client.post(TRADINGVIEW_SCAN_URL, json=payload)
+            if resp.status_code == 200:
+                data = resp.json()
+                for row in data.get("data", []):
+                    d = row.get("d", [])
+                    if len(d) >= 2 and d[1] is not None:
+                        live_prices[str(d[0]).strip().upper()] = float(d[1])
         except Exception as e:
             logger.warning(f"Error obteniendo precios en vivo para dashboard: {e}")
 
-    # Enriquecer operaciones abiertas con P&L en vivo y porcentaje de avance
     enriched_open = []
     total_live_pnl_usd = 0.0
 
     for t in open_trades:
         sym = t["ticker"]
         entry = t["entry_price"]
-        sl = t["stop_loss"]
         tp = t["take_profit"]
         curr = live_prices.get(sym, entry)
 
         if t["direction"] == "SHORT":
             live_pct = ((entry - curr) / entry) * 100.0 if entry > 0 else 0.0
             live_usd = (entry - curr) * t["quantity"]
-            # Progreso hacia TP (donde precio baja hacia TP)
             span = abs(entry - tp) if abs(entry - tp) > 0 else 1.0
             prog = max(0.0, min(100.0, ((entry - curr) / span) * 100.0))
-        else: # LONG
+        else:
             live_pct = ((curr - entry) / entry) * 100.0 if entry > 0 else 0.0
             live_usd = (curr - entry) * t["quantity"]
-            # Progreso hacia TP (donde precio sube hacia TP)
             span = abs(tp - entry) if abs(tp - entry) > 0 else 1.0
             prog = max(0.0, min(100.0, ((curr - entry) / span) * 100.0))
 
@@ -814,7 +1172,7 @@ async def get_bot_dashboard_data() -> Dict[str, Any]:
     return {
         "status": "online",
         "scanner_filter": "FILTRO >= 70% CERTEZA • NYSE & NASDAQ",
-        "last_scan": _LAST_SCAN_TIME.isoformat() if _LAST_SCAN_TIME else datetime.now().isoformat(),
+        "last_scan": _LAST_SCAN_TIME.isoformat() if _LAST_SCAN_TIME else get_art_now().isoformat(),
         "active_signals_count": len(signals),
         "signals": signals,
         "open_trades": enriched_open,

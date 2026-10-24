@@ -48,7 +48,7 @@ ASSET_UNIVERSE: Dict[str, Dict[str, Any]] = {
     "QQQ.BA":   {"underlying": "QQQ",   "ratio": 20.0,  "type": "CEDEAR",  "sector": "Benchmark ETF",   "superinvestors": ["Nasdaq 100 Benchmark"]}
 }
 
-from cedear_catalog import CEDEAR_CATALOG
+from cedear_catalog import CEDEAR_CATALOG, lookup_cedear
 
 # Combinar catálogo universal en ASSET_UNIVERSE enriqueciendo regiones y nombres
 for ticker_ba, cat_data in CEDEAR_CATALOG.items():
@@ -65,6 +65,36 @@ for ticker_ba, cat_data in CEDEAR_CATALOG.items():
     else:
         ASSET_UNIVERSE[ticker_ba]["region"] = cat_data.get("region", "EE.UU.")
         ASSET_UNIVERSE[ticker_ba]["company_name"] = cat_data.get("name", ticker_ba)
+
+
+def resolve_asset_info(symbol: str) -> Dict[str, Any]:
+    """Resuelve metadatos de cualquier símbolo BYMA o ADR subyacente contra ASSET_UNIVERSE y CEDEAR_CATALOG."""
+    s = str(symbol or "").strip().upper()
+    if s in ASSET_UNIVERSE:
+        return ASSET_UNIVERSE[s]
+    s_ba = s if s.endswith(".BA") else f"{s}.BA"
+    if s_ba in ASSET_UNIVERSE:
+        return ASSET_UNIVERSE[s_ba]
+    cat = lookup_cedear(s)
+    if cat:
+        return {
+            "underlying": cat.get("underlying"),
+            "ratio": float(cat.get("ratio", 1.0)),
+            "type": cat.get("type", "CEDEAR"),
+            "sector": cat.get("sector", "Other"),
+            "region": cat.get("region", "EE.UU."),
+            "company_name": cat.get("name", s),
+            "superinvestors": [],
+        }
+    return {
+        "underlying": s.replace(".BA", ""),
+        "ratio": 1.0,
+        "type": "CEDEAR",
+        "sector": "Other",
+        "region": "EE.UU.",
+        "company_name": s.replace(".BA", ""),
+        "superinvestors": [],
+    }
 
 
 import time
@@ -85,7 +115,7 @@ _HIST_PRICES_CACHE: Dict[str, Any] = {
 def get_historical_transaction_pricing(symbols: List[str], min_date_str: str = "2024-01-01", refresh: bool = False):
     """
     Descarga y cachea la matriz histórica de precios de cierre para los subyacentes en NYSE
-    y la serie histórica de CCL de mercado libre (GGAL.BA * 10 / GGAL).
+    y la serie histórica de CCL de mercado libre (daily_fx_rates + GGAL.BA * 10 / GGAL).
     Devuelve un helper `get_unit_price_usd(symbol, trade_date_str, price_ars) -> float`
     que retorna el precio unitario real en USD de 1 CEDEAR en la fecha exacta de la transacción.
     """
@@ -104,12 +134,18 @@ def get_historical_transaction_pricing(symbols: List[str], min_date_str: str = "
         ccl_series = cached["ccl_series"]
     else:
         underlyings = sorted(set(
-            ASSET_UNIVERSE.get(s, {}).get("underlying")
+            resolve_asset_info(s).get("underlying")
             for s in symbols_clean
-            if ASSET_UNIVERSE.get(s, {}).get("underlying") and isinstance(ASSET_UNIVERSE.get(s, {}).get("underlying"), str)
+            if resolve_asset_info(s).get("underlying") and isinstance(resolve_asset_info(s).get("underlying"), str)
         ))
-        download_list = list(set(underlyings + ["GGAL", "GGAL.BA"]))
+        download_list = list(set(underlyings + ["GGAL", "GGAL.BA", "ARS=X"]))
         start_dt = min_date_str if min_date_str else "2024-01-01"
+        try:
+            from database import get_daily_fx_rates_map, bulk_upsert_daily_fx_rates
+            db_fx_map = get_daily_fx_rates_map(start_date=start_dt)
+        except Exception:
+            db_fx_map = {}
+
         try:
             p1 = int(pd.to_datetime(start_dt).timestamp())
             p2 = int(datetime.now().timestamp()) + 86400
@@ -130,12 +166,36 @@ def get_historical_transaction_pricing(symbols: List[str], min_date_str: str = "
                         pass
             close_df = pd.DataFrame(series_dict)
             if "GGAL" in close_df.columns and "GGAL.BA" in close_df.columns:
-                ccl_series = (close_df["GGAL.BA"] * 10.0 / close_df["GGAL"]).ffill().bfill()
+                ccl_series = (close_df["GGAL.BA"] * 10.0 / close_df["GGAL"]).dropna()
             else:
-                ccl_series = pd.Series(1615.0, index=close_df.index if not close_df.empty else pd.date_range("2024-01-01", "2026-10-15"))
+                ccl_series = pd.Series(dtype=float)
+
+            # Superponer registros de daily_fx_rates (PostgreSQL/SQLite) y persistir históricos faltantes
+            fx_to_save = []
+            ofi_col = close_df["ARS=X"].dropna() if "ARS=X" in close_df.columns else pd.Series(dtype=float)
+            for dt_idx, ccl_v in ccl_series.items():
+                d_key = dt_idx.strftime("%Y-%m-%d")
+                if d_key not in db_fx_map and ccl_v > 0:
+                    ofi_v = float(ofi_col.loc[dt_idx]) if dt_idx in ofi_col.index else None
+                    fx_to_save.append({"date": d_key, "ccl": float(ccl_v), "oficial": ofi_v})
+
+            for d_key, fx_vals in db_fx_map.items():
+                if fx_vals.get("ccl", 0) > 0:
+                    ccl_series.loc[pd.Timestamp(d_key)] = float(fx_vals["ccl"])
+
+            if not ccl_series.empty:
+                ccl_series = ccl_series.sort_index().ffill().bfill()
+            else:
+                ccl_series = pd.Series(1615.0, index=close_df.index if not close_df.empty else pd.date_range("2024-01-01", datetime.now().strftime("%Y-%m-%d")))
+
+            if fx_to_save:
+                try:
+                    bulk_upsert_daily_fx_rates(fx_to_save)
+                except Exception:
+                    pass
         except Exception:
             close_df = pd.DataFrame()
-            ccl_series = pd.Series(1615.0, index=pd.date_range("2024-01-01", "2026-10-15"))
+            ccl_series = pd.Series(1615.0, index=pd.date_range("2024-01-01", datetime.now().strftime("%Y-%m-%d")))
 
         _HIST_PRICES_CACHE["close_df"] = close_df
         _HIST_PRICES_CACHE["ccl_series"] = ccl_series
@@ -144,7 +204,7 @@ def get_historical_transaction_pricing(symbols: List[str], min_date_str: str = "
 
     def get_unit_price_usd(symbol: str, trade_date_str: str, purchase_price_ars: float) -> float:
         """Determina el precio unitario en USD de 1 CEDEAR en la fecha de la transacción."""
-        mapping = ASSET_UNIVERSE.get(symbol, {"underlying": symbol.replace(".BA", ""), "ratio": 1.0})
+        mapping = resolve_asset_info(symbol)
         ratio = float(mapping.get("ratio", 1.0))
         und = mapping.get("underlying")
         ds = str(trade_date_str).replace("-", "").replace("/", "")[:8]
@@ -260,9 +320,7 @@ def parse_yahoo_portfolio_csv(filepath: str, refresh: bool = False) -> Dict[str,
                     open_cost_usd = 0.0
 
         curr_price = float(group['Current Price'].dropna().iloc[0]) if not group['Current Price'].dropna().empty else 0.0
-        mapping = ASSET_UNIVERSE.get(symbol, {
-            "underlying": symbol.replace(".BA", ""), "ratio": 1.0, "type": "UNKNOWN", "sector": "Other", "superinvestors": []
-        })
+        mapping = resolve_asset_info(symbol)
         ratio = float(mapping.get("ratio", 1.0))
         underlying_shares = (open_qty / ratio) if ratio > 0 else open_qty
         ppc_cedear_usd = (open_cost_usd / open_qty) if open_qty > 0 else 0.0

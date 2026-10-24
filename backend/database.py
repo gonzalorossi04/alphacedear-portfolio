@@ -9,17 +9,20 @@ Persistencia SQLite con SQLAlchemy:
 
 import csv
 import json
+import logging
 import time
-from datetime import datetime
+from datetime import datetime, date as dt_date
 from pathlib import Path
 import os
 import uuid
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import (
-    Column, Float, Integer, String, Text, create_engine, Boolean, DateTime, text
+    Column, Float, Integer, String, Text, create_engine, Boolean, DateTime, Date, Numeric, text
 )
 from sqlalchemy.orm import declarative_base, sessionmaker
+
+logger = logging.getLogger("alphacedear.database")
 
 # ── Conexión a Base de Datos (Cloud-Native PostgreSQL / Local SQLite) ───────────
 DB_DIR  = Path(__file__).parent / "data"
@@ -91,19 +94,14 @@ class PortfolioTransaction(Base):
     created_at       = Column(String, nullable=False)
 
 
-class SyncedIebBoleto(Base):
-    """Registro de boletos sincronizados desde IEB para evitar duplicados."""
-    __tablename__ = "synced_ieb_boletos"
+class DailyFxRate(Base):
+    """Registro histórico diario invisible de cotizaciones FX (CCL, MEP, Oficial) en segundo plano."""
+    __tablename__ = "daily_fx_rates"
 
-    boleto_number = Column(String, primary_key=True)   # Identificador único de boleto
-    comitente     = Column(String, nullable=False)     # "362866" o "365702"
-    portfolio_id  = Column(String, nullable=False)     # "portfolio_1" o "portfolio_2"
-    ticker        = Column(String, nullable=False)     # ej. "AAPL.BA"
-    op_type       = Column(String, nullable=False)     # "BUY" | "SELL"
-    quantity      = Column(Float,  nullable=False)
-    price_ars     = Column(Float,  nullable=False)
-    trade_date    = Column(String, nullable=False)     # "YYYYMMDD"
-    synced_at     = Column(String, nullable=False)
+    date    = Column(Date, primary_key=True, index=True)
+    ccl     = Column(Numeric(14, 4), nullable=False)
+    mep     = Column(Numeric(14, 4), nullable=True)
+    oficial = Column(Numeric(14, 4), nullable=True)
 
 
 class BotTrade(Base):
@@ -160,14 +158,36 @@ class FinanceTransaction(Base):
     installment_number = Column(Integer, nullable=True, default=1)
     total_installments = Column(Integer, nullable=True, default=1)
     is_installment = Column(Boolean, nullable=False, default=False)
+    is_recurring = Column(Boolean, nullable=False, default=False)
+    recurring_group_id = Column(String(64), nullable=True, index=True)
     created_at  = Column(DateTime, default=datetime.utcnow)
 
 
 # ── Crear tablas ───────────────────────────────────────────────────────────────
 Base.metadata.create_all(bind=engine)
 
+
+def ensure_daily_fx_schema():
+    """Garantiza la existencia de la tabla daily_fx_rates en PostgreSQL y SQLite."""
+    try:
+        dialect_name = engine.dialect.name
+        if dialect_name == "postgresql":
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "CREATE TABLE IF NOT EXISTS daily_fx_rates ("
+                    "date DATE PRIMARY KEY, "
+                    "ccl NUMERIC, "
+                    "mep NUMERIC, "
+                    "oficial NUMERIC);"
+                ))
+        else:
+            Base.metadata.create_all(bind=engine, tables=[DailyFxRate.__table__])
+    except Exception as e:
+        logger.warning(f"Error en ensure_daily_fx_schema: {e}")
+
+
 def ensure_finance_schema():
-    """Garantiza defensivamente la existencia de las columnas de cuotas en PostgreSQL y SQLite."""
+    """Garantiza defensivamente la existencia de las columnas de cuotas y movimientos fijos en PostgreSQL y SQLite."""
     try:
         dialect_name = engine.dialect.name
         if dialect_name == "postgresql":
@@ -176,6 +196,8 @@ def ensure_finance_schema():
                 conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS installment_number INTEGER DEFAULT 1;"))
                 conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS total_installments INTEGER DEFAULT 1;"))
                 conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS is_installment BOOLEAN DEFAULT FALSE;"))
+                conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS is_recurring BOOLEAN DEFAULT FALSE;"))
+                conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS recurring_group_id VARCHAR(64);"))
         else:
             with engine.connect() as conn:
                 res = conn.execute(text("PRAGMA table_info(finance_transactions)"))
@@ -189,10 +211,16 @@ def ensure_finance_schema():
                         conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN total_installments INTEGER DEFAULT 1"))
                     if "is_installment" not in cols:
                         conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN is_installment BOOLEAN DEFAULT 0"))
+                    if "is_recurring" not in cols:
+                        conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN is_recurring BOOLEAN DEFAULT 0"))
+                    if "recurring_group_id" not in cols:
+                        conn.execute(text("ALTER TABLE finance_transactions ADD COLUMN recurring_group_id VARCHAR(64)"))
                     conn.commit()
     except Exception as e:
         logger.warning(f"Error en ensure_finance_schema: {e}")
 
+
+ensure_daily_fx_schema()
 ensure_finance_schema()
 
 
@@ -446,76 +474,187 @@ def get_transaction_by_id(tx_id: int) -> Optional[Dict]:
         db.close()
 
 
-def is_boleto_synced(boleto_number: str) -> bool:
-    """Verifica si un boleto ya fue procesado e insertado."""
+def update_transaction(
+    tx_id: int,
+    symbol: Optional[str] = None,
+    trade_date: Optional[str] = None,
+    transaction_type: Optional[str] = None,
+    quantity: Optional[float] = None,
+    purchase_price: Optional[float] = None,
+    commission: Optional[float] = None,
+    comment: Optional[str] = None,
+) -> Optional[Dict]:
+    """Actualiza directamente cualquier dato de una operación existente por ID."""
     db = SessionLocal()
     try:
-        return db.query(SyncedIebBoleto).filter(SyncedIebBoleto.boleto_number == str(boleto_number)).first() is not None
+        tx = db.query(PortfolioTransaction).filter(PortfolioTransaction.id == int(tx_id)).first()
+        if not tx:
+            return None
+
+        if symbol is not None:
+            sym_clean = symbol.upper().strip()
+            if sym_clean and not sym_clean.endswith(".BA"):
+                sym_clean = f"{sym_clean}.BA"
+            tx.symbol = sym_clean
+        if trade_date is not None:
+            td_raw = str(trade_date).strip()
+            if "/" in td_raw:
+                parts = td_raw.split("/")
+                if len(parts) == 3 and len(parts[0]) <= 2:
+                    td_raw = f"{parts[2].zfill(4)}{parts[1].zfill(2)}{parts[0].zfill(2)}"
+            tx.trade_date = td_raw.replace("-", "").replace("/", "")[:8]
+        if transaction_type is not None:
+            tx.transaction_type = str(transaction_type).upper().strip()
+        if quantity is not None:
+            tx.quantity = float(quantity)
+        if purchase_price is not None:
+            tx.purchase_price = float(purchase_price)
+        if commission is not None:
+            tx.commission = float(commission)
+        if comment is not None:
+            tx.comment = str(comment)
+
+        db.commit()
+        db.refresh(tx)
+        return {
+            "id": tx.id,
+            "portfolio_id": tx.portfolio_id,
+            "symbol": tx.symbol,
+            "trade_date": tx.trade_date,
+            "transaction_type": tx.transaction_type,
+            "quantity": tx.quantity,
+            "purchase_price": tx.purchase_price,
+            "commission": tx.commission or 0.0,
+            "comment": tx.comment or "",
+            "source": tx.source,
+            "created_at": tx.created_at,
+        }
+    except Exception as e:
+        db.rollback()
+        raise RuntimeError(f"Error al actualizar transacción {tx_id}: {e}")
     finally:
         db.close()
 
 
-def record_synced_boleto(
-    boleto_number: str,
-    comitente: str,
-    portfolio_id: str,
-    ticker: str,
-    op_type: str,
-    quantity: float,
-    price_ars: float,
-    trade_date: str
+# ── Motor Invisible de Dólar CCL Diario (daily_fx_rates) ───────────────────────
+
+def _parse_fx_date(d_val: Any) -> dt_date:
+    if isinstance(d_val, dt_date) and not isinstance(d_val, datetime):
+        return d_val
+    if isinstance(d_val, datetime):
+        return d_val.date()
+    s = str(d_val).strip()[:10]
+    if len(s) == 8 and s.isdigit():
+        return datetime.strptime(s, "%Y%m%d").date()
+    return datetime.strptime(s, "%Y-%m-%d").date()
+
+
+def upsert_daily_fx_rate(
+    rate_date: Any,
+    ccl: float,
+    mep: Optional[float] = None,
+    oficial: Optional[float] = None,
 ) -> None:
-    """Registra un boleto sincronizado en synced_ieb_boletos."""
+    """Guarda o actualiza en segundo plano el tipo de cambio diario en daily_fx_rates."""
+    if not ccl or ccl <= 0:
+        return
+    ensure_daily_fx_schema()
     db = SessionLocal()
     try:
-        b = SyncedIebBoleto(
-            boleto_number=str(boleto_number),
-            comitente=str(comitente),
-            portfolio_id=str(portfolio_id),
-            ticker=str(ticker),
-            op_type=str(op_type).upper().strip(),
-            quantity=float(quantity),
-            price_ars=float(price_ars),
-            trade_date=str(trade_date),
-            synced_at=datetime.now().isoformat()
-        )
-        db.add(b)
+        d_obj = _parse_fx_date(rate_date)
+        row = db.query(DailyFxRate).filter(DailyFxRate.date == d_obj).first()
+        if row:
+            row.ccl = round(float(ccl), 4)
+            if mep is not None and mep > 0:
+                row.mep = round(float(mep), 4)
+            if oficial is not None and oficial > 0:
+                row.oficial = round(float(oficial), 4)
+        else:
+            db.add(DailyFxRate(
+                date=d_obj,
+                ccl=round(float(ccl), 4),
+                mep=round(float(mep), 4) if (mep is not None and mep > 0) else None,
+                oficial=round(float(oficial), 4) if (oficial is not None and oficial > 0) else None,
+            ))
         db.commit()
     except Exception as e:
         db.rollback()
-        raise RuntimeError(f"Error al registrar boleto sincronizado: {e}")
+        logger.warning(f"Error en upsert_daily_fx_rate: {e}")
     finally:
         db.close()
 
 
-def get_synced_boletos_count() -> int:
-    """Devuelve el total de boletos IEB registrados."""
+def bulk_upsert_daily_fx_rates(records: List[Dict[str, Any]]) -> int:
+    """Inserta o actualiza en lote cotizaciones históricas diarias en daily_fx_rates."""
+    if not records:
+        return 0
+    ensure_daily_fx_schema()
     db = SessionLocal()
+    count = 0
     try:
-        return db.query(SyncedIebBoleto).count()
+        existing_rows = db.query(DailyFxRate).all()
+        existing_map = {r.date: r for r in existing_rows}
+        for rec in records:
+            ccl_v = float(rec.get("ccl") or 0.0)
+            if ccl_v <= 0:
+                continue
+            d_obj = _parse_fx_date(rec["date"])
+            mep_v = rec.get("mep")
+            ofi_v = rec.get("oficial")
+            if d_obj in existing_map:
+                row = existing_map[d_obj]
+                if not row.ccl or float(row.ccl) <= 0:
+                    row.ccl = round(ccl_v, 4)
+                if mep_v and float(mep_v) > 0 and not row.mep:
+                    row.mep = round(float(mep_v), 4)
+                if ofi_v and float(ofi_v) > 0 and not row.oficial:
+                    row.oficial = round(float(ofi_v), 4)
+            else:
+                new_row = DailyFxRate(
+                    date=d_obj,
+                    ccl=round(ccl_v, 4),
+                    mep=round(float(mep_v), 4) if (mep_v and float(mep_v) > 0) else None,
+                    oficial=round(float(ofi_v), 4) if (ofi_v and float(ofi_v) > 0) else None,
+                )
+                db.add(new_row)
+                existing_map[d_obj] = new_row
+                count += 1
+        db.commit()
+        return count
+    except Exception as e:
+        db.rollback()
+        logger.warning(f"Error en bulk_upsert_daily_fx_rates: {e}")
+        return 0
     finally:
         db.close()
 
 
-def get_synced_boletos(limit: int = 50) -> List[Dict]:
-    """Retorna los últimos boletos sincronizados."""
+def get_daily_fx_rates_map(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> Dict[str, Dict[str, float]]:
+    """Retorna diccionario YYYY-MM-DD -> {ccl, mep, oficial} desde daily_fx_rates."""
+    ensure_daily_fx_schema()
     db = SessionLocal()
     try:
-        rows = db.query(SyncedIebBoleto).order_by(SyncedIebBoleto.trade_date.desc()).limit(limit).all()
-        return [
-            {
-                "boleto_number": r.boleto_number,
-                "comitente": r.comitente,
-                "portfolio_id": r.portfolio_id,
-                "ticker": r.ticker,
-                "op_type": r.op_type,
-                "quantity": r.quantity,
-                "price_ars": r.price_ars,
-                "trade_date": r.trade_date,
-                "synced_at": r.synced_at,
+        q = db.query(DailyFxRate)
+        if start_date:
+            q = q.filter(DailyFxRate.date >= _parse_fx_date(start_date))
+        if end_date:
+            q = q.filter(DailyFxRate.date <= _parse_fx_date(end_date))
+        rows = q.order_by(DailyFxRate.date.asc()).all()
+        out: Dict[str, Dict[str, float]] = {}
+        for r in rows:
+            d_key = r.date.strftime("%Y-%m-%d") if hasattr(r.date, "strftime") else str(r.date)[:10]
+            out[d_key] = {
+                "ccl": float(r.ccl) if r.ccl is not None else 0.0,
+                "mep": float(r.mep) if r.mep is not None else 0.0,
+                "oficial": float(r.oficial) if r.oficial is not None else 0.0,
             }
-            for r in rows
-        ]
+        return out
+    except Exception as e:
+        logger.warning(f"Error en get_daily_fx_rates_map: {e}")
+        return {}
     finally:
         db.close()
 
@@ -632,7 +771,7 @@ def get_bot_settings() -> Dict[str, Any]:
                 "telegram_bot_token": os.getenv("TELEGRAM_BOT_TOKEN", ""),
                 "telegram_chat_id": os.getenv("TELEGRAM_CHAT_ID", ""),
                 "email_alerts_enabled": bool(os.getenv("EMAIL_ALERTS_ENABLED", "false").lower() in ("true", "1")),
-                "email_recipient": os.getenv("EMAIL_RECIPIENT", os.getenv("IEB_EMAIL_1", "gonzalo.rossi04@gmail.com")),
+                "email_recipient": os.getenv("EMAIL_RECIPIENT", os.getenv("SMTP_EMAIL", "gonzalo.rossi04@gmail.com")),
                 "alpaca_api_key": os.getenv("ALPACA_API_KEY", ""),
                 "alpaca_secret_key": os.getenv("ALPACA_SECRET_KEY", ""),
                 "alpaca_paper_mode": True,
@@ -641,7 +780,7 @@ def get_bot_settings() -> Dict[str, Any]:
             "telegram_bot_token": setting.telegram_bot_token or "",
             "telegram_chat_id": setting.telegram_chat_id or "",
             "email_alerts_enabled": bool(setting.email_alerts_enabled),
-            "email_recipient": setting.email_recipient or os.getenv("IEB_EMAIL_1", "gonzalo.rossi04@gmail.com"),
+            "email_recipient": setting.email_recipient or os.getenv("EMAIL_RECIPIENT", os.getenv("SMTP_EMAIL", "gonzalo.rossi04@gmail.com")),
             "alpaca_api_key": setting.alpaca_api_key or "",
             "alpaca_secret_key": setting.alpaca_secret_key or "",
             "alpaca_paper_mode": bool(setting.alpaca_paper_mode),
@@ -847,8 +986,102 @@ def get_bot_performance_summary() -> Dict[str, Any]:
 
 # ── Finanzas Personales (Personal Cashflow Tracker) ───────────────────────────
 
+def _serialize_finance_tx(t: FinanceTransaction) -> Dict[str, Any]:
+    return {
+        "id": t.id,
+        "date": t.date,
+        "type": t.type,
+        "category": t.category,
+        "description": t.description,
+        "amount": t.amount,
+        "currency": t.currency,
+        "account": t.account,
+        "installment_group_id": t.installment_group_id,
+        "installment_number": t.installment_number,
+        "total_installments": t.total_installments,
+        "is_installment": bool(t.is_installment),
+        "is_recurring": bool(getattr(t, "is_recurring", False)),
+        "recurring_group_id": getattr(t, "recurring_group_id", None),
+        "created_at": t.created_at.isoformat() if t.created_at else None,
+    }
+
+
+def _sync_recurring_finance_transactions() -> None:
+    """
+    Replica automáticamente mes a mes los movimientos marcados como fijos mensuales
+    (is_recurring=True) desde su mes de origen hasta el mes calendario actual, evitando duplicados.
+    """
+    db = SessionLocal()
+    try:
+        rec_txs = (
+            db.query(FinanceTransaction)
+            .filter(FinanceTransaction.is_recurring == True)
+            .order_by(FinanceTransaction.date.asc(), FinanceTransaction.id.asc())
+            .all()
+        )
+        if not rec_txs:
+            return
+
+        now_dt = datetime.now()
+        curr_ym = now_dt.year * 12 + (now_dt.month - 1)
+        dirty = False
+
+        # Agrupar por recurring_group_id (asignando uno si falta)
+        groups: Dict[str, List[FinanceTransaction]] = {}
+        for t in rec_txs:
+            if not t.recurring_group_id:
+                t.recurring_group_id = f"rec_{t.id}_{uuid.uuid4().hex[:6]}"
+                dirty = True
+            groups.setdefault(t.recurring_group_id, []).append(t)
+
+        for rg_id, tx_list in groups.items():
+            tx_list.sort(key=lambda x: x.date)
+            template = tx_list[-1]
+            existing_months = {x.date[:7] for x in tx_list if x.date and len(x.date) >= 7}
+            try:
+                first_dt = datetime.strptime(tx_list[0].date[:10], "%Y-%m-%d")
+                tpl_day = min(int(template.date[8:10]), 28) if len(template.date) >= 10 else min(first_dt.day, 28)
+            except Exception:
+                continue
+
+            start_ym = first_dt.year * 12 + (first_dt.month - 1)
+            for ym in range(start_ym + 1, curr_ym + 1):
+                y_target = ym // 12
+                m_target = (ym % 12) + 1
+                ym_key = f"{y_target:04d}-{m_target:02d}"
+                if ym_key not in existing_months:
+                    new_date = f"{y_target:04d}-{m_target:02d}-{tpl_day:02d}"
+                    cloned = FinanceTransaction(
+                        date=new_date,
+                        type=template.type,
+                        category=template.category,
+                        description=template.description,
+                        amount=template.amount,
+                        currency=template.currency,
+                        account=template.account,
+                        installment_group_id=None,
+                        installment_number=1,
+                        total_installments=1,
+                        is_installment=False,
+                        is_recurring=True,
+                        recurring_group_id=rg_id,
+                        created_at=datetime.utcnow(),
+                    )
+                    db.add(cloned)
+                    existing_months.add(ym_key)
+                    dirty = True
+
+        if dirty:
+            db.commit()
+    except Exception as e:
+        db.rollback()
+        logger.warning(f"Error en _sync_recurring_finance_transactions: {e}")
+    finally:
+        db.close()
+
+
 def add_finance_transaction(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Crea una nueva transacción manual de ingreso o egreso (soporta planes en cuotas)."""
+    """Crea una nueva transacción manual de ingreso o egreso (soporta planes en cuotas y fijos mensuales)."""
     ensure_finance_schema()
     db = SessionLocal()
     try:
@@ -862,6 +1095,7 @@ def add_finance_transaction(data: Dict[str, Any]) -> Dict[str, Any]:
 
         is_inst = bool(data.get("is_installment", False))
         total_inst = int(data.get("total_installments", 1) or 1)
+        is_rec = bool(data.get("is_recurring", False)) and not (is_inst and total_inst > 1 and tx_type == "expense")
 
         if is_inst and total_inst > 1 and tx_type == "expense":
             group_id = f"inst_{int(time.time())}_{uuid.uuid4().hex[:6]}"
@@ -888,6 +1122,8 @@ def add_finance_transaction(data: Dict[str, Any]) -> Dict[str, Any]:
                     installment_number=n,
                     total_installments=total_inst,
                     is_installment=True,
+                    is_recurring=False,
+                    recurring_group_id=None,
                     created_at=datetime.utcnow(),
                 )
                 db.add(tx)
@@ -895,24 +1131,11 @@ def add_finance_transaction(data: Dict[str, Any]) -> Dict[str, Any]:
             db.commit()
             first_tx = created_items[0]
             db.refresh(first_tx)
-            return {
-                "id": first_tx.id,
-                "date": first_tx.date,
-                "type": first_tx.type,
-                "category": first_tx.category,
-                "description": first_tx.description,
-                "amount": first_tx.amount,
-                "currency": first_tx.currency,
-                "account": first_tx.account,
-                "installment_group_id": group_id,
-                "installment_number": 1,
-                "total_installments": total_inst,
-                "is_installment": True,
-                "created_at": first_tx.created_at.isoformat() if first_tx.created_at else None,
-            }
+            return _serialize_finance_tx(first_tx)
         else:
+            rec_group = f"rec_{int(time.time())}_{uuid.uuid4().hex[:6]}" if is_rec else None
             tx = FinanceTransaction(
-                date=base_date_str,
+                date=base_date_str[:10],
                 type=tx_type,
                 category=category,
                 description=base_desc,
@@ -923,28 +1146,67 @@ def add_finance_transaction(data: Dict[str, Any]) -> Dict[str, Any]:
                 installment_number=1,
                 total_installments=1,
                 is_installment=False,
+                is_recurring=is_rec,
+                recurring_group_id=rec_group,
                 created_at=datetime.utcnow(),
             )
             db.add(tx)
             db.commit()
             db.refresh(tx)
-            return {
-                "id": tx.id,
-                "date": tx.date,
-                "type": tx.type,
-                "category": tx.category,
-                "description": tx.description,
-                "amount": tx.amount,
-                "currency": tx.currency,
-                "account": tx.account,
-                "installment_group_id": None,
-                "installment_number": 1,
-                "total_installments": 1,
-                "is_installment": False,
-                "created_at": tx.created_at.isoformat() if tx.created_at else None,
-            }
+            result = _serialize_finance_tx(tx)
     finally:
         db.close()
+
+    if is_rec:
+        _sync_recurring_finance_transactions()
+    return result
+
+
+def update_finance_transaction(transaction_id: int, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Actualiza directamente un movimiento existente en Finanzas Personales."""
+    ensure_finance_schema()
+    db = SessionLocal()
+    trigger_sync = False
+    try:
+        tx = db.query(FinanceTransaction).filter(FinanceTransaction.id == int(transaction_id)).first()
+        if not tx:
+            return None
+
+        if "date" in data and data["date"] is not None:
+            tx.date = str(data["date"]).strip()[:10]
+        if "type" in data and data["type"] is not None:
+            tx.type = str(data["type"]).lower().strip()
+        if "category" in data and data["category"] is not None:
+            tx.category = str(data["category"]).strip()
+        if "description" in data and data["description"] is not None:
+            tx.description = str(data["description"] or "").strip()
+        if "amount" in data and data["amount"] is not None:
+            tx.amount = round(float(data["amount"]), 2)
+        if "currency" in data and data["currency"] is not None:
+            tx.currency = str(data["currency"]).upper().strip()
+        if "account" in data and data["account"] is not None:
+            tx.account = str(data["account"]).strip() or "Efectivo"
+        if "is_recurring" in data and data["is_recurring"] is not None:
+            want_rec = bool(data["is_recurring"]) and not bool(tx.is_installment)
+            tx.is_recurring = want_rec
+            if want_rec and not tx.recurring_group_id:
+                tx.recurring_group_id = f"rec_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+                trigger_sync = True
+            elif not want_rec:
+                tx.recurring_group_id = None
+
+        db.commit()
+        db.refresh(tx)
+        out = _serialize_finance_tx(tx)
+    except Exception as e:
+        db.rollback()
+        raise RuntimeError(f"Error al actualizar movimiento financiero {transaction_id}: {e}")
+    finally:
+        db.close()
+
+    if trigger_sync:
+        _sync_recurring_finance_transactions()
+    return out
 
 
 def get_finance_transactions(
@@ -956,6 +1218,7 @@ def get_finance_transactions(
     """Devuelve listado de transacciones financieras ordenadas cronológicamente descendente."""
     ensure_finance_schema()
     _seed_sample_finance_if_empty()
+    _sync_recurring_finance_transactions()
     db = SessionLocal()
     try:
         q = db.query(FinanceTransaction)
@@ -972,24 +1235,7 @@ def get_finance_transactions(
 
         q = q.order_by(FinanceTransaction.date.desc(), FinanceTransaction.id.desc())
         items = q.all()
-        return [
-            {
-                "id": t.id,
-                "date": t.date,
-                "type": t.type,
-                "category": t.category,
-                "description": t.description,
-                "amount": t.amount,
-                "currency": t.currency,
-                "account": t.account,
-                "installment_group_id": t.installment_group_id,
-                "installment_number": t.installment_number,
-                "total_installments": t.total_installments,
-                "is_installment": bool(t.is_installment),
-                "created_at": t.created_at.isoformat() if t.created_at else None,
-            }
-            for t in items
-        ]
+        return [_serialize_finance_tx(t) for t in items]
     finally:
         db.close()
 
@@ -1073,19 +1319,45 @@ def get_finance_summary(
     """Genera métricas consolidadas (KPIs, desglose de categorías y evolución mensual de año completo)."""
     ensure_finance_schema()
     _seed_sample_finance_if_empty()
+    _sync_recurring_finance_transactions()
     db = SessionLocal()
     try:
         curr = currency.upper()
         target_year = year if year else datetime.utcnow().year
         q = db.query(FinanceTransaction).filter(FinanceTransaction.currency == curr)
 
+        # Plantillas activas de movimientos fijos mensuales para proyección en meses futuros
+        rec_rows = (
+            db.query(FinanceTransaction)
+            .filter(
+                FinanceTransaction.currency == curr,
+                FinanceTransaction.is_recurring == True,
+            )
+            .order_by(FinanceTransaction.date.asc(), FinanceTransaction.id.asc())
+            .all()
+        )
+        rec_templates: Dict[str, Dict[str, Any]] = {}
+        for rt in rec_rows:
+            rg_key = rt.recurring_group_id or f"rec_single_{rt.id}"
+            if rg_key not in rec_templates:
+                rec_templates[rg_key] = {"start_ym": rt.date[:7], "months": set(), "tpl": rt}
+            rec_templates[rg_key]["months"].add(rt.date[:7])
+            rec_templates[rg_key]["tpl"] = rt
+
+        now_ym = datetime.now().strftime("%Y-%m")
+
         # Filtro de período para KPIs y categorías
         if month:
             prefix = f"{int(target_year):04d}-{int(month):02d}"
-            period_txs = q.filter(FinanceTransaction.date.startswith(prefix)).all()
+            period_txs = list(q.filter(FinanceTransaction.date.startswith(prefix)).all())
+            # Si consulta un mes futuro, proyectar movimientos fijos aún no materializados
+            if prefix > now_ym:
+                for rg_info in rec_templates.values():
+                    if prefix >= rg_info["start_ym"] and prefix not in rg_info["months"]:
+                        period_txs.append(rg_info["tpl"])
         else:
             prefix = f"{int(target_year):04d}"
-            period_txs = q.filter(FinanceTransaction.date.startswith(prefix)).all()
+            period_txs = list(q.filter(FinanceTransaction.date.startswith(prefix)).all())
 
         total_income = sum(t.amount for t in period_txs if t.type == "income")
         total_expense = sum(t.amount for t in period_txs if t.type == "expense")
@@ -1108,7 +1380,7 @@ def get_finance_summary(
             })
 
         # Gráfico "Evolución Mensual": AÑO COMPLETO (12 meses de enero a diciembre)
-        # Incluye cuotas futuras proyectadas para visualización integral de flujos
+        # Incluye cuotas futuras y movimientos fijos mensuales proyectados para visualización integral de flujos
         year_prefix = f"{int(target_year):04d}-"
         year_txs = q.filter(FinanceTransaction.date.startswith(year_prefix)).all()
 
@@ -1125,6 +1397,18 @@ def get_finance_summary(
                     month_map[m_key]["income"] += t.amount
                 elif t.type == "expense":
                     month_map[m_key]["expense"] += t.amount
+
+        # Proyección automática de movimientos fijos mensuales hacia meses futuros del año seleccionado
+        for m_num in range(1, 13):
+            m_key = f"{int(target_year):04d}-{m_num:02d}"
+            if m_key > now_ym:
+                for rg_info in rec_templates.values():
+                    if m_key >= rg_info["start_ym"] and m_key not in rg_info["months"]:
+                        tpl = rg_info["tpl"]
+                        if tpl.type == "income":
+                            month_map[m_key]["income"] += tpl.amount
+                        elif tpl.type == "expense":
+                            month_map[m_key]["expense"] += tpl.amount
 
         monthly_history = []
         for m_num in range(1, 13):

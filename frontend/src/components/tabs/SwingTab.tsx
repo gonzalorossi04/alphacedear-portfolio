@@ -40,6 +40,7 @@ import {
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { formatMoney, formatPct } from '../../utils/formatters';
+import { usePageVisibility } from '../../utils/usePageVisibility';
 
 interface SwingTabProps {
   data: SwingResponse | null;
@@ -73,7 +74,9 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   const [alpacaSecret, setAlpacaSecret] = useState('');
   const [alpacaPaper, setAlpacaPaper] = useState(true);
 
-  // 1. React Query para Dashboard del Bot (refresco automático cada 15 segundos)
+  const isPageVisible = usePageVisibility();
+
+  // 1. React Query para Dashboard del Bot (Smart Polling cada 15s solo en pestaña visible)
   const {
     data: botData,
     isLoading: loadingBot,
@@ -81,7 +84,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   } = useQuery<BotDashboardResponse>({
     queryKey: ['bot-dashboard'],
     queryFn: () => fetchBotDashboard(false),
-    refetchInterval: 15000,
+    refetchInterval: isPageVisible ? 15000 : false,
   });
 
   // 2. React Query para Configuración del Bot
@@ -531,10 +534,16 @@ export const SwingTab: React.FC<SwingTabProps> = ({
                       </div>
                     </div>
 
-                    <div className="pt-1">
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
                       <span className="text-xs font-black text-[#0F172A] bg-[#EDEFF4] px-2.5 py-1 rounded-lg inline-block">
                         {sig.setup_name}
                       </span>
+                      {sig.earnings_warning && (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-extrabold text-amber-700">
+                          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                          <span>{sig.earnings_warning}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
 

@@ -1,23 +1,24 @@
 // src/components/tabs/PortfolioTab.tsx
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppStore } from '../../store/useAppStore';
 import { 
   PlusCircle, 
   Trash2, 
+  Pencil,
+  Calendar,
+  Search,
   UploadCloud, 
   ChevronDown, 
   ChevronUp, 
   TrendingUp, 
   Layers, 
   X, 
-  CheckCircle2, 
   AlertCircle, 
   BarChart3, 
   ArrowUpDown,
   Eye,
   EyeOff,
-  RefreshCw,
   Sun,
   Moon
 } from 'lucide-react';
@@ -29,11 +30,13 @@ import {
   YAxis, 
   Tooltip 
 } from 'recharts';
-import { PortfolioResponse, PerformanceResponse, MonthlyReturnItem, YearlyReturnItem } from '../../types';
-import { addTransaction, deleteTransaction, fetchPerformance, triggerIebSync } from '../../services/api';
+import { PortfolioResponse, PerformanceResponse, MonthlyReturnItem, YearlyReturnItem, Transaction } from '../../types';
+import { addTransaction, updateTransaction, deleteTransaction, fetchPerformance, fetchCedearCatalog } from '../../services/api';
 import { StockLogo } from '../common/StockLogo';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { formatMoney, formatPct, formatQuantity } from '../../utils/formatters';
+import { CEDEAR_UNIVERSE, CedearCatalogItem } from '../../utils/cedearUniverse';
+import { usePageVisibility } from '../../utils/usePageVisibility';
 
 interface PortfolioTabProps {
   data: PortfolioResponse | null;
@@ -76,11 +79,17 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   const [sortField, setSortField] = useState<string | null>('weight');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
-  // Modal para agregar transacción manual
+  // Modal para agregar o editar transacción manual
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTxId, setEditingTxId] = useState<number | null>(null);
   const [submittingTx, setSubmittingTx] = useState(false);
-  const [syncingIeb, setSyncingIeb] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
+  const [isTickerDropdownOpen, setIsTickerDropdownOpen] = useState(false);
+  const [highlightedTickerIdx, setHighlightedTickerIdx] = useState(-1);
+  const [remoteCatalog, setRemoteCatalog] = useState<CedearCatalogItem[]>([]);
+  const tickerDropdownRef = useRef<HTMLDivElement>(null);
+  const txDateInputRef = useRef<HTMLInputElement>(null);
+  const isPageVisible = usePageVisibility();
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
 
   useEffect(() => {
@@ -88,17 +97,129 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchCedearCatalog()
+      .then((res) => {
+        if (active && Array.isArray(res?.items) && res.items.length > 0) {
+          setRemoteCatalog(res.items);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (tickerDropdownRef.current && !tickerDropdownRef.current.contains(event.target as Node)) {
+        setIsTickerDropdownOpen(false);
+        setHighlightedTickerIdx(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   const [formData, setFormData] = useState({
-    symbol: 'NVDA.BA',
-    trade_date: new Date().toISOString().slice(0, 10).replace(/-/g, ''),
+    symbol: '',
+    trade_date: new Date().toISOString().split('T')[0],
     transaction_type: 'BUY' as 'BUY' | 'SELL',
-    quantity: 1,
-    purchase_price: 15000,
-    commission: 0,
+    quantity: '1',
+    purchase_price: '',
+    commission: '0',
     comment: '',
   });
 
-  // Performance histórica reactiva
+  // Normaliza YYYYMMDD o YYYY-MM-DD a YYYY-MM-DD para <input type="date">
+  const normalizeIsoDate = (raw: string): string => {
+    if (!raw) return new Date().toISOString().split('T')[0];
+    const clean = raw.trim();
+    if (/^\d{8}$/.test(clean)) {
+      return `${clean.slice(0, 4)}-${clean.slice(4, 6)}-${clean.slice(6, 8)}`;
+    }
+    if (/^\d{4}-\d{2}-\d{2}/.test(clean)) {
+      return clean.slice(0, 10);
+    }
+    return new Date().toISOString().split('T')[0];
+  };
+
+  // Formato visual estricto dd/mm/aaaa (idéntico a FinanceTab)
+  const formatTxDateDisplay = (rawDate: string): string => {
+    if (!rawDate) return '';
+    const iso = normalizeIsoDate(rawDate);
+    const parts = iso.split('-');
+    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    return rawDate;
+  };
+
+  // Buscador predictivo de CEDEARs para el modal manual (NO autocompleta precio)
+  const modalTickerSuggestions = useMemo(() => {
+    const q = formData.symbol.trim().replace(/\.BA$/i, '').toUpperCase();
+    const universe = remoteCatalog.length > 0 ? remoteCatalog : CEDEAR_UNIVERSE;
+    if (!q) return universe.slice(0, 10);
+
+    const matches = universe.filter((item) => {
+      const baClean = item.ticker_ba.replace(/\.BA$/i, '').toUpperCase();
+      return (
+        item.ticker_usd.toUpperCase().includes(q) ||
+        baClean.includes(q) ||
+        item.name.toUpperCase().includes(q)
+      );
+    });
+
+    matches.sort((a, b) => {
+      const aExact = a.ticker_usd.toUpperCase() === q || a.ticker_ba.replace(/\.BA$/i, '').toUpperCase() === q;
+      const bExact = b.ticker_usd.toUpperCase() === q || b.ticker_ba.replace(/\.BA$/i, '').toUpperCase() === q;
+      if (aExact && !bExact) return -1;
+      if (!aExact && bExact) return 1;
+      const aStarts = a.ticker_usd.toUpperCase().startsWith(q) || a.ticker_ba.toUpperCase().startsWith(q);
+      const bStarts = b.ticker_usd.toUpperCase().startsWith(q) || b.ticker_ba.toUpperCase().startsWith(q);
+      if (aStarts && !bStarts) return -1;
+      if (!aStarts && bStarts) return 1;
+      return a.ticker_usd.localeCompare(b.ticker_usd);
+    });
+
+    return matches.slice(0, 10);
+  }, [formData.symbol, remoteCatalog]);
+
+  const openNewTransactionModal = () => {
+    setEditingTxId(null);
+    setTxError(null);
+    setFormData({
+      symbol: '',
+      trade_date: new Date().toISOString().split('T')[0],
+      transaction_type: 'BUY',
+      quantity: '1',
+      purchase_price: '',
+      commission: '0',
+      comment: '',
+    });
+    setIsTickerDropdownOpen(false);
+    setHighlightedTickerIdx(-1);
+    setIsModalOpen(true);
+  };
+
+  const openEditTransactionModal = (tx: Transaction) => {
+    setEditingTxId(tx.id);
+    setTxError(null);
+    setFormData({
+      symbol: tx.symbol.replace(/\.BA$/i, '').toUpperCase(),
+      trade_date: normalizeIsoDate(tx.trade_date),
+      transaction_type: tx.transaction_type,
+      quantity: String(tx.quantity),
+      purchase_price: String(tx.purchase_price),
+      commission: String(tx.commission ?? 0),
+      comment: tx.comment ?? '',
+    });
+    setIsTickerDropdownOpen(false);
+    setHighlightedTickerIdx(-1);
+    setIsModalOpen(true);
+  };
+
+  // Performance histórica reactiva (empalme en vivo desde caché RAM del servidor)
   const perfCurrency = currency === 'ARS' ? 'ARS' : 'Dólar Contado con Liqui';
   const { data: performanceData = null, isLoading: loadingPerf } = useQuery<PerformanceResponse | null>({
     queryKey: ['performance', selectedPortfolioId, timeframe, perfCurrency],
@@ -108,7 +229,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
       perfCurrency, 
       false
     ),
-    staleTime: 15000,
+    staleTime: 10000,
+    refetchInterval: isPageVisible ? 15000 : false,
   });
 
   // Años dinámicos por portfolio
@@ -493,29 +615,107 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return Math.max(8, Math.ceil(maxVal * 1.15));
   }, [barDataItems]);
 
-  const handleCreateTransaction = async (e: React.FormEvent) => {
+  // Detector de próximos balances en cartera abierta (0 a 5 días hábiles inclusive)
+  const upcomingEarningsBannerText = useMemo(() => {
+    if (!open_positions || open_positions.length === 0) return null;
+
+    const upcoming = open_positions
+      .filter(
+        (pos) =>
+          typeof pos.earnings_business_days === 'number' &&
+          pos.earnings_business_days >= 0 &&
+          pos.earnings_business_days <= 5 &&
+          Boolean(pos.next_earnings_date)
+      )
+      .sort((a, b) => (a.earnings_business_days ?? 99) - (b.earnings_business_days ?? 99));
+
+    if (upcoming.length === 0) return null;
+
+    const weekdays = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+    const parts = upcoming.map((pos, idx) => {
+      const ticker = (pos.underlying_usd || pos.symbol_ba.replace(/\.BA$/i, '')).toUpperCase();
+      const iso = String(pos.next_earnings_date).slice(0, 10);
+      const [yr, mo, dy] = iso.split('-').map(Number);
+      let dateLabel = iso;
+      if (yr && mo && dy) {
+        const dt = new Date(yr, mo - 1, dy);
+        const wd = weekdays[dt.getDay()];
+        const dd = String(dy).padStart(2, '0');
+        const mm = String(mo).padStart(2, '0');
+        dateLabel = `${wd} ${dd}/${mm}`;
+      }
+      const bdays = pos.earnings_business_days ?? 0;
+      const bdaysLabel =
+        bdays === 0
+          ? 'hoy'
+          : bdays === 1
+          ? 'en 1 día hábil'
+          : `en ${bdays} días hábiles`;
+
+      if (idx === 0) {
+        return `${ticker} presenta resultados el ${dateLabel} (${bdaysLabel})`;
+      }
+      return `${ticker} el ${dateLabel} (${bdaysLabel})`;
+    });
+
+    return `📊 Próximos balances en cartera: ${parts.join(' • ')}`;
+  }, [open_positions]);
+
+  const handleSaveTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmittingTx(true);
     setTxError(null);
     try {
-      const sym = formData.symbol.toUpperCase().trim();
-      const symbolFormatted = sym.endsWith('.BA') ? sym : `${sym}.BA`;
-      await addTransaction({
+      const rawSym = formData.symbol.toUpperCase().trim();
+      if (!rawSym) {
+        throw new Error('Selecciona o escribe un Ticker válido');
+      }
+      const qtyNum = Number(String(formData.quantity).replace(',', '.'));
+      const priceNum = Number(String(formData.purchase_price).replace(',', '.'));
+      if (!isFinite(qtyNum) || qtyNum <= 0) {
+        throw new Error('Ingresa una cantidad mayor a 0');
+      }
+      if (!isFinite(priceNum) || priceNum <= 0) {
+        throw new Error('Ingresa un precio unitario mayor a 0');
+      }
+
+      const catalogList = remoteCatalog.length > 0 ? remoteCatalog : CEDEAR_UNIVERSE;
+      const cleanLookup = rawSym.replace(/\.BA$/i, '');
+      const matched = catalogList.find(
+        (c) =>
+          c.ticker_usd.toUpperCase() === cleanLookup ||
+          c.ticker_ba.replace(/\.BA$/i, '').toUpperCase() === cleanLookup
+      );
+      const symbolFormatted = matched
+        ? matched.ticker_ba.toUpperCase()
+        : rawSym.endsWith('.BA')
+        ? rawSym
+        : `${rawSym}.BA`;
+
+      const payload = {
         portfolio_id: selectedPortfolioId,
         symbol: symbolFormatted,
         trade_date: formData.trade_date,
         transaction_type: formData.transaction_type,
-        quantity: Number(formData.quantity),
-        purchase_price: Number(formData.purchase_price),
+        quantity: qtyNum,
+        purchase_price: priceNum,
         commission: Number(formData.commission || 0),
         comment: formData.comment || undefined,
-      });
+      };
+
+      if (editingTxId !== null) {
+        await updateTransaction(editingTxId, payload);
+      } else {
+        await addTransaction(payload);
+      }
+
       setIsModalOpen(false);
+      setEditingTxId(null);
       queryClient.invalidateQueries({ queryKey: ['portfolio', selectedPortfolioId] });
       queryClient.invalidateQueries({ queryKey: ['performance', selectedPortfolioId] });
       onReload();
     } catch (err: any) {
-      setTxError(err.message || 'Error al guardar la transacción');
+      setTxError(err.message || 'Error al guardar la operación');
     } finally {
       setSubmittingTx(false);
     }
@@ -575,7 +775,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           </div>
 
           <button
-            onClick={() => setIsModalOpen(true)}
+            onClick={openNewTransactionModal}
             className="flex items-center gap-1.5 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] hover:bg-[#EDEFF4] px-3.5 py-2 text-xs font-bold text-[#0F172A] shadow-sm transition-all"
           >
             <PlusCircle className="h-3.5 w-3.5 text-[#0052FF]" />
@@ -1036,7 +1236,14 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         </div>
       </div>
 
-      {/* ── TABLA DE POSICIONES ABIERTAS: ALINEACIÓN PERFECTA & FUENTES GRANDES ── */}
+      {/* ── AVISO SUTIL DE BALANCES PRÓXIMOS + TABLA DE POSICIONES ABIERTAS ── */}
+      <div>
+        {upcomingEarningsBannerText && (
+          <div className="bg-[#F7F8FA] border border-[#D8DEE6] rounded-xl px-4 py-2.5 mb-3 flex items-center gap-2.5 text-xs md:text-sm font-semibold text-[#0F172A]">
+            <span>{upcomingEarningsBannerText}</span>
+          </div>
+        )}
+
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] overflow-hidden font-sans">
         {/* Encabezado de la Tabla */}
         <div className="flex items-center justify-between p-4 border-b border-[#D8DEE6]">
@@ -1062,34 +1269,6 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                 className="hidden"
               />
             </label>
-
-            {/* Sincronización Automática Dual con Broker IEB */}
-            <button
-              onClick={async () => {
-                setSyncingIeb(true);
-                try {
-                  const res = await triggerIebSync();
-                  queryClient.invalidateQueries({ queryKey: ['portfolio'] });
-                  queryClient.invalidateQueries({ queryKey: ['performance'] });
-                  onReload();
-                  if (res && res.total_new_boletos > 0) {
-                    alert(`¡Sincronización IEB exitosa! Se procesaron ${res.total_new_boletos} boletos nuevos.`);
-                  } else {
-                    alert('Sincronización IEB completada: al día (sin nuevos boletos).');
-                  }
-                } catch (err: any) {
-                  alert(`Error al sincronizar IEB: ${err.message}`);
-                } finally {
-                  setSyncingIeb(false);
-                }
-              }}
-              disabled={syncingIeb}
-              className="flex items-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-3 py-1.5 text-xs font-bold text-[#0F172A] cursor-pointer transition-all disabled:opacity-50"
-              title="Sincronizar boletos de Invertir en Bolsa (Gmail / Yahoo Mail)"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 text-[#0052FF] ${syncingIeb ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Sync IEB</span>
-            </button>
           </div>
         </div>
 
@@ -1305,6 +1484,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           </table>
         </div>
       </div>
+      </div>
 
       {/* ── SECCIONES COLAPSABLES: POSICIONES CERRADAS E HISTORIAL ── */}
       <div className="space-y-3">
@@ -1373,7 +1553,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   <tbody className="divide-y divide-[#D8DEE6]">
                     {transactions.map((tx) => (
                       <tr key={tx.id} className="hover:bg-[#EDEFF4]">
-                        <td className="py-2.5 text-[#64748B]">{tx.trade_date}</td>
+                        <td className="py-2.5 text-[#64748B] tabular-nums">{formatTxDateDisplay(tx.trade_date)}</td>
                         <td className="py-2.5 font-bold text-[#0F172A]">{tx.symbol}</td>
                         <td className="py-2.5">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
@@ -1385,13 +1565,22 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                         <td className="py-2.5 text-right font-bold tabular-nums text-[#0F172A]">{tx.quantity}</td>
                         <td className="py-2.5 text-right font-bold tabular-nums text-[#0F172A]">${tx.purchase_price.toLocaleString('es-AR')}</td>
                         <td className="py-2.5 text-right">
-                          <button
-                            onClick={() => handleDeleteTransaction(tx.id)}
-                            className="p-1 text-[#64748B] hover:text-[#E11D48] transition-colors"
-                            title="Eliminar"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              onClick={() => openEditTransactionModal(tx)}
+                              className="p-1 text-[#64748B] hover:text-[#0052FF] transition-colors"
+                              title="Editar operación"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteTransaction(tx.id)}
+                              className="p-1 text-[#64748B] hover:text-[#E11D48] transition-colors"
+                              title="Eliminar"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1403,14 +1592,19 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         )}
       </div>
 
-      {/* ── MODAL AGREGAR TRANSACCIÓN ── */}
+      {/* ── MODAL AGREGAR / EDITAR TRANSACCIÓN MANUAL ── */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-3xl border border-[#D8DEE6] bg-[#F7F8FA] p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3 mb-4">
-              <h3 className="text-base font-extrabold text-[#0F172A]">Registrar Operación</h3>
+              <h3 className="text-base font-extrabold text-[#0F172A]">
+                {editingTxId !== null ? 'Editar Operación' : 'Registrar Operación'}
+              </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setIsModalOpen(false);
+                  setEditingTxId(null);
+                }}
                 className="p-1 rounded-xl text-[#64748B] hover:bg-[#EDEFF4] hover:text-[#0F172A]"
               >
                 <X className="h-4 w-4" />
@@ -1424,29 +1618,119 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleCreateTransaction} className="space-y-4 text-xs font-bold">
-              <div>
-                <label className="text-[#64748B] block mb-1">Ticker CEDEAR</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="ej. NVDA.BA"
-                  value={formData.symbol}
-                  onChange={(e) => setFormData({ ...formData, symbol: e.target.value })}
-                  className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[#64748B] block mb-1">Fecha (YYYYMMDD)</label>
+            <form onSubmit={handleSaveTransaction} className="space-y-4 text-xs font-bold">
+              {/* Buscador Predictivo de Ticker (NO autocompleta precio ni muestra CCL) */}
+              <div ref={tickerDropdownRef} className="relative">
+                <label className="text-[#64748B] block mb-1">Ticker</label>
+                <div className="relative">
+                  <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#94A3B8] pointer-events-none" />
                   <input
                     type="text"
                     required
-                    value={formData.trade_date}
-                    onChange={(e) => setFormData({ ...formData, trade_date: e.target.value })}
-                    className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
+                    autoComplete="off"
+                    placeholder="Buscar acción (ej. NVDA, MELI, BABA)..."
+                    value={formData.symbol}
+                    onFocus={() => setIsTickerDropdownOpen(true)}
+                    onChange={(e) => {
+                      // Estrictamente actualiza symbol sin tocar purchase_price
+                      setFormData((prev) => ({ ...prev, symbol: e.target.value }));
+                      setIsTickerDropdownOpen(true);
+                      setHighlightedTickerIdx(-1);
+                    }}
+                    onKeyDown={(e) => {
+                      if (!isTickerDropdownOpen || modalTickerSuggestions.length === 0) return;
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setHighlightedTickerIdx((prev) =>
+                          prev < modalTickerSuggestions.length - 1 ? prev + 1 : 0
+                        );
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setHighlightedTickerIdx((prev) =>
+                          prev > 0 ? prev - 1 : modalTickerSuggestions.length - 1
+                        );
+                      } else if (e.key === 'Enter' && highlightedTickerIdx >= 0) {
+                        e.preventDefault();
+                        const chosen = modalTickerSuggestions[highlightedTickerIdx];
+                        if (chosen) {
+                          setFormData((prev) => ({
+                            ...prev,
+                            symbol: chosen.ticker_usd.toUpperCase(),
+                          }));
+                          setIsTickerDropdownOpen(false);
+                          setHighlightedTickerIdx(-1);
+                        }
+                      } else if (e.key === 'Escape') {
+                        setIsTickerDropdownOpen(false);
+                        setHighlightedTickerIdx(-1);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-white pl-9 pr-3 py-2 text-sm text-[#0F172A] placeholder-[#94A3B8] font-bold focus:border-[#0052FF] focus:outline-none"
                   />
+                </div>
+
+                {isTickerDropdownOpen && modalTickerSuggestions.length > 0 && (
+                  <div className="absolute left-0 right-0 mt-1.5 py-1 bg-white border border-[#D8DEE6] rounded-xl shadow-2xl z-50 max-h-60 overflow-y-auto">
+                    {modalTickerSuggestions.map((item, idx) => {
+                      const isHighlighted = idx === highlightedTickerIdx;
+                      return (
+                        <div
+                          key={item.ticker_ba}
+                          onMouseEnter={() => setHighlightedTickerIdx(idx)}
+                          onClick={() => {
+                            // Estrictamente asigna ticker sin pre-completar precio de mercado
+                            setFormData((prev) => ({
+                              ...prev,
+                              symbol: item.ticker_usd.toUpperCase(),
+                            }));
+                            setIsTickerDropdownOpen(false);
+                            setHighlightedTickerIdx(-1);
+                          }}
+                          className={`flex items-center gap-2.5 px-3 py-2 cursor-pointer transition-colors ${
+                            isHighlighted ? 'bg-[#EDEFF4]' : 'hover:bg-[#F7F8FA]'
+                          }`}
+                        >
+                          <StockLogo ticker={item.ticker_usd} size="sm" />
+                          <span className="font-extrabold text-xs text-[#0F172A] shrink-0">
+                            {item.ticker_usd}
+                          </span>
+                          <span className="text-xs font-medium text-[#64748B] truncate">
+                            {item.name}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                {/* Selector de Fecha idéntico a FinanceTab: dd/mm/aaaa + showPicker() */}
+                <div>
+                  <label className="text-[#64748B] block mb-1">Fecha</label>
+                  <div
+                    onClick={() => {
+                      try {
+                        txDateInputRef.current?.showPicker();
+                      } catch {
+                        txDateInputRef.current?.focus();
+                      }
+                    }}
+                    className="relative flex items-center justify-between w-full rounded-xl border border-[#D8DEE6] bg-white hover:border-[#0052FF] px-3 py-2 cursor-pointer transition-all group"
+                  >
+                    <span className="text-sm font-bold text-[#0F172A] tabular-nums select-none">
+                      {formatTxDateDisplay(formData.trade_date)}
+                    </span>
+                    <Calendar className="h-4 w-4 text-[#64748B] group-hover:text-[#0052FF] transition-colors pointer-events-none" />
+                    <input
+                      ref={txDateInputRef}
+                      type="date"
+                      value={formData.trade_date}
+                      onChange={(e) => setFormData({ ...formData, trade_date: e.target.value })}
+                      required
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="text-[#64748B] block mb-1">Tipo de Operación</label>
@@ -1467,10 +1751,12 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   <input
                     type="number"
                     step="any"
+                    min="0.00001"
                     required
+                    placeholder="ej. 10"
                     value={formData.quantity}
-                    onChange={(e) => setFormData({ ...formData, quantity: Number(e.target.value) })}
-                    className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
+                    onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none tabular-nums"
                   />
                 </div>
                 <div>
@@ -1478,10 +1764,12 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   <input
                     type="number"
                     step="any"
+                    min="0.01"
                     required
+                    placeholder="Precio manual ARS"
                     value={formData.purchase_price}
-                    onChange={(e) => setFormData({ ...formData, purchase_price: Number(e.target.value) })}
-                    className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold focus:border-[#0052FF] focus:outline-none"
+                    onChange={(e) => setFormData({ ...formData, purchase_price: e.target.value })}
+                    className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold placeholder-[#94A3B8] focus:border-[#0052FF] focus:outline-none tabular-nums"
                   />
                 </div>
               </div>
@@ -1489,7 +1777,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    setEditingTxId(null);
+                  }}
                   className="rounded-xl border border-[#D8DEE6] bg-white px-4 py-2 text-xs font-bold text-[#64748B] hover:bg-[#EDEFF4]"
                 >
                   Cancelar
@@ -1499,7 +1790,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   disabled={submittingTx}
                   className="rounded-xl bg-[#0052FF] hover:bg-[#0042D0] px-5 py-2 text-xs font-extrabold text-white shadow-sm disabled:opacity-50"
                 >
-                  {submittingTx ? 'Guardando...' : 'Guardar'}
+                  {submittingTx ? 'Guardando...' : editingTxId !== null ? 'Guardar Cambios' : 'Guardar'}
                 </button>
               </div>
             </form>

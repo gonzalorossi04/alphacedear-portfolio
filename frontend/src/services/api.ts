@@ -54,6 +54,28 @@ export async function addTransaction(data: {
   return res.json();
 }
 
+export async function updateTransaction(
+  txId: number,
+  data: {
+    portfolio_id: string;
+    symbol: string;
+    trade_date: string;
+    transaction_type: 'BUY' | 'SELL';
+    quantity: number;
+    purchase_price: number;
+    commission?: number;
+    comment?: string;
+  }
+): Promise<any> {
+  const res = await fetch(`${API_BASE}/portfolio/transactions/${txId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
 export async function deleteTransaction(txId: number, portfolioId: string): Promise<any> {
   const res = await fetch(`${API_BASE}/portfolio/transaction/${txId}?portfolio_id=${encodeURIComponent(portfolioId)}`, {
     method: 'DELETE',
@@ -163,14 +185,19 @@ export async function fetchMarketSummary(): Promise<MarketSummaryResponse> {
   }
 }
 
-export async function triggerIebSync(): Promise<any> {
-  const res = await fetch(`${API_BASE}/ieb/sync`, { method: 'POST' });
-  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
-  return res.json();
-}
-
-export async function fetchIebStatus(): Promise<any> {
-  const res = await fetch(`${API_BASE}/ieb/status`);
+export async function fetchCedearCatalog(): Promise<{
+  count: number;
+  items: Array<{
+    ticker_ba: string;
+    ticker_usd: string;
+    name: string;
+    ratio: number;
+    sector: string;
+    region: string;
+    type: string;
+  }>;
+}> {
+  const res = await fetch(`${API_BASE}/cedears/catalog`);
   if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
   return res.json();
 }
@@ -272,6 +299,19 @@ export async function addFinanceTransaction(
 ): Promise<{ ok: boolean; transaction: FinanceTransaction }> {
   const res = await fetch(`${API_BASE}/finance/transactions`, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+export async function updateFinanceTransaction(
+  id: number,
+  payload: NewFinanceTransaction
+): Promise<{ ok: boolean; transaction: FinanceTransaction }> {
+  const res = await fetch(`${API_BASE}/finance/transactions/${id}`, {
+    method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });

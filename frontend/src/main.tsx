@@ -8,6 +8,7 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: true,
+      refetchIntervalInBackground: false,
       retry: 1,
     },
   },

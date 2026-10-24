@@ -16,6 +16,8 @@ import shutil
 import csv
 import io
 import time
+import copy
+import logging
 import asyncio
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +33,8 @@ from pydantic import BaseModel
 import numpy as np
 import yfinance as yf
 
+logger = logging.getLogger("alphacedear.main")
+
 # ── Deshabilitar Concurrencia SQLite en yfinance usando directorio temporal limpio ──
 import tempfile
 try:
@@ -41,10 +45,17 @@ except Exception:
     pass
 
 # ── Núcleo y Motores Cuantitativos ─────────────────────────────────────────────
-from cedear_catalog import CEDEAR_CATALOG, lookup_cedear, is_valid_cedear
+from cedear_catalog import (
+    CEDEAR_CATALOG,
+    CEDEAR_TICKERS_MAP,
+    lookup_cedear,
+    is_valid_cedear,
+    get_catalog_list,
+)
 from fundamental_chart_engine import get_fundamental_chart_data
 from core_backend_init import (
     ASSET_UNIVERSE,
+    resolve_asset_info,
     parse_yahoo_portfolio_csv,
     calculate_fair_value_and_arbitrage,
     get_historical_transaction_pricing,
@@ -59,28 +70,34 @@ from bna_exchange import (
     get_dolar_oficial_history,
     get_oficial_rate_at_date,
 )
-from engines.performance_engine import compute_portfolio_performance
+from engines.performance_engine import (
+    compute_portfolio_performance,
+    splice_live_today_into_performance,
+    normalize_currency_label,
+)
 from database import (
     get_cached, set_cached, clear_cache,
-    get_transactions, add_transaction, delete_transaction,
+    get_transactions, get_transaction_by_id, add_transaction, update_transaction, delete_transaction,
     get_portfolios_meta, update_portfolio_name, seed_portfolio_from_csv,
-    get_synced_boletos, get_synced_boletos_count,
-    get_finance_summary, get_finance_transactions, add_finance_transaction, delete_finance_transaction,
-    get_finance_installments, ensure_finance_schema,
+    get_finance_summary, get_finance_transactions, add_finance_transaction,
+    update_finance_transaction, delete_finance_transaction,
+    get_finance_installments, ensure_finance_schema, ensure_daily_fx_schema,
     PortfolioTransaction, SessionLocal,
 )
 from live_market_engine import (
     LIVE_STATE,
+    LAYER2_FUNDAMENTALS_CACHE,
     refresh_live_market_state,
     background_market_worker,
+    background_layer2_worker,
     get_async_client,
     close_async_client,
     calculate_opportunity_score,
     get_market_session,
+    get_art_now,
     get_cached_deep_dive,
     set_cached_deep_dive,
 )
-from ieb_sync import sync_ieb_emails, IEB_SYNC_STATUS
 from trading_bot_engine import (
     scan_market_signals,
     get_bot_dashboard_data,
@@ -96,11 +113,14 @@ from database import (
 )
 
 
-# ── Rutas ─────────────────────────────────────────────────────────────────────
+# ── Rutas & Cachés en RAM de Cartera y Curvas (<5ms) ──────────────────────────
 BACKEND_DIR        = Path(__file__).parent
 DATA_DIR           = BACKEND_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 PORTFOLIO_CSV_PATH = DATA_DIR / "portfolio.csv"
+
+PORTFOLIO_RAM_CACHE: Dict[str, Dict[str, Any]] = {}
+PERFORMANCE_RAM_CACHE: Dict[tuple, Dict[str, Any]] = {}
 
 
 def get_all_active_symbols() -> List[str]:
@@ -114,16 +134,88 @@ def get_all_active_symbols() -> List[str]:
         return []
 
 
+def _get_or_build_portfolio_ram(portfolio_id: str, refresh: bool = False) -> Dict[str, Any]:
+    """Obtiene o construye en RAM las posiciones abiertas/cerradas de un portfolio_id."""
+    today_str = get_art_now().strftime("%Y-%m-%d")
+    cached = PORTFOLIO_RAM_CACHE.get(portfolio_id)
+    if not refresh and cached and cached.get("computed_date") == today_str:
+        return cached
+
+    transactions = get_transactions(portfolio_id)
+    if not transactions and portfolio_id == "portfolio_1" and PORTFOLIO_CSV_PATH.exists():
+        seed_portfolio_from_csv(portfolio_id)
+        transactions = get_transactions(portfolio_id)
+
+    parsed = parse_transactions_to_portfolio(transactions, refresh=refresh) if transactions else {
+        "open_positions": [], "closed_positions": [], "anomalies": []
+    }
+    entry = {
+        "transactions": transactions,
+        "parsed": parsed,
+        "computed_date": today_str,
+    }
+    PORTFOLIO_RAM_CACHE[portfolio_id] = entry
+    return entry
+
+
+async def _prewarm_portfolio_caches(portfolio_id: str) -> None:
+    """Pre-calcula en segundo plano las posiciones y series históricas YTD/ALL en RAM."""
+    try:
+        entry = await asyncio.to_thread(_get_or_build_portfolio_ram, portfolio_id, False)
+        txs = entry.get("transactions") or []
+        if not txs:
+            return
+        median_ccl = float(LIVE_STATE.get("rates", {}).get("ccl", 1615.0))
+        today_str = get_art_now().strftime("%Y-%m-%d")
+        for per in ("YTD", "ALL"):
+            for curr in ("ARS", "USD_CCL", "USD_OFICIAL"):
+                canon = normalize_currency_label(curr)
+                key = (portfolio_id, per, canon)
+                base_perf = await compute_portfolio_performance(
+                    transactions=txs,
+                    asset_universe=ASSET_UNIVERSE,
+                    period=per,
+                    currency=curr,
+                    median_ccl=median_ccl,
+                )
+                PERFORMANCE_RAM_CACHE[key] = {
+                    "date": today_str,
+                    "data": base_perf,
+                }
+    except Exception as e:
+        logger.debug(f"_prewarm_portfolio_caches({portfolio_id}) fallback: {e}")
+
+
+def invalidate_portfolio_ram_cache(portfolio_id: Optional[str] = None) -> None:
+    """Invalida automáticamente la caché en RAM al crear, editar, borrar o importar CSV."""
+    if portfolio_id:
+        PORTFOLIO_RAM_CACHE.pop(portfolio_id, None)
+        for k in list(PERFORMANCE_RAM_CACHE.keys()):
+            if k[0] == portfolio_id:
+                PERFORMANCE_RAM_CACHE.pop(k, None)
+        clear_cache(f"perf_{portfolio_id}")
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(_prewarm_portfolio_caches(portfolio_id))
+        except RuntimeError:
+            pass
+    else:
+        PORTFOLIO_RAM_CACHE.clear()
+        PERFORMANCE_RAM_CACHE.clear()
+        clear_cache("perf_")
+
+
 # ── Ciclo de Vida Lifespan de FastAPI ──────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Garantizar esquema de finanzas en PostgreSQL / SQLite
+    # Startup: Garantizar esquemas de finanzas y daily_fx_rates en PostgreSQL / SQLite
     try:
+        ensure_daily_fx_schema()
         ensure_finance_schema()
     except Exception as e:
-        logger.warning(f"Error verificando esquema de finanzas en lifespan: {e}")
+        logger.warning(f"Error verificando esquemas en lifespan: {e}")
 
-    # Refresco inicial de cotizaciones y arranque del worker de fondo
+    # Refresco inicial de cotizaciones (Capa 1) y arranque de workers de fondo
     try:
         active_syms = get_all_active_symbols()
         await refresh_live_market_state(CEDEAR_CATALOG, active_syms)
@@ -133,29 +225,24 @@ async def lifespan(app: FastAPI):
     worker_task = asyncio.create_task(
         background_market_worker(CEDEAR_CATALOG, get_all_active_symbols)
     )
-
-    # Worker de sincronización en segundo plano con Broker IEB (cada 3 minutos)
-    async def background_ieb_worker():
-        await asyncio.sleep(5)  # Espera inicial para no trabar el arranque
-        while True:
-            try:
-                await asyncio.to_thread(sync_ieb_emails)
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                print(f"[IEB] Error en worker de fondo: {e}")
-            await asyncio.sleep(180)  # 3 minutos
-
-    ieb_task = asyncio.create_task(background_ieb_worker())
-
-    # Worker de monitoreo de operaciones abiertas y señales en vivo del Bot Algorítmico
+    layer2_task = asyncio.create_task(
+        background_layer2_worker(CEDEAR_CATALOG)
+    )
     bot_task = asyncio.create_task(run_bot_worker_loop())
+
+    async def _initial_portfolio_prewarm():
+        await asyncio.sleep(1.5)
+        for pid in ("portfolio_1", "portfolio_2"):
+            await _prewarm_portfolio_caches(pid)
+
+    prewarm_task = asyncio.create_task(_initial_portfolio_prewarm())
 
     yield
 
     # Shutdown: Detención limpia de workers y cierre de cliente HTTP
+    prewarm_task.cancel()
     bot_task.cancel()
-    ieb_task.cancel()
+    layer2_task.cancel()
     worker_task.cancel()
     await close_async_client()
 
@@ -182,12 +269,22 @@ app.add_middleware(
 class TransactionCreate(BaseModel):
     portfolio_id:     str   = "portfolio_1"
     symbol:           str
-    trade_date:       str                   # YYYYMMDD
+    trade_date:       str                   # YYYYMMDD o YYYY-MM-DD o DD/MM/YYYY
     transaction_type: str                   # BUY | SELL
     quantity:         float
     purchase_price:   float                 # ARS por CEDEAR
     commission:       float = 0.0
     comment:          str   = ""
+
+
+class TransactionUpdate(BaseModel):
+    symbol:           Optional[str]   = None
+    trade_date:       Optional[str]   = None
+    transaction_type: Optional[str]   = None
+    quantity:         Optional[float] = None
+    purchase_price:   Optional[float] = None
+    commission:       Optional[float] = None
+    comment:          Optional[str]   = None
 
 
 class PortfolioNameUpdate(BaseModel):
@@ -204,6 +301,39 @@ class FinanceTransactionCreate(BaseModel):
     account: Optional[str] = "Efectivo"
     total_installments: Optional[int] = 1
     is_installment: Optional[bool] = False
+    is_recurring: Optional[bool] = False
+
+
+class FinanceTransactionUpdate(BaseModel):
+    date: Optional[str] = None
+    type: Optional[str] = None
+    category: Optional[str] = None
+    description: Optional[str] = None
+    amount: Optional[float] = None
+    currency: Optional[str] = None
+    account: Optional[str] = None
+    is_recurring: Optional[bool] = None
+
+
+def _normalize_portfolio_symbol(raw_symbol: str) -> str:
+    """Normaliza cualquier ticker (ej. 'AAPL', 'AAPL.BA', 'YPF', 'BRK-B') a su símbolo BYMA canónico."""
+    s = str(raw_symbol or "").strip().upper()
+    if not s:
+        return s
+    found = lookup_cedear(s)
+    if found and found.get("ticker_ba"):
+        return found["ticker_ba"]
+    return s if s.endswith(".BA") else f"{s}.BA"
+
+
+def _normalize_trade_date_str(td_raw: str) -> str:
+    """Normaliza fecha de entrada (YYYYMMDD, YYYY-MM-DD o DD/MM/YYYY) a YYYYMMDD."""
+    s = str(td_raw or "").strip()
+    if "/" in s:
+        parts = s.split("/")
+        if len(parts) == 3 and len(parts[0]) <= 2:
+            return f"{parts[2].zfill(4)}{parts[1].zfill(2)}{parts[0].zfill(2)}"[:8]
+    return s.replace("-", "").replace("/", "")[:8]
 
 
 # ── Serialización JSON Segura ──────────────────────────────────────────────────
@@ -255,6 +385,8 @@ def get_live_usd_price(usd_sym: str, price_ars: float = 0.0, ratio: float = 1.0,
             "premarket_change": q.get("premarket_change"),
             "postmarket_close": q.get("postmarket_close"),
             "postmarket_change": q.get("postmarket_change"),
+            "next_earnings_date": q.get("next_earnings_date"),
+            "earnings_business_days": q.get("earnings_business_days"),
         }
         return p_usd, chg_pct, info
 
@@ -267,6 +399,8 @@ def get_live_usd_price(usd_sym: str, price_ars: float = 0.0, ratio: float = 1.0,
         "premarket_change": None,
         "postmarket_close": None,
         "postmarket_change": None,
+        "next_earnings_date": None,
+        "earnings_business_days": None,
     }
 
 
@@ -359,10 +493,7 @@ def parse_transactions_to_portfolio(transactions: List[Dict], refresh: bool = Fa
                     open_cost_ars = 0.0
                     open_cost_usd = 0.0
 
-        mapping = ASSET_UNIVERSE.get(symbol, {
-            "underlying": symbol.replace(".BA", ""), "ratio": 1.0,
-            "type": "UNKNOWN", "sector": "Other", "superinvestors": []
-        })
+        mapping = resolve_asset_info(symbol)
         ratio = float(mapping.get("ratio", 1.0))
         underlying_shares = (open_qty / ratio) if ratio > 0 else open_qty
         ppc_cedear_usd     = (open_cost_usd / open_qty) if open_qty > 0 else 0.0
@@ -476,32 +607,39 @@ def list_portfolios():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# ENDPOINT 2: Portafolio Completo Bimoneda (Ultra-Rápido <15ms desde RAM)
+# ENDPOINT 1.1: Catálogo Global Exhaustivo de CEDEARs (~350+ activos BYMA/Comafi)
+# ═══════════════════════════════════════════════════════════════════════════════
+@app.get("/api/cedears/catalog")
+def get_cedears_catalog():
+    items = get_catalog_list()
+    return {"count": len(items), "items": items}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ENDPOINT 2: Portafolio Completo Bimoneda (Ultra-Rápido <5ms desde RAM)
 # ═══════════════════════════════════════════════════════════════════════════════
 @app.get("/api/portfolio")
 def get_portfolio(
     portfolio_id: str  = Query("portfolio_1", description="ID del portafolio"),
     refresh:      bool = Query(False,          description="Forzar actualización")
 ):
-    transactions = get_transactions(portfolio_id)
-    if not transactions and portfolio_id == "portfolio_1" and PORTFOLIO_CSV_PATH.exists():
-        seed_portfolio_from_csv(portfolio_id)
-        transactions = get_transactions(portfolio_id)
+    ram_entry    = _get_or_build_portfolio_ram(portfolio_id, refresh=refresh)
+    transactions = ram_entry["transactions"]
 
     if not transactions:
         return sanitize_for_json({
             "portfolio_id": portfolio_id,
             "kpi": {}, "open_positions": [], "closed_positions": [],
             "anomalies": [], "transactions": [],
-            "updated_at": datetime.now().isoformat()
+            "updated_at": get_art_now().isoformat()
         })
 
-    parsed     = parse_transactions_to_portfolio(transactions, refresh=refresh)
+    parsed     = ram_entry["parsed"]
     open_pos   = parsed["open_positions"]
     closed_pos = parsed["closed_positions"]
     anomalies  = parsed["anomalies"]
 
-    # Tipos de cambio en memoria y sesión de mercado en vivo (NY)
+    # Tipos de cambio en memoria y sesión de mercado en vivo (ART)
     rates = LIVE_STATE.get("rates", {})
     median_ccl   = float(rates.get("ccl", 1615.0))
     oficial_rate = float(rates.get("oficial_venta", 1535.0))
@@ -517,14 +655,14 @@ def get_portfolio(
 
     for pos in open_pos:
         sym   = pos["symbol_ba"]
-        uinfo = ASSET_UNIVERSE.get(sym, {})
+        uinfo = resolve_asset_info(sym)
         ratio = float(uinfo.get("ratio", pos.get("conversion_ratio", 1.0)))
-        usd_sym = uinfo.get("underlying", sym.replace(".BA", ""))
+        usd_sym = uinfo.get("underlying") or sym.replace(".BA", "")
         qty   = float(pos["open_qty"])
         cost_ars = float(pos["open_cost_ars"])
         cost_usd = float(pos.get("open_cost_usd", 0.0))
 
-        # Cotización en vivo instantánea desde RAM (TradingView Scanner)
+        # Cotización en vivo instantánea desde RAM (TradingView Scanner Capa 1)
         usd_price, day_chg_pct, info = get_live_usd_price(
             usd_sym, price_ars=pos.get("current_price_ars", 0.0), ratio=ratio, ccl_rate=median_ccl
         )
@@ -548,7 +686,7 @@ def get_portfolio(
         unrealized_pnl_usd = val_usd - cost_usd
         unrealized_pct_usd = ((val_usd / cost_usd) - 1.0) * 100.0 if cost_usd > 0 else 0.0
 
-        # Variación del día
+        # Variación del día contra el cierre oficial del día hábil anterior
         denom_chg = 1.0 + (day_chg_pct / 100.0)
         day_chg_usd = val_usd - (val_usd / denom_chg) if denom_chg != 0 else 0.0
         day_chg_ars = val_ars - (val_ars / denom_chg) if denom_chg != 0 else 0.0
@@ -560,7 +698,7 @@ def get_portfolio(
         tot_day_chg_ars += day_chg_ars
         tot_day_chg_usd += day_chg_usd
 
-        # Datos de Pre/Post Market según la sesión de NY
+        # Datos de Pre/Post Market según la sesión actual
         ext_chg = None
         ext_price = None
         if current_session == "PRE":
@@ -598,6 +736,8 @@ def get_portfolio(
             "market_session":       current_session,
             "extended_change_pct":  round(float(ext_chg), 2) if ext_chg is not None else None,
             "extended_price_usd":   round(float(ext_price), 2) if ext_price is not None else None,
+            "next_earnings_date":   info.get("next_earnings_date"),
+            "earnings_business_days": info.get("earnings_business_days"),
             "implied_ccl":          round(median_ccl, 2),
             "ccl_spread_pct":       0.0,
             "cedear_arbitrage_status": "PARIDAD NORMAL",
@@ -662,46 +802,88 @@ def get_portfolio(
         "closed_positions": closed_pos,
         "anomalies":        anomalies,
         "transactions":     transactions,
-        "updated_at":       datetime.now().isoformat()
+        "updated_at":       get_art_now().isoformat()
     })
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# ENDPOINT 3: Transacciones Manuales (Crear / Eliminar)
+# ENDPOINT 3: Transacciones Manuales (Crear / Editar / Eliminar)
 # ═══════════════════════════════════════════════════════════════════════════════
 @app.post("/api/portfolio/transaction")
-def create_transaction(tx: TransactionCreate):
+async def create_transaction(tx: TransactionCreate):
     if tx.transaction_type.upper() not in ("BUY", "SELL"):
         raise HTTPException(400, "transaction_type debe ser BUY o SELL.")
     if tx.quantity <= 0 or tx.purchase_price <= 0:
         raise HTTPException(400, "quantity y purchase_price deben ser > 0.")
 
-    new_tx = add_transaction(
-        portfolio_id=tx.portfolio_id,
-        symbol=tx.symbol,
-        trade_date=tx.trade_date,
-        transaction_type=tx.transaction_type.upper(),
-        quantity=tx.quantity,
-        purchase_price=tx.purchase_price,
-        commission=tx.commission,
-        comment=tx.comment,
-        source="manual"
+    norm_symbol = _normalize_portfolio_symbol(tx.symbol)
+    norm_date = _normalize_trade_date_str(tx.trade_date)
+
+    new_tx = await asyncio.to_thread(
+        add_transaction,
+        tx.portfolio_id,
+        norm_symbol,
+        norm_date,
+        tx.transaction_type.upper(),
+        tx.quantity,
+        tx.purchase_price,
+        tx.commission,
+        tx.comment,
+        "manual",
     )
-    clear_cache(f"perf_{tx.portfolio_id}")
+    invalidate_portfolio_ram_cache(tx.portfolio_id)
     return {"ok": True, "transaction": new_tx}
 
 
+@app.put("/api/portfolio/transactions/{tx_id}")
+@app.put("/api/portfolio/transaction/{tx_id}")
+async def edit_portfolio_transaction(tx_id: int, payload: TransactionUpdate):
+    existing = await asyncio.to_thread(get_transaction_by_id, tx_id)
+    if not existing:
+        raise HTTPException(404, f"Operación #{tx_id} no encontrada.")
+
+    if payload.transaction_type is not None and payload.transaction_type.upper() not in ("BUY", "SELL"):
+        raise HTTPException(400, "transaction_type debe ser BUY o SELL.")
+    if payload.quantity is not None and payload.quantity <= 0:
+        raise HTTPException(400, "La cantidad debe ser mayor a 0.")
+    if payload.purchase_price is not None and payload.purchase_price <= 0:
+        raise HTTPException(400, "El precio debe ser mayor a 0.")
+
+    norm_sym = _normalize_portfolio_symbol(payload.symbol) if payload.symbol is not None else None
+    norm_td = _normalize_trade_date_str(payload.trade_date) if payload.trade_date is not None else None
+
+    updated = await asyncio.to_thread(
+        update_transaction,
+        tx_id,
+        norm_sym,
+        norm_td,
+        payload.transaction_type.upper() if payload.transaction_type is not None else None,
+        payload.quantity,
+        payload.purchase_price,
+        payload.commission,
+        payload.comment,
+    )
+    if not updated:
+        raise HTTPException(404, f"Operación #{tx_id} no encontrada.")
+
+    invalidate_portfolio_ram_cache(updated["portfolio_id"])
+    return sanitize_for_json({"ok": True, "transaction": updated})
+
+
+@app.delete("/api/portfolio/transactions/{tx_id}")
 @app.delete("/api/portfolio/transaction/{tx_id}")
-def remove_transaction(tx_id: int, portfolio_id: str = Query("portfolio_1")):
-    ok = delete_transaction(tx_id)
+async def remove_transaction(tx_id: int, portfolio_id: str = Query("portfolio_1")):
+    existing = await asyncio.to_thread(get_transaction_by_id, tx_id)
+    target_pid = existing["portfolio_id"] if existing else portfolio_id
+    ok = await asyncio.to_thread(delete_transaction, tx_id)
     if not ok:
         raise HTTPException(404, f"Transacción {tx_id} no encontrada.")
-    clear_cache(f"perf_{portfolio_id}")
+    invalidate_portfolio_ram_cache(target_pid)
     return {"ok": True, "deleted_id": tx_id}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# ENDPOINT 4: Performance TWR con Años Dinámicos y Doble Benchmark (SPY + QQQ)
+# ENDPOINT 4: Performance TWR (<5ms con Pre-Cómputo en RAM + Empalme en Vivo)
 # ═══════════════════════════════════════════════════════════════════════════════
 @app.get("/api/portfolio/performance")
 async def get_performance(
@@ -713,15 +895,17 @@ async def get_performance(
     refresh:      bool = Query(False)
 ):
     """
-    Retorna la serie TWR sin dividendos con soporte exclusivo para YTD, ALL y CUSTOM,
-    doble benchmark contra S&P 500 y Nasdaq 100, y retornos mensuales estructurados.
+    Retorna la serie TWR sin dividendos con soporte exclusivo para YTD, ALL y CUSTOM.
+    Para YTD y ALL utiliza la serie pre-calculada en RAM empalmando en tiempo real (<5ms)
+    el punto de hoy con los precios en RAM de LIVE_STATE.
     """
-    transactions = get_transactions(portfolio_id)
+    ram_entry = await asyncio.to_thread(_get_or_build_portfolio_ram, portfolio_id, refresh)
+    transactions = ram_entry["transactions"]
     if not transactions:
         return sanitize_for_json({
             "period": period,
             "currency": currency,
-            "available_years": [datetime.today().year],
+            "available_years": [get_art_now().year],
             "period_return_pct": 0.0,
             "period_pnl_amount": 0.0,
             "benchmark_spy_pct": None,
@@ -731,26 +915,59 @@ async def get_performance(
             "series": [],
             "monthly_returns": [],
             "yearly_returns": [],
-            "computed_at": datetime.now().isoformat()
+            "computed_at": get_art_now().isoformat()
         })
 
+    period_upper = str(period).strip().upper()
+    if period_upper not in ("YTD", "ALL", "CUSTOM"):
+        period_upper = "ALL" if period_upper == "1Y" else "YTD"
+    canon_curr = normalize_currency_label(currency)
+    today_str = get_art_now().strftime("%Y-%m-%d")
+
     rates = LIVE_STATE.get("rates", {})
+    quotes = LIVE_STATE.get("quotes", {})
     median_ccl = float(rates.get("ccl", 1615.0))
+    open_pos_raw = ram_entry["parsed"].get("open_positions", [])
+
+    cache_key = (portfolio_id, period_upper, canon_curr)
+    if period_upper in ("YTD", "ALL") and not refresh:
+        cached_perf = PERFORMANCE_RAM_CACHE.get(cache_key)
+        if cached_perf and cached_perf.get("date") == today_str:
+            spliced = splice_live_today_into_performance(
+                cached_perf["data"],
+                open_pos_raw,
+                quotes,
+                rates,
+            )
+            return sanitize_for_json(spliced)
 
     try:
-        result = await compute_portfolio_performance(
+        base_result = await compute_portfolio_performance(
             transactions=transactions,
             asset_universe=ASSET_UNIVERSE,
-            period=period,
+            period=period_upper,
             currency=currency,
             median_ccl=median_ccl,
             start_date=start_date,
             end_date=end_date,
         )
+        if period_upper in ("YTD", "ALL"):
+            PERFORMANCE_RAM_CACHE[cache_key] = {
+                "date": today_str,
+                "data": base_result,
+            }
+            spliced = splice_live_today_into_performance(
+                base_result,
+                open_pos_raw,
+                quotes,
+                rates,
+            )
+            return sanitize_for_json(spliced)
+
+        clean_custom = {k: v for k, v in base_result.items() if k != "_splice_meta"}
+        return sanitize_for_json(clean_custom)
     except Exception as e:
         raise HTTPException(500, f"Error calculando performance: {e}")
-
-    return sanitize_for_json(result)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -872,6 +1089,7 @@ async def upload_portfolio_csv(
     finally:
         db.close()
 
+    invalidate_portfolio_ram_cache(portfolio_id)
     return {"ok": True, "portfolio_id": portfolio_id, "mode": mode, "rows_inserted": inserted}
 
 
@@ -959,26 +1177,47 @@ def get_asset_detail(
             detail="Activo no disponible en el universo CEDEAR (BYMA). Solo se permite consultar activos con programa de CEDEAR autorizado en Argentina."
         )
 
-    # 1. Caché en Memoria RAM (10 minutos TTL para respuestas instantáneas <5ms)
+    c_found = lookup_cedear(clean_ticker)
+    ba_ticker  = c_found["ticker_ba"] if c_found and c_found.get("ticker_ba") else (clean_ticker if clean_ticker.endswith(".BA") else f"{clean_ticker}.BA")
+    usd_ticker = (c_found.get("underlying") if c_found else None) or clean_ticker.replace(".BA", "")
+
+    # 1. Capa 2 en Memoria RAM (TTL 8 horas) + Inyección en Vivo de Capa 1 (<3ms)
     if not refresh:
-        cached = get_cached_deep_dive(clean_ticker)
+        cached = get_cached_deep_dive(usd_ticker)
         if cached:
+            rates_live = LIVE_STATE.get("rates", {})
+            ccl_live = float(rates_live.get("ccl", 1615.0))
+            live_u, live_chg, live_info = get_live_usd_price(usd_ticker, ccl_rate=ccl_live)
+            if live_u > 0 and isinstance(cached.get("bloomberg"), dict):
+                prof = cached["bloomberg"].get("profile", {})
+                prof["price_usd"] = round(live_u, 2)
+                prof["day_change_pct"] = round(live_chg, 2)
+                h52 = float(prof.get("high_52w") or live_info.get("fiftyTwoWeekHigh") or 0.0)
+                l52 = float(prof.get("low_52w") or live_info.get("fiftyTwoWeekLow") or 0.0)
+                if h52 > 0:
+                    prof["dist_high_52w_pct"] = round(((live_u - h52) / h52) * 100.0, 2)
+                if l52 > 0:
+                    prof["dist_low_52w_pct"] = round(((live_u - l52) / l52) * 100.0, 2)
+                af = cached["bloomberg"].get("analyst_forecast", {})
+                if af.get("target_mean"):
+                    af["upside_mean_pct"] = round(((float(af["target_mean"]) - live_u) / live_u) * 100.0, 2)
+                if af.get("target_high"):
+                    af["upside_high_pct"] = round(((float(af["target_high"]) - live_u) / live_u) * 100.0, 2)
+                if af.get("target_low"):
+                    af["upside_low_pct"] = round(((float(af["target_low"]) - live_u) / live_u) * 100.0, 2)
+                cached["price_usd"] = round(live_u, 2)
+                cached["updated_at"] = get_art_now().isoformat()
             return cached
 
-    ba_ticker  = clean_ticker if clean_ticker.endswith(".BA") else f"{clean_ticker}.BA"
-    usd_ticker = clean_ticker.replace(".BA", "")
-
-    if ba_ticker not in ASSET_UNIVERSE:
-        c_found = lookup_cedear(clean_ticker)
-        if c_found:
-            ASSET_UNIVERSE[ba_ticker] = {
-                "underlying": c_found.get("underlying", usd_ticker),
-                "ratio": c_found.get("ratio", 1.0),
-                "type": c_found.get("type", "CEDEAR"),
-                "sector": c_found.get("sector", "General"),
-                "region": c_found.get("region", "Global"),
-                "superinvestors": []
-            }
+    if ba_ticker not in ASSET_UNIVERSE and c_found:
+        ASSET_UNIVERSE[ba_ticker] = {
+            "underlying": c_found.get("underlying", usd_ticker),
+            "ratio": c_found.get("ratio", 1.0),
+            "type": c_found.get("type", "CEDEAR"),
+            "sector": c_found.get("sector", "General"),
+            "region": c_found.get("region", "Global"),
+            "superinvestors": []
+        }
 
     try:
         a360 = get_asset_360(ba_ticker, period=period, interval=interval)
@@ -987,13 +1226,13 @@ def get_asset_detail(
         a360 = {"error": str(e)}
 
     if "error" in a360 or not a360:
-        c_found = lookup_cedear(clean_ticker) or {}
+        c_meta = c_found or {}
         a360 = {
             "ticker_ba": ba_ticker,
             "usd_ticker": usd_ticker,
-            "company_name": c_found.get("name", usd_ticker),
-            "sector": c_found.get("sector", "General"),
-            "region": c_found.get("region", "Global"),
+            "company_name": c_meta.get("name", usd_ticker),
+            "sector": c_meta.get("sector", "General"),
+            "region": c_meta.get("region", "Global"),
             "price_usd": 0.0,
             "chart_candles": [],
             "earnings_history": [],
@@ -1006,8 +1245,9 @@ def get_asset_detail(
     rates = LIVE_STATE.get("rates", {})
     ccl = float(rates.get("ccl", 1615.0))
     usd_price, _, info = get_live_usd_price(a360["usd_ticker"], ccl_rate=ccl)
+    l2_fund = LAYER2_FUNDAMENTALS_CACHE.get(a360["usd_ticker"], {})
 
-    # Combinar info técnica de TradingView con datos yfinance de a360
+    # Combinar info técnica de TradingView + Capa 2 con datos yfinance de a360
     merged_info = {**(a360.get("yf_info") or {})}
     merged_info["currentPrice"] = usd_price if usd_price > 0 else float(merged_info.get("currentPrice") or 0.0)
     merged_info["regularMarketPrice"] = merged_info["currentPrice"]
@@ -1017,6 +1257,16 @@ def get_asset_detail(
         merged_info["fiftyTwoWeekLow"] = info["fiftyTwoWeekLow"]
     if info.get("trailingPE"):
         merged_info["trailingPE"] = info["trailingPE"]
+    if not merged_info.get("priceToBook") and l2_fund.get("pb_fq"):
+        merged_info["priceToBook"] = l2_fund["pb_fq"]
+    if not merged_info.get("priceToSalesTrailing12Months") and l2_fund.get("ps_ttm"):
+        merged_info["priceToSalesTrailing12Months"] = l2_fund["ps_ttm"]
+    if not merged_info.get("targetMeanPrice") and l2_fund.get("target_mean"):
+        merged_info["targetMeanPrice"] = l2_fund["target_mean"]
+    if not merged_info.get("targetHighPrice") and l2_fund.get("target_high"):
+        merged_info["targetHighPrice"] = l2_fund["target_high"]
+    if not merged_info.get("targetLowPrice") and l2_fund.get("target_low"):
+        merged_info["targetLowPrice"] = l2_fund["target_low"]
 
     # Fallback 52 semanas: calcular high/low de las últimas 252 velas diarias de chart_candles
     candles = a360.get("chart_candles", [])
@@ -1315,7 +1565,7 @@ def get_asset_detail(
         "updated_at": datetime.now().isoformat()
     }
     sanitized = sanitize_for_json(combined)
-    set_cached_deep_dive(clean_ticker, sanitized)
+    set_cached_deep_dive(usd_ticker, sanitized)
     return sanitized
 
 
@@ -1349,32 +1599,6 @@ def get_swing_scanner(refresh: bool = Query(False)):
         "short_opportunities": all_shorts,
         "updated_at":        datetime.now().isoformat()
     })
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# ENDPOINT 8: Sincronización Automática con Broker IEB
-# ═══════════════════════════════════════════════════════════════════════════════
-@app.post("/api/ieb/sync")
-async def trigger_ieb_sync():
-    """Ejecuta sincronización de boletos de ambas cuentas de IEB bajo demanda."""
-    try:
-        res = await asyncio.to_thread(sync_ieb_emails)
-        return sanitize_for_json(res)
-    except Exception as e:
-        raise HTTPException(500, f"Error durante sincronización IEB: {e}")
-
-
-@app.get("/api/ieb/status")
-def get_ieb_status():
-    """Retorna el estado de la sincronización IEB y los últimos boletos procesados."""
-    try:
-        recent = get_synced_boletos(limit=30)
-        return sanitize_for_json({
-            "status": IEB_SYNC_STATUS,
-            "recent_boletos": recent,
-        })
-    except Exception as e:
-        raise HTTPException(500, f"Error consultando estado IEB: {e}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1428,9 +1652,9 @@ async def close_bot_trade_endpoint(trade_id: int):
 
         sym = trade["ticker"]
         exit_price = trade["entry_price"]
-        state = LIVE_STATE.get(f"{sym}.BA") or LIVE_STATE.get(sym)
-        if state and state.get("usd_price"):
-            exit_price = float(state["usd_price"])
+        q_state = LIVE_STATE.get("quotes", {}).get(sym)
+        if q_state and q_state.get("close"):
+            exit_price = float(q_state["close"])
 
         closed = close_bot_trade_db(trade_id, exit_price, "Cierre Manual desde la App")
         if not closed:
@@ -1548,10 +1772,32 @@ def create_finance_transaction_endpoint(payload: FinanceTransactionCreate):
         raise HTTPException(400, "El monto debe ser estrictamente mayor a 0.")
     try:
         ensure_finance_schema()
-        tx = add_finance_transaction(payload.dict())
+        raw_dict = payload.model_dump() if hasattr(payload, "model_dump") else payload.dict()
+        tx = add_finance_transaction(raw_dict)
         return sanitize_for_json({"ok": True, "transaction": tx})
     except Exception as e:
         raise HTTPException(500, f"Error creando movimiento financiero: {e}")
+
+
+@app.put("/api/finance/transactions/{tx_id}")
+def update_finance_transaction_endpoint(tx_id: int, payload: FinanceTransactionUpdate):
+    if payload.amount is not None and payload.amount <= 0:
+        raise HTTPException(400, "El monto debe ser estrictamente mayor a 0.")
+    try:
+        ensure_finance_schema()
+        raw_dict = (
+            payload.model_dump(exclude_unset=True)
+            if hasattr(payload, "model_dump")
+            else payload.dict(exclude_unset=True)
+        )
+        updated = update_finance_transaction(tx_id, raw_dict)
+        if not updated:
+            raise HTTPException(404, f"Transacción #{tx_id} no encontrada.")
+        return sanitize_for_json({"ok": True, "transaction": updated})
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Error actualizando movimiento financiero #{tx_id}: {e}")
 
 
 @app.delete("/api/finance/transactions/{tx_id}")

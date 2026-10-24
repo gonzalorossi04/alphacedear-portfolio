@@ -86,6 +86,8 @@ export interface OpenPosition {
   market_session?: 'REGULAR' | 'PRE' | 'POST';
   extended_change_pct?: number | null;
   extended_price_usd?: number | null;
+  next_earnings_date?: string | null;
+  earnings_business_days?: number | null;
 }
 
 export interface ClosedPosition {
@@ -528,6 +530,9 @@ export interface BotSignal {
   risk_reward_ratio: number;
   justifications: string[];
   triggered_at: string;
+  next_earnings_date?: string | null;
+  earnings_business_days?: number | null;
+  earnings_warning?: string | null;
 }
 
 export interface BotTradeItem {
@@ -600,6 +605,8 @@ export interface FinanceTransaction {
   installment_number?: number;
   total_installments?: number;
   is_installment?: boolean;
+  is_recurring?: boolean;
+  recurring_group_id?: string | null;
   created_at?: string;
 }
 
@@ -640,6 +647,7 @@ export interface NewFinanceTransaction {
   account?: string;
   total_installments?: number;
   is_installment?: boolean;
+  is_recurring?: boolean;
 }
 
 export interface FinanceInstallmentPlan {

@@ -7,6 +7,7 @@ import {
   TrendingDown,
   PiggyBank,
   Plus,
+  Pencil,
   Trash2,
   RefreshCw,
   X,
@@ -40,11 +41,12 @@ import {
   fetchFinanceTransactions,
   fetchFinanceInstallments,
   addFinanceTransaction,
+  updateFinanceTransaction,
   deleteFinanceTransaction,
 } from '../../services/api';
 import { formatMoney, formatPct } from '../../utils/formatters';
 import { LoadingSpinner } from '../common/LoadingSpinner';
-import { FinanceInstallmentPlan } from '../../types';
+import { FinanceInstallmentPlan, FinanceTransaction } from '../../types';
 
 const INCOME_CATEGORIES = ['Sueldo', 'Ingreso Extra'] as const;
 const EXPENSE_CATEGORIES = [
@@ -90,11 +92,12 @@ export const FinanceTab: React.FC = () => {
   const [filterType, setFilterType] = useState<'ALL' | 'income' | 'expense'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTxId, setEditingTxId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [showCuotasSection, setShowCuotasSection] = useState(true);
   const dateInputRef = useRef<HTMLInputElement>(null);
 
-  // Formulario de nuevo movimiento
+  // Formulario de nuevo / editar movimiento
   const [formData, setFormData] = useState({
     type: 'expense' as 'income' | 'expense',
     amount: '',
@@ -104,9 +107,44 @@ export const FinanceTab: React.FC = () => {
     description: '',
     isInstallment: false,
     totalInstallments: 3,
+    isRecurring: false,
   });
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const openNewMovementModal = () => {
+    setEditingTxId(null);
+    setFormError('');
+    setFormData({
+      type: 'expense',
+      amount: '',
+      category: 'Comida',
+      account: 'Transferencia',
+      date: new Date().toISOString().split('T')[0],
+      description: '',
+      isInstallment: false,
+      totalInstallments: 3,
+      isRecurring: false,
+    });
+    setIsModalOpen(true);
+  };
+
+  const openEditMovementModal = (tx: FinanceTransaction) => {
+    setEditingTxId(tx.id);
+    setFormError('');
+    setFormData({
+      type: tx.type,
+      amount: String(tx.amount),
+      category: tx.category,
+      account: tx.type === 'expense' ? (tx.account || 'Transferencia') : 'Transferencia',
+      date: (tx.date || new Date().toISOString().split('T')[0]).slice(0, 10),
+      description: tx.description || '',
+      isInstallment: Boolean(tx.is_installment),
+      totalInstallments: tx.total_installments || 3,
+      isRecurring: Boolean(tx.is_recurring),
+    });
+    setIsModalOpen(true);
+  };
 
   // 1. Resumen financiero mensual (KPIs, desglose de categorías y evolución anual)
   const {
@@ -161,12 +199,17 @@ export const FinanceTab: React.FC = () => {
     });
   }, [transactions, filterType, searchTerm]);
 
-  // Manejo de guardado en el Modal
+  // Manejo de guardado en el Modal (creación o edición PUT)
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
-    const amt = parseFloat(formData.amount.replace(/\./g, '').replace(',', '.'));
+    const rawAmount = String(formData.amount).trim();
+    const normalizedAmount =
+      rawAmount.includes(',')
+        ? rawAmount.replace(/\./g, '').replace(',', '.')
+        : rawAmount;
+    const amt = parseFloat(normalizedAmount);
     if (isNaN(amt) || amt <= 0) {
       setFormError('Ingresa un monto válido mayor a 0');
       return;
@@ -175,17 +218,31 @@ export const FinanceTab: React.FC = () => {
     const isExpense = formData.type === 'expense';
     setIsSubmitting(true);
     try {
-      await addFinanceTransaction({
-        date: formData.date || new Date().toISOString().split('T')[0],
-        type: formData.type,
-        category: formData.category,
-        description: formData.description.trim(),
-        amount: amt,
-        currency: 'ARS',
-        account: isExpense ? formData.account : 'Ingreso',
-        is_installment: isExpense && formData.isInstallment,
-        total_installments: isExpense && formData.isInstallment ? formData.totalInstallments : 1,
-      });
+      if (editingTxId !== null) {
+        await updateFinanceTransaction(editingTxId, {
+          date: formData.date || new Date().toISOString().split('T')[0],
+          type: formData.type,
+          category: formData.category,
+          description: formData.description.trim(),
+          amount: amt,
+          currency: 'ARS',
+          account: isExpense ? formData.account : 'Ingreso',
+          is_recurring: formData.isRecurring,
+        });
+      } else {
+        await addFinanceTransaction({
+          date: formData.date || new Date().toISOString().split('T')[0],
+          type: formData.type,
+          category: formData.category,
+          description: formData.description.trim(),
+          amount: amt,
+          currency: 'ARS',
+          account: isExpense ? formData.account : 'Ingreso',
+          is_installment: isExpense && formData.isInstallment,
+          total_installments: isExpense && formData.isInstallment ? formData.totalInstallments : 1,
+          is_recurring: formData.isRecurring && !(isExpense && formData.isInstallment),
+        });
+      }
 
       queryClient.invalidateQueries({ queryKey: ['financeSummary'] });
       queryClient.invalidateQueries({ queryKey: ['financeTransactions'] });
@@ -201,7 +258,9 @@ export const FinanceTab: React.FC = () => {
         description: '',
         isInstallment: false,
         totalInstallments: 3,
+        isRecurring: false,
       });
+      setEditingTxId(null);
       setIsModalOpen(false);
     } catch (err: any) {
       setFormError(err.message || 'Error al guardar el movimiento');
@@ -323,7 +382,7 @@ export const FinanceTab: React.FC = () => {
 
           {/* Botón + Nuevo Movimiento */}
           <button
-            onClick={() => setIsModalOpen(true)}
+            onClick={openNewMovementModal}
             className="flex h-10 items-center gap-1.5 rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-4 text-xs font-black text-white shadow-md transition-all active:scale-95"
           >
             <Plus className="h-4 w-4" />
@@ -681,7 +740,7 @@ export const FinanceTab: React.FC = () => {
                   <th className="py-2.5 px-3">Descripción</th>
                   <th className="py-2.5 px-3">Medio de Pago</th>
                   <th className="py-2.5 px-3 text-right">Monto (ARS)</th>
-                  <th className="py-2.5 px-2 text-center w-10"></th>
+                  <th className="py-2.5 px-2 text-center w-16"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
@@ -704,11 +763,16 @@ export const FinanceTab: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-3 px-3 font-semibold text-[#0F172A]">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span>{tx.description || '—'}</span>
                           {tx.is_installment && (
                             <span className="rounded bg-[#EDEFF4] px-1.5 py-0.5 text-[10px] font-black text-[#0052FF]">
                               Cuota
+                            </span>
+                          )}
+                          {tx.is_recurring && (
+                            <span className="rounded bg-[#ECFDF5] border border-[#10B981]/20 px-1.5 py-0.5 text-[10px] font-black text-[#059669]">
+                              Fijo mensual
                             </span>
                           )}
                         </div>
@@ -722,14 +786,23 @@ export const FinanceTab: React.FC = () => {
                         {formatMoney(tx.amount, isInc, 'ARS', 'ARS')}
                       </td>
                       <td className="py-3 px-2 text-center">
-                        <button
-                          onClick={() => handleDelete(tx.id)}
-                          disabled={deletingId === tx.id}
-                          className="text-[#94A3B8] hover:text-[#E11D48] p-1 rounded-lg transition-colors disabled:opacity-50"
-                          title="Eliminar movimiento"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="inline-flex items-center justify-center gap-1">
+                          <button
+                            onClick={() => openEditMovementModal(tx)}
+                            className="text-[#94A3B8] hover:text-[#0052FF] p-1 rounded-lg transition-colors"
+                            title="Editar movimiento"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDelete(tx.id)}
+                            disabled={deletingId === tx.id}
+                            className="text-[#94A3B8] hover:text-[#E11D48] p-1 rounded-lg transition-colors disabled:opacity-50"
+                            title="Eliminar movimiento"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -746,9 +819,14 @@ export const FinanceTab: React.FC = () => {
           <div className="relative w-full max-w-md rounded-2xl border border-[#D8DEE6] bg-white p-6 shadow-2xl space-y-4">
             {/* Header sin subtítulo */}
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-              <h3 className="text-base font-black text-[#0F172A]">Nuevo Movimiento</h3>
+              <h3 className="text-base font-black text-[#0F172A]">
+                {editingTxId !== null ? 'Editar Movimiento' : 'Nuevo Movimiento'}
+              </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setIsModalOpen(false);
+                  setEditingTxId(null);
+                }}
                 className="text-[#64748B] hover:text-[#0F172A] p-1 rounded-lg transition-colors"
               >
                 <X className="h-5 w-5" />
@@ -904,15 +982,45 @@ export const FinanceTab: React.FC = () => {
                 />
               </div>
 
-              {/* Toggle de Pago en Cuotas (Solo para Gastos) */}
-              {formData.type === 'expense' && (
+              {/* Toggle de Movimiento Fijo Mensual (Ingresos o Gastos) */}
+              <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4]/70 p-3 space-y-2">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="text-xs font-black text-[#0F172A]">Movimiento fijo mensual</span>
+                  <input
+                    type="checkbox"
+                    checked={formData.isRecurring}
+                    onChange={(e) =>
+                      setFormData((p) => ({
+                        ...p,
+                        isRecurring: e.target.checked,
+                        isInstallment: e.target.checked ? false : p.isInstallment,
+                      }))
+                    }
+                    className="h-4 w-4 rounded accent-[#0052FF] cursor-pointer"
+                  />
+                </label>
+                {formData.isRecurring && (
+                  <p className="text-[10px] text-[#64748B] font-semibold leading-relaxed pt-1.5 border-t border-[#D8DEE6]">
+                    Se replicará automáticamente mes a mes y se proyectará en la evolución anual sin cargarlo desde cero.
+                  </p>
+                )}
+              </div>
+
+              {/* Toggle de Pago en Cuotas (Solo para Gastos al crear nuevo movimiento) */}
+              {editingTxId === null && formData.type === 'expense' && (
                 <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4]/70 p-3 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-black text-[#0F172A]">¿Pago en cuotas?</span>
                     <input
                       type="checkbox"
                       checked={formData.isInstallment}
-                      onChange={(e) => setFormData((p) => ({ ...p, isInstallment: e.target.checked }))}
+                      onChange={(e) =>
+                        setFormData((p) => ({
+                          ...p,
+                          isInstallment: e.target.checked,
+                          isRecurring: e.target.checked ? false : p.isRecurring,
+                        }))
+                      }
                       className="h-4 w-4 rounded accent-[#0052FF] cursor-pointer"
                     />
                   </div>
@@ -948,7 +1056,11 @@ export const FinanceTab: React.FC = () => {
                   disabled={isSubmitting}
                   className="w-full rounded-xl bg-[#0052FF] hover:bg-[#0040D0] py-2.5 text-xs font-black text-white shadow-md transition-all active:scale-95 disabled:opacity-50"
                 >
-                  {isSubmitting ? 'Guardando...' : 'Guardar Movimiento'}
+                  {isSubmitting
+                    ? 'Guardando...'
+                    : editingTxId !== null
+                    ? 'Guardar Cambios'
+                    : 'Guardar Movimiento'}
                 </button>
               </div>
             </form>

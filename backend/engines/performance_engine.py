@@ -4,7 +4,9 @@ performance_engine.py — AlphaCEDEAR Pro Terminal
 Motor Cuantitativo de Performance Histórica (TWR Puro - Zero Dividends):
   - Retorno ponderado en el tiempo (Time-Weighted Return - TWR) sin distorsión por dividendos ni flujos de caja.
   - Descarga directa y ultra-rápida vía Yahoo Finance v8 JSON API (Zero Rate-Limit, Zero Crumb Error).
+  - Motor invisible de Dólar CCL Diario desde PostgreSQL/SQLite (daily_fx_rates) con backfill histórico.
   - Períodos soportados de forma limpia y exclusiva: YTD, ALL, CUSTOM (start_date / end_date).
+  - Empalme en tiempo real (<5ms) del punto de hoy usando precios e índices en RAM.
   - Años dinámicos (available_years) basados estrictamente en las transacciones de la cartera solicitada.
   - Doble Benchmark: S&P 500 (SPY) y Nasdaq 100 (QQQ) con cálculo de Alphas (alpha_sp500, alpha_nasdaq).
   - Retornos mensuales estructurados: { "year": 2026, "month": "Ene", "portfolio": 4.2, "sp500": 1.6, "nasdaq": 2.3 }.
@@ -17,7 +19,8 @@ import numpy as np
 import pandas as pd
 
 from bna_exchange import get_dolar_oficial_hoy
-from live_market_engine import fetch_yahoo_v8_history
+from live_market_engine import fetch_yahoo_v8_history, get_art_now
+from core_backend_init import resolve_asset_info
 
 CANONICAL_CURRENCIES = ("ARS", "Dólar Oficial", "Dólar Contado con Liqui")
 
@@ -36,6 +39,7 @@ CURRENCY_NORM_MAP = {
 }
 
 VALID_PERIODS = {"YTD", "ALL", "CUSTOM"}
+MONTH_NAMES_ES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
 
 
 def normalize_currency_label(currency: str) -> str:
@@ -59,6 +63,12 @@ def _clean_series(s: pd.Series, full_range: pd.DatetimeIndex) -> pd.Series:
     s.index = idx.normalize()
     s = s[~s.index.duplicated(keep="last")]
     return s.reindex(full_range).ffill().bfill()
+
+
+def _lookup_uinfo(sym: str, asset_universe: Dict[str, Any]) -> Dict[str, Any]:
+    if sym in asset_universe:
+        return asset_universe[sym]
+    return resolve_asset_info(sym)
 
 
 async def compute_portfolio_performance(
@@ -96,7 +106,7 @@ async def compute_portfolio_performance(
     # Años dinámicos con transacciones reales de este portfolio específico
     available_years = sorted(list(set(tx_df["date"].dt.year.dropna().astype(int))), reverse=True)
     if not available_years:
-        available_years = [datetime.today().year]
+        available_years = [get_art_now().year]
 
     tx_df["qty_signed"] = tx_df.apply(
         lambda r: r["quantity"] if str(r["transaction_type"]).upper() == "BUY" else -r["quantity"],
@@ -104,7 +114,7 @@ async def compute_portfolio_performance(
     )
 
     first_date = tx_df["date"].min().to_pydatetime()
-    today = datetime.today()
+    today = get_art_now().replace(tzinfo=None)
 
     # Rango de fechas según período exclusivo (YTD, ALL, CUSTOM)
     if period_upper == "YTD":
@@ -130,19 +140,21 @@ async def compute_portfolio_performance(
     if len(full_range) == 0:
         full_range = pd.date_range(start=today - timedelta(days=5), end=today, freq="B").normalize()
 
-    # ── 2. Descarga rápida vía Yahoo Finance v8 JSON API (Zero Dividends) ───────
+    # ── 2. Descarga rápida vía Yahoo Finance v8 JSON API + Motor CCL Diario ────
     valid_symbols = [
         sym for sym in tx_df["symbol"].unique()
-        if asset_universe.get(sym, {}).get("underlying")
+        if _lookup_uinfo(sym, asset_universe).get("underlying")
     ]
-    usd_symbols = list({asset_universe[s]["underlying"] for s in valid_symbols if asset_universe.get(s, {}).get("underlying")})
+    usd_symbols = list({_lookup_uinfo(s, asset_universe)["underlying"] for s in valid_symbols if _lookup_uinfo(s, asset_universe).get("underlying")})
 
     aligned_usd: Dict[str, pd.Series] = {}
     aligned_spy: Optional[pd.Series] = None
     aligned_qqq: Optional[pd.Series] = None
-    aligned_oficial: Optional[pd.Series] = None
+    raw_oficial_s: pd.Series = pd.Series(dtype=float)
+    raw_ggal_usd: pd.Series = pd.Series(dtype=float)
+    raw_ggal_ba: pd.Series = pd.Series(dtype=float)
 
-    download_list = list(set(usd_symbols + ["SPY", "QQQ", "ARS=X"]))
+    download_list = list(set(usd_symbols + ["SPY", "QQQ", "ARS=X", "GGAL", "GGAL.BA"]))
     p1 = int((first_date - timedelta(days=15)).timestamp())
     p2 = int((today + timedelta(days=2)).timestamp())
 
@@ -157,19 +169,94 @@ async def compute_portfolio_performance(
             if isinstance(res, dict) and res.get("dates") and res.get("closes"):
                 dates = pd.to_datetime(res["dates"])
                 s = pd.Series(res["closes"], index=dates)
-                cleaned = _clean_series(s, full_range)
                 if sym == "SPY":
-                    aligned_spy = cleaned
+                    aligned_spy = _clean_series(s, full_range)
                 elif sym == "QQQ":
-                    aligned_qqq = cleaned
+                    aligned_qqq = _clean_series(s, full_range)
                 elif sym == "ARS=X":
-                    aligned_oficial = cleaned
+                    raw_oficial_s = s[~s.index.duplicated(keep="last")]
+                elif sym == "GGAL":
+                    raw_ggal_usd = s[~s.index.duplicated(keep="last")]
+                elif sym == "GGAL.BA":
+                    raw_ggal_ba = s[~s.index.duplicated(keep="last")]
                 else:
-                    aligned_usd[sym] = cleaned
+                    aligned_usd[sym] = _clean_series(s, full_range)
+                if sym == "GGAL" and "GGAL" in usd_symbols:
+                    aligned_usd["GGAL"] = _clean_series(s, full_range)
     except Exception:
         pass
 
     oficial_hoy = get_dolar_oficial_hoy()
+
+    # Construir serie diaria de CCL y Oficial integrando la tabla daily_fx_rates (PostgreSQL/SQLite)
+    try:
+        from database import get_daily_fx_rates_map, bulk_upsert_daily_fx_rates
+        db_fx_map = await asyncio.to_thread(
+            get_daily_fx_rates_map,
+            first_date.strftime("%Y-%m-%d"),
+            today.strftime("%Y-%m-%d"),
+        )
+    except Exception:
+        db_fx_map = {}
+
+    if not raw_ggal_usd.empty and not raw_ggal_ba.empty:
+        common_idx = raw_ggal_ba.index.intersection(raw_ggal_usd.index)
+        raw_ccl_s = (raw_ggal_ba.loc[common_idx] * 10.0 / raw_ggal_usd.loc[common_idx]).dropna()
+    else:
+        raw_ccl_s = pd.Series(dtype=float)
+
+    fx_backfill_records: List[Dict[str, Any]] = []
+    for dt_idx, ccl_v in raw_ccl_s.items():
+        d_key = dt_idx.strftime("%Y-%m-%d")
+        if d_key not in db_fx_map and ccl_v > 0:
+            ofi_v = float(raw_oficial_s.loc[dt_idx]) if dt_idx in raw_oficial_s.index else None
+            fx_backfill_records.append({"date": d_key, "ccl": float(ccl_v), "oficial": ofi_v})
+
+    for d_key, fx_vals in db_fx_map.items():
+        ts_k = pd.Timestamp(d_key)
+        if fx_vals.get("ccl", 0) > 0:
+            raw_ccl_s.loc[ts_k] = float(fx_vals["ccl"])
+        if fx_vals.get("oficial", 0) > 0:
+            raw_oficial_s.loc[ts_k] = float(fx_vals["oficial"])
+
+    if fx_backfill_records:
+        try:
+            await asyncio.to_thread(bulk_upsert_daily_fx_rates, fx_backfill_records)
+        except Exception:
+            pass
+
+    aligned_ccl = _clean_series(raw_ccl_s, full_range) if not raw_ccl_s.empty else pd.Series(median_ccl, index=full_range)
+    aligned_oficial = _clean_series(raw_oficial_s, full_range) if not raw_oficial_s.empty else pd.Series(oficial_hoy, index=full_range)
+
+    def _ccl_on(ts_val: pd.Timestamp) -> float:
+        ts_n = ts_val.normalize()
+        if ts_n in aligned_ccl.index:
+            v = float(aligned_ccl.loc[ts_n])
+            if v > 0:
+                return v
+        idx_le = aligned_ccl.index[aligned_ccl.index <= ts_n]
+        if len(idx_le) > 0:
+            v = float(aligned_ccl.loc[idx_le[-1]])
+            if v > 0:
+                return v
+        return median_ccl if median_ccl > 0 else 1615.0
+
+    def _oficial_on(ts_val: pd.Timestamp) -> float:
+        ts_n = ts_val.normalize()
+        if ts_n in aligned_oficial.index:
+            v = float(aligned_oficial.loc[ts_n])
+            if v > 0:
+                return v
+        idx_le = aligned_oficial.index[aligned_oficial.index <= ts_n]
+        if len(idx_le) > 0:
+            v = float(aligned_oficial.loc[idx_le[-1]])
+            if v > 0:
+                return v
+        return oficial_hoy if oficial_hoy > 0 else 1535.0
+
+    # Pre-calcular costo histórico en USD CCL y USD Oficial de cada transacción usando el FX de su fecha
+    tx_df["tx_ccl"] = tx_df["date"].apply(_ccl_on)
+    tx_df["tx_oficial"] = tx_df["date"].apply(_oficial_on)
 
     # ── 3. Flujos de caja y serie diaria de valor ─────────────────────────────
     portfolio_values: List[float] = []
@@ -184,48 +271,56 @@ async def compute_portfolio_performance(
         p_ars = float(row["purchase_price"])
         cost_ars = qty * p_ars
         tx_type = str(row["transaction_type"]).upper()
+        day_ccl = float(row["tx_ccl"])
+        day_ofi = float(row["tx_oficial"])
 
         if canonical_currency == "ARS":
             amount = cost_ars
         elif canonical_currency == "Dólar Contado con Liqui":
-            uinfo = asset_universe.get(sym, {})
-            ratio = uinfo.get("ratio", 1.0)
+            uinfo = _lookup_uinfo(sym, asset_universe)
+            ratio = float(uinfo.get("ratio", 1.0))
             usd_sym = uinfo.get("underlying")
             if usd_sym and usd_sym in aligned_usd:
-                p_u = float(aligned_usd[usd_sym].get(row["date"], 0.0))
-                amount = (qty / ratio) * p_u if (p_u > 0 and ratio > 0) else (cost_ars / median_ccl if median_ccl > 0 else 0.0)
+                d_norm = row["date"].normalize()
+                idx_le = aligned_usd[usd_sym].index[aligned_usd[usd_sym].index <= d_norm]
+                p_u = float(aligned_usd[usd_sym].loc[idx_le[-1]]) if len(idx_le) > 0 else float(aligned_usd[usd_sym].iloc[0])
+                amount = (qty / ratio) * p_u if (p_u > 0 and ratio > 0) else (cost_ars / day_ccl if day_ccl > 0 else 0.0)
             else:
-                amount = cost_ars / median_ccl if median_ccl > 0 else 0.0
+                amount = cost_ars / day_ccl if day_ccl > 0 else 0.0
         elif canonical_currency == "Dólar Oficial":
-            rate = float(aligned_oficial.get(row["date"], oficial_hoy)) if aligned_oficial is not None else oficial_hoy
-            amount = cost_ars / rate if rate > 0 else 0.0
+            amount = cost_ars / day_ofi if day_ofi > 0 else 0.0
         else:
             amount = cost_ars
 
         sign = 1.0 if tx_type == "BUY" else -1.0
         cashflow_map[d_str] = cashflow_map.get(d_str, 0.0) + sign * amount
 
-    # Reconstrucción diaria de holdings y valor de cartera
+    # Reconstrucción diaria de holdings y valor de cartera con FX histórico diario
     for d in full_range:
         d_str = d.strftime("%Y-%m-%d")
         daily_dates.append(d_str)
 
         day_tx = tx_df[tx_df["date"] <= d]
         holdings: Dict[str, float] = {}
+        last_price_ars_map: Dict[str, float] = {}
         for sym, grp in day_tx.groupby("symbol"):
             net = grp["qty_signed"].sum()
             if net > 1e-5:
                 holdings[sym] = net
+                last_price_ars_map[sym] = float(grp.iloc[-1]["purchase_price"])
 
         if not holdings:
             portfolio_values.append(0.0)
             invested_capitals.append(0.0)
             continue
 
+        day_ccl = _ccl_on(d)
+        day_ofi = _oficial_on(d)
         port_val = 0.0
+
         for sym, net_qty in holdings.items():
-            uinfo = asset_universe.get(sym, {})
-            ratio = uinfo.get("ratio", 1.0)
+            uinfo = _lookup_uinfo(sym, asset_universe)
+            ratio = float(uinfo.get("ratio", 1.0))
             usd_sym = uinfo.get("underlying")
 
             if usd_sym and usd_sym in aligned_usd:
@@ -236,37 +331,44 @@ async def compute_portfolio_performance(
             underlying_qty = (net_qty / ratio) if ratio > 0 else net_qty
 
             if canonical_currency == "ARS":
-                p_ars = (p_usd * median_ccl / ratio) if (p_usd > 0 and ratio > 0) else 0.0
+                if p_usd > 0 and ratio > 0:
+                    p_ars = p_usd * day_ccl / ratio
+                else:
+                    p_ars = last_price_ars_map.get(sym, 0.0)
                 port_val += net_qty * p_ars
 
             elif canonical_currency == "Dólar Contado con Liqui":
-                port_val += underlying_qty * p_usd
+                if p_usd > 0:
+                    port_val += underlying_qty * p_usd
+                else:
+                    p_ars = last_price_ars_map.get(sym, 0.0)
+                    port_val += (net_qty * p_ars) / day_ccl if day_ccl > 0 else 0.0
 
             elif canonical_currency == "Dólar Oficial":
-                rate = float(aligned_oficial.get(d, oficial_hoy)) if aligned_oficial is not None else oficial_hoy
-                p_ars = (p_usd * rate / ratio) if (p_usd > 0 and ratio > 0) else 0.0
-                port_val += (net_qty * p_ars) / rate if rate > 0 else 0.0
+                if p_usd > 0 and ratio > 0:
+                    p_ars = p_usd * day_ccl / ratio
+                else:
+                    p_ars = last_price_ars_map.get(sym, 0.0)
+                port_val += (net_qty * p_ars) / day_ofi if day_ofi > 0 else 0.0
 
-        # Capital invertido neto acumulado
-        buys_cost = sum(
-            row["quantity"] * row["purchase_price"]
-            for _, row in day_tx[day_tx["transaction_type"].str.upper() == "BUY"].iterrows()
-        )
-        sells_val = sum(
-            row["quantity"] * row["purchase_price"]
-            for _, row in day_tx[day_tx["transaction_type"].str.upper() == "SELL"].iterrows()
-        )
-        net_invested_ars = max(0.0, buys_cost - sells_val)
+        # Capital invertido neto acumulado usando el tipo de cambio histórico de cada operación
+        buys_df = day_tx[day_tx["transaction_type"].str.upper() == "BUY"]
+        sells_df = day_tx[day_tx["transaction_type"].str.upper() == "SELL"]
 
         if canonical_currency == "ARS":
-            inv_cap = net_invested_ars
+            buys_cost = float((buys_df["quantity"] * buys_df["purchase_price"]).sum())
+            sells_val = float((sells_df["quantity"] * sells_df["purchase_price"]).sum())
+            inv_cap = max(0.0, buys_cost - sells_val)
         elif canonical_currency == "Dólar Contado con Liqui":
-            inv_cap = net_invested_ars / median_ccl if median_ccl > 0 else 0.0
+            buys_usd = float(((buys_df["quantity"] * buys_df["purchase_price"]) / buys_df["tx_ccl"]).sum()) if not buys_df.empty else 0.0
+            sells_usd = float(((sells_df["quantity"] * sells_df["purchase_price"]) / sells_df["tx_ccl"]).sum()) if not sells_df.empty else 0.0
+            inv_cap = max(0.0, buys_usd - sells_usd)
         elif canonical_currency == "Dólar Oficial":
-            rate = float(aligned_oficial.get(d, oficial_hoy)) if aligned_oficial is not None else oficial_hoy
-            inv_cap = net_invested_ars / rate if rate > 0 else 0.0
+            buys_ofi = float(((buys_df["quantity"] * buys_df["purchase_price"]) / buys_df["tx_oficial"]).sum()) if not buys_df.empty else 0.0
+            sells_ofi = float(((sells_df["quantity"] * sells_df["purchase_price"]) / sells_df["tx_oficial"]).sum()) if not sells_df.empty else 0.0
+            inv_cap = max(0.0, buys_ofi - sells_ofi)
         else:
-            inv_cap = net_invested_ars
+            inv_cap = 0.0
 
         portfolio_values.append(port_val)
         invested_capitals.append(inv_cap)
@@ -358,7 +460,6 @@ async def compute_portfolio_performance(
     alpha_qqq = round(period_return_pct - bench_qqq_final, 4) if bench_qqq_final is not None else None
 
     # ── 6. Retornos Mensuales y Anuales con Doble Benchmark (SPY + QQQ) ─────────
-    MONTH_NAMES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
     monthly_returns: List[Dict[str, Any]] = []
     yearly_returns: List[Dict[str, Any]] = []
 
@@ -405,10 +506,10 @@ async def compute_portfolio_performance(
 
             monthly_returns.append({
                 "year": int(y),
-                "month": MONTH_NAMES[m - 1],       # Formato requerido: { "year": 2026, "month": "Ene", ... }
+                "month": MONTH_NAMES_ES[m - 1],    # Formato requerido: { "year": 2026, "month": "Ene", ... }
                 "month_num": int(m),
-                "month_name": MONTH_NAMES[m - 1],
-                "label": f"{MONTH_NAMES[m - 1]} {y}",
+                "month_name": MONTH_NAMES_ES[m - 1],
+                "label": f"{MONTH_NAMES_ES[m - 1]} {y}",
                 "portfolio": port_val,             # Formato requerido
                 "sp500": spy_val,                  # Formato requerido
                 "nasdaq": qqq_val,                 # Formato requerido
@@ -460,26 +561,157 @@ async def compute_portfolio_performance(
     except Exception:
         pass
 
+    # Metadatos internos livianos para empalme en vivo (<5ms) del punto de hoy desde RAM
+    today_str = today.strftime("%Y-%m-%d")
+    if len(daily_dates) >= 2 and daily_dates[-1] == today_str:
+        prev_idx = -2
+    else:
+        prev_idx = -1
+
+    splice_meta = {
+        "spy_start_val": spy_start_val,
+        "qqq_start_val": qqq_start_val,
+        "prev_date": daily_dates[prev_idx] if daily_dates else today_str,
+        "prev_pv": portfolio_values[prev_idx] if portfolio_values else 0.0,
+        "prev_ic": invested_capitals[-1] if invested_capitals else 0.0,
+        "prev_ret_pct": round(twr_cumulative[prev_idx] - offset, 4) if twr_cumulative else 0.0,
+        "start_pv": portfolio_values[filtered_idx[0]] if filtered_idx else 0.0,
+        "today_cashflow": cashflow_map.get(today_str, 0.0),
+    }
+
     return {
         "period": period_upper,
         "currency": currency,
         "currency_label": canonical_currency,
-        "available_years": available_years,        # Años dinámicos del portfolio
+        "available_years": available_years,
         "period_return_pct": period_return_pct,
         "period_pnl_amount": period_pnl,
-        "benchmark_return_pct": bench_spy_final,   # Compatibilidad
-        "benchmark_spy_pct": bench_spy_final,      # S&P 500
-        "benchmark_qqq_pct": bench_qqq_final,      # Nasdaq 100
-        "alpha_pct": alpha_spy,                    # Compatibilidad
-        "alpha_sp500": alpha_spy,                  # S&P 500 Alpha
+        "benchmark_return_pct": bench_spy_final,
+        "benchmark_spy_pct": bench_spy_final,
+        "benchmark_qqq_pct": bench_qqq_final,
+        "alpha_pct": alpha_spy,
+        "alpha_sp500": alpha_spy,
         "alpha_spy_pct": alpha_spy,
-        "alpha_nasdaq": alpha_qqq,                 # Nasdaq Alpha
+        "alpha_nasdaq": alpha_qqq,
         "alpha_qqq_pct": alpha_qqq,
         "series": series_out,
         "monthly_returns": monthly_returns,
         "yearly_returns": yearly_returns,
+        "_splice_meta": splice_meta,
         "computed_at": datetime.now().isoformat()
     }
+
+
+def splice_live_today_into_performance(
+    base_perf: Dict[str, Any],
+    open_positions_raw: List[Dict[str, Any]],
+    live_quotes: Dict[str, Dict[str, Any]],
+    live_rates: Dict[str, Any],
+) -> Dict[str, Any]:
+    """
+    Empalma en tiempo real (<1ms) el punto de hoy sobre la curva pre-calculada en RAM
+    usando las cotizaciones en vivo de LIVE_STATE['quotes'] y LIVE_STATE['rates'].
+    """
+    if not base_perf or not base_perf.get("series"):
+        return {k: v for k, v in base_perf.items() if k != "_splice_meta"}
+
+    meta = base_perf.get("_splice_meta")
+    if not meta:
+        return {k: v for k, v in base_perf.items() if k != "_splice_meta"}
+
+    canonical_currency = base_perf.get("currency_label", "ARS")
+    live_ccl = float(live_rates.get("ccl") or 1615.0)
+    live_ofi = float(live_rates.get("oficial_venta") or 1535.0)
+
+    # Calcular valuación en vivo de las posiciones abiertas hoy
+    live_pv = 0.0
+    for pos in open_positions_raw:
+        qty = float(pos.get("open_qty") or 0.0)
+        if qty <= 0:
+            continue
+        ratio = float(pos.get("conversion_ratio") or 1.0)
+        und = pos.get("underlying_usd")
+        und_shares = (qty / ratio) if ratio > 0 else qty
+        q_live = live_quotes.get(und, {}) if und else {}
+        p_usd = float(q_live.get("close") or 0.0)
+
+        if canonical_currency == "ARS":
+            if p_usd > 0 and ratio > 0:
+                live_pv += qty * (p_usd * live_ccl / ratio)
+            else:
+                live_pv += qty * float(pos.get("current_price_ars") or pos.get("ppc_ars") or 0.0)
+        elif canonical_currency == "Dólar Contado con Liqui":
+            if p_usd > 0:
+                live_pv += und_shares * p_usd
+            else:
+                p_ars = float(pos.get("current_price_ars") or pos.get("ppc_ars") or 0.0)
+                live_pv += (qty * p_ars) / live_ccl if live_ccl > 0 else 0.0
+        elif canonical_currency == "Dólar Oficial":
+            if p_usd > 0 and ratio > 0:
+                p_ars = p_usd * live_ccl / ratio
+            else:
+                p_ars = float(pos.get("current_price_ars") or pos.get("ppc_ars") or 0.0)
+            live_pv += (qty * p_ars) / live_ofi if live_ofi > 0 else 0.0
+
+    if live_pv <= 0:
+        return {k: v for k, v in base_perf.items() if k != "_splice_meta"}
+
+    today_str = get_art_now().strftime("%Y-%m-%d")
+    v_prev = float(meta.get("prev_pv") or 0.0)
+    net_flow = float(meta.get("today_cashflow") or 0.0)
+    prev_ret_pct = float(meta.get("prev_ret_pct") or 0.0)
+    denom = v_prev + max(net_flow, 0.0)
+
+    if denom > 0 and today_str != meta.get("prev_date"):
+        r_today = max(-0.5, min((live_pv - (v_prev + net_flow)) / denom, 0.5))
+        prev_compound = 1.0 + (prev_ret_pct / 100.0)
+        today_ret_pct = round(((prev_compound * (1.0 + r_today)) - 1.0) * 100.0, 4)
+    else:
+        today_ret_pct = prev_ret_pct
+
+    spy_start = meta.get("spy_start_val")
+    qqq_start = meta.get("qqq_start_val")
+    spy_live = float(live_quotes.get("SPY", {}).get("close") or 0.0)
+    qqq_live = float(live_quotes.get("QQQ", {}).get("close") or 0.0)
+
+    spy_pct = round(((spy_live / spy_start) - 1.0) * 100.0, 4) if (spy_start and spy_start > 0 and spy_live > 0) else base_perf.get("benchmark_spy_pct")
+    qqq_pct = round(((qqq_live / qqq_start) - 1.0) * 100.0, 4) if (qqq_start and qqq_start > 0 and qqq_live > 0) else base_perf.get("benchmark_qqq_pct")
+
+    live_point = {
+        "date": today_str,
+        "return_pct": today_ret_pct,
+        "portfolio_value": round(live_pv, 2),
+        "invested_capital": round(float(meta.get("prev_ic") or 0.0), 2),
+        "benchmark_pct": spy_pct,
+        "benchmark_spy_pct": spy_pct,
+        "benchmark_qqq_pct": qqq_pct,
+    }
+
+    series_copy = list(base_perf["series"])
+    if series_copy and series_copy[-1]["date"] == today_str:
+        series_copy[-1] = live_point
+    elif series_copy and series_copy[-1]["date"] < today_str:
+        series_copy.append(live_point)
+
+    start_pv = float(meta.get("start_pv") or series_copy[0]["portfolio_value"])
+    period_pnl = round(live_pv - start_pv, 2)
+    alpha_spy = round(today_ret_pct - spy_pct, 4) if spy_pct is not None else None
+    alpha_qqq = round(today_ret_pct - qqq_pct, 4) if qqq_pct is not None else None
+
+    out = {k: v for k, v in base_perf.items() if k != "_splice_meta"}
+    out["series"] = series_copy
+    out["period_return_pct"] = today_ret_pct
+    out["period_pnl_amount"] = period_pnl
+    out["benchmark_return_pct"] = spy_pct
+    out["benchmark_spy_pct"] = spy_pct
+    out["benchmark_qqq_pct"] = qqq_pct
+    out["alpha_pct"] = alpha_spy
+    out["alpha_sp500"] = alpha_spy
+    out["alpha_spy_pct"] = alpha_spy
+    out["alpha_nasdaq"] = alpha_qqq
+    out["alpha_qqq_pct"] = alpha_qqq
+    out["computed_at"] = get_art_now().isoformat()
+    return out
 
 
 def _empty_result(period: str, currency: str, canonical_currency: str) -> Dict[str, Any]:
@@ -487,7 +719,7 @@ def _empty_result(period: str, currency: str, canonical_currency: str) -> Dict[s
         "period": period,
         "currency": currency,
         "currency_label": canonical_currency,
-        "available_years": [datetime.today().year],
+        "available_years": [get_art_now().year],
         "period_return_pct": 0.0,
         "period_pnl_amount": 0.0,
         "benchmark_return_pct": None,

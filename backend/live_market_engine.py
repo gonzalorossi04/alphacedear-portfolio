@@ -1,38 +1,62 @@
 # -*- coding: utf-8 -*-
 """
 live_market_engine.py — AlphaCEDEAR Pro Terminal
-Motor Asíncrono de Cotizaciones en Vivo, Índices y Dólar (Zero-Bloat):
-  1. TradingView Scanner API: Consulta en lote (~100ms) precios en vivo ('close'),
-     variación diaria ('change') e indicadores técnicos (RSI, SMA20, SMA50, SMA200, EMA200).
-  2. Yahoo Finance v8 JSON API: Precios de cierre puros sin dividendos para series históricas.
-  3. DolarApi: Dólar CCL, MEP y Oficial BNA en tiempo real.
-  4. Background Worker: Actualiza la memoria RAM cada 25 segundos para respuestas instantáneas (<15ms).
-  5. Top 10 Oportunidades: Score cuantitativo (0-100) en memoria para el screener.
+Motor Asíncrono de Cotizaciones en Vivo en 2 Capas, Índices y Dólar (Zero-Bloat):
+  - Capa 1 (15s en rueda 10:30–17:00 hs ART): Precios en vivo, cambio diario, horario extendido,
+    fecha de próximo balance ('earnings_release_next_date') e indicadores técnicos vía
+    TradingView Scanner API con cliente global HTTP/2 y connection pooling persistente.
+  - Transición instantánea a las 10:30:00 hs ART (America/Argentina/Buenos_Aires):
+    Conmutación inmediata PRE -> REGULAR, purga de cierre/premarket previo y fallback al precio
+    operado de apertura/premarket contra el cierre oficial previo si aún no imprimió el primer tick regular.
+  - Capa 2 (6 a 12 horas en RAM): Fundamentales, múltiplos, promedios históricos de 5 años y
+    consenso de analistas cacheados en RAM con actualización asíncrona de fondo.
+  - Registro invisible en PostgreSQL/SQLite de daily_fx_rates (CCL, MEP, Oficial).
 """
 
 import asyncio
+import copy
+import logging
 import time
-from datetime import datetime
+from datetime import datetime, date as dt_date, timedelta, timezone
 from typing import Dict, Any, List, Optional
 import httpx
 
-# ── Cliente HTTP Asíncrono Global con Connection Pooling ─────────────────────
+try:
+    from zoneinfo import ZoneInfo
+    ART_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+except Exception:
+    ART_TZ = timezone(timedelta(hours=-3))
+
+try:
+    import h2  # noqa: F401
+    _HAS_HTTP2 = True
+except Exception:
+    _HAS_HTTP2 = False
+
+from cedear_catalog import CEDEAR_CATALOG, CEDEAR_TICKERS_MAP
+
+logger = logging.getLogger("alphacedear.live_market")
+
+# ── Cliente HTTP Asíncrono Global con HTTP/2 & Connection Pooling Persistente ─
 # verify=False para evitar fallos de certificados locales en entornos Windows/Python
-_HTTP_LIMITS = httpx.Limits(max_keepalive_connections=25, max_connections=50)
+_HTTP_LIMITS = httpx.Limits(max_keepalive_connections=35, max_connections=70, keepalive_expiry=60.0)
 _HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 
 _async_client: Optional[httpx.AsyncClient] = None
+
 
 def get_async_client() -> httpx.AsyncClient:
     global _async_client
     if _async_client is None or _async_client.is_closed:
         _async_client = httpx.AsyncClient(
+            http2=_HAS_HTTP2,
             verify=False,
             timeout=_HTTP_TIMEOUT,
             limits=_HTTP_LIMITS,
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         )
     return _async_client
+
 
 async def close_async_client():
     global _async_client
@@ -41,9 +65,66 @@ async def close_async_client():
         _async_client = None
 
 
-# ── Estado Central en Memoria RAM ─────────────────────────────────────────────
+def get_art_now() -> datetime:
+    """Devuelve la fecha/hora actual exacta en huso horario de Argentina (America/Argentina/Buenos_Aires)."""
+    return datetime.now(ART_TZ)
+
+
+def get_market_session(art_dt: Optional[datetime] = None) -> str:
+    """
+    Detecta la sesión actual según la hora de Argentina (America/Argentina/Buenos_Aires):
+      - 'PRE': lunes a viernes de 05:00:00 a 10:29:59 hs ART (04:00 a 09:30 ET).
+      - 'REGULAR': lunes a viernes de 10:30:00 a 16:59:59 hs ART (09:30 a 16:00 ET).
+      - 'POST': desde las 17:00:00 hs ART, noches y fines de semana.
+    """
+    if art_dt is None:
+        art_dt = get_art_now()
+    elif art_dt.tzinfo is None:
+        art_dt = art_dt.replace(tzinfo=ART_TZ)
+    else:
+        art_dt = art_dt.astimezone(ART_TZ)
+
+    if art_dt.weekday() >= 5:
+        return "POST"
+
+    sec_of_day = art_dt.hour * 3600 + art_dt.minute * 60 + art_dt.second
+    # 05:00:00 (18000s) a 10:30:00 (37800s) -> PRE
+    if 18000 <= sec_of_day < 37800:
+        return "PRE"
+    # 10:30:00 (37800s) a 17:00:00 (61200s) -> REGULAR
+    elif 37800 <= sec_of_day < 61200:
+        return "REGULAR"
+    else:
+        return "POST"
+
+
+def compute_business_days_until(target_date: dt_date, today_date: Optional[dt_date] = None) -> int:
+    """
+    Calcula cuántos días hábiles (lunes a viernes) faltan desde hoy hasta target_date.
+      - 0 si el balance se presenta hoy.
+      - 1..N para fechas futuras (contando días hábiles lunes a viernes).
+      - < 0 si la fecha ya pasó.
+    """
+    if today_date is None:
+        today_date = get_art_now().date()
+    if target_date < today_date:
+        return -1
+    if target_date == today_date:
+        return 0
+
+    b_days = 0
+    cursor = today_date + timedelta(days=1)
+    while cursor <= target_date:
+        if cursor.weekday() < 5:
+            b_days += 1
+        cursor += timedelta(days=1)
+    return b_days
+
+
+# ── Estado Central en Memoria RAM (Capa 1 + Capa 2) ───────────────────────────
 LIVE_STATE: Dict[str, Any] = {
-    "quotes": {},           # Ticker USD -> { close, change_pct, rsi, sma20, sma50, sma200, ema200, ... }
+    "quotes": {},           # Capa 1: Ticker USD -> { close, change_pct, change_abs, open, prev_close, next_earnings_date, earnings_business_days, ... }
+    "market_session": get_market_session(),
     "rates": {              # Dólares vigentes
         "ccl": 1615.0,
         "mep": 1540.0,
@@ -60,68 +141,90 @@ LIVE_STATE: Dict[str, Any] = {
         "timestamp": ""
     },
     "screener_top10": [],   # Top 10 Oportunidades pre-calculadas en RAM
+    "all_screener": [],
     "last_updated": 0.0,
     "is_ready": False
 }
 
+# Cierres oficiales del día hábil anterior para garantizar P&L diario exacto desde las 10:30:00 hs ART
+_PREV_OFFICIAL_CLOSES: Dict[str, float] = {}
+_LAST_FX_DB_SAVE_TS: float = 0.0
 
-# ── 1. Cotizaciones en Lote vía TradingView Scanner API ────────────────────────
+# Capa 2: Fundamentales, Consenso de Analistas y Múltiplos (TTL 8 horas: entre 6 y 12 hs)
+LAYER2_TTL_SECONDS: float = 8.0 * 3600.0
+LAYER2_FUNDAMENTALS_CACHE: Dict[str, Dict[str, Any]] = {}
+_LAYER2_LAST_UPDATED: float = 0.0
+
+
+# ── 1. Capa 1: Cotizaciones en Lote vía TradingView Scanner API ───────────────
 TRADINGVIEW_SCAN_URL = "https://scanner.tradingview.com/america/scan"
 TRADINGVIEW_COLUMNS = [
-    "name", "description", "close", "change", "RSI",
-    "SMA20", "SMA50", "SMA200", "EMA200", "Recommend.All",
-    "volume", "market_cap_basic", "price_earnings_ttm",
-    "price_52_week_high", "price_52_week_low",
-    "premarket_close", "premarket_change", "postmarket_close", "postmarket_change"
+    "name",                        # 0
+    "description",                 # 1
+    "close",                       # 2
+    "change",                      # 3
+    "change_abs",                  # 4
+    "open",                        # 5
+    "RSI",                         # 6
+    "SMA20",                       # 7
+    "SMA50",                       # 8
+    "SMA200",                      # 9
+    "EMA20",                       # 10
+    "EMA50",                       # 11
+    "EMA200",                      # 12
+    "Recommend.All",               # 13
+    "volume",                      # 14
+    "market_cap_basic",            # 15
+    "price_earnings_ttm",          # 16
+    "price_52_week_high",          # 17
+    "price_52_week_low",           # 18
+    "premarket_close",             # 19
+    "premarket_change",            # 20
+    "postmarket_close",            # 21
+    "postmarket_change",           # 22
+    "earnings_release_next_date",  # 23
 ]
 
-def get_market_session(ny_dt: Optional[datetime] = None) -> str:
+# Mapeo de tickers con notación distinta entre Yahoo/Catálogo y TradingView Scanner
+_TV_SYMBOL_TO_CATALOG = {
+    "BRK.B": "BRK-B",
+    "BF.B": "BF-B",
+}
+_CATALOG_TO_TV_SYMBOL = {v: k for k, v in _TV_SYMBOL_TO_CATALOG.items()}
+
+
+async def fetch_tradingview_batch(
+    symbols: List[str],
+    session: Optional[str] = None,
+) -> Dict[str, Dict[str, Any]]:
     """
-    Detecta la sesión actual según la hora de Nueva York (America/New_York):
-      - 'REGULAR': lunes a viernes de 09:30 a 16:00 ET.
-      - 'PRE': lunes a viernes de 04:00 a 09:30 ET.
-      - 'POST': post-16:00 ET, noches y fines de semana.
-    """
-    if ny_dt is None:
-        try:
-            import zoneinfo
-            ny_dt = datetime.now(zoneinfo.ZoneInfo("America/New_York"))
-        except Exception:
-            ny_dt = datetime.utcnow()
-
-    # Sábados y domingos -> POST (mercado cerrado tras la semana)
-    if ny_dt.weekday() >= 5:
-        return "POST"
-
-    minute = ny_dt.hour * 60 + ny_dt.minute
-
-    # 04:00 a 09:30 ET -> PRE
-    if 240 <= minute < 570:
-        return "PRE"
-    # 09:30 a 16:00 ET -> REGULAR
-    elif 570 <= minute < 960:
-        return "REGULAR"
-    # Post-16:00 ET -> POST
-    else:
-        return "POST"
-
-async def fetch_tradingview_batch(symbols: List[str]) -> Dict[str, Dict[str, Any]]:
-    """
-    Consulta en UNA sola petición POST los precios en vivo e indicadores técnicos
-    para toda la lista de tickers solicitada (~100ms).
+    Capa 1: Consulta en UNA sola petición POST HTTP/2 los precios en vivo, cambio diario,
+    apertura, premarket/postmarket, fecha de próximo balance e indicadores técnicos
+    para todo el universo global de CEDEARs (~350+ activos en ~120ms).
     """
     if not symbols:
         return {}
 
+    curr_session = session or get_market_session()
+    today_art = get_art_now().date()
     client = get_async_client()
-    clean_syms = sorted(list(set(s.replace(".BA", "").strip().upper() for s in symbols if s)))
+
+    tv_query_syms = set()
+    for s in symbols:
+        if not s:
+            continue
+        clean = s.replace(".BA", "").strip().upper()
+        if clean:
+            tv_query_syms.add(_CATALOG_TO_TV_SYMBOL.get(clean, clean))
 
     payload = {
         "filter": [
-            {"left": "name", "operation": "in_range", "right": clean_syms}
+            {"left": "name", "operation": "in_range", "right": sorted(tv_query_syms)},
+            {"left": "exchange", "operation": "in_range", "right": ["NYSE", "NASDAQ", "AMEX"]},
         ],
         "options": {"lang": "en"},
-        "columns": TRADINGVIEW_COLUMNS
+        "range": [0, 1000],
+        "columns": TRADINGVIEW_COLUMNS,
     }
 
     results: Dict[str, Dict[str, Any]] = {}
@@ -129,58 +232,231 @@ async def fetch_tradingview_batch(symbols: List[str]) -> Dict[str, Dict[str, Any
         resp = await client.post(TRADINGVIEW_SCAN_URL, json=payload)
         if resp.status_code == 200:
             data = resp.json()
+            now_iso = get_art_now().isoformat()
             for row in data.get("data", []):
                 vals = row.get("d", [])
-                if len(vals) >= 13:
-                    name = vals[0]
-                    close_val = float(vals[2]) if vals[2] is not None else 0.0
-                    change_pct = float(vals[3]) if vals[3] is not None else 0.0
-                    rsi_val = float(vals[4]) if vals[4] is not None else 50.0
-                    sma20 = float(vals[5]) if vals[5] is not None else close_val
-                    sma50 = float(vals[6]) if vals[6] is not None else close_val
-                    sma200 = float(vals[7]) if vals[7] is not None else close_val
-                    ema200 = float(vals[8]) if vals[8] is not None else close_val
-                    rec_all = float(vals[9]) if vals[9] is not None else 0.0
-                    volume = float(vals[10]) if vals[10] is not None else 0.0
-                    mcap = float(vals[11]) if vals[11] is not None else 0.0
-                    pe_ttm = float(vals[12]) if vals[12] is not None else None
-                    high_52w = float(vals[13]) if len(vals) > 13 and vals[13] is not None else None
-                    low_52w = float(vals[14]) if len(vals) > 14 and vals[14] is not None else None
-                    pre_close = float(vals[15]) if len(vals) > 15 and vals[15] is not None else None
-                    pre_change = float(vals[16]) if len(vals) > 16 and vals[16] is not None else None
-                    post_close = float(vals[17]) if len(vals) > 17 and vals[17] is not None else None
-                    post_change = float(vals[18]) if len(vals) > 18 and vals[18] is not None else None
+                if len(vals) < 17:
+                    continue
 
-                    results[name] = {
-                        "ticker": name,
-                        "description": vals[1] or name,
-                        "close": round(close_val, 2),
-                        "change_pct": round(change_pct, 2),
-                        "rsi": round(rsi_val, 2),
-                        "sma20": round(sma20, 2),
-                        "sma50": round(sma50, 2),
-                        "sma200": round(sma200, 2),
-                        "ema200": round(ema200, 2),
-                        "recommend_all": round(rec_all, 3),
-                        "volume": volume,
-                        "market_cap": mcap,
-                        "pe_ttm": round(pe_ttm, 2) if pe_ttm is not None else None,
-                        "price_52_week_high": round(high_52w, 2) if high_52w is not None and high_52w > 0 else None,
-                        "price_52_week_low": round(low_52w, 2) if low_52w is not None and low_52w > 0 else None,
-                        "premarket_close": round(pre_close, 2) if pre_close is not None else None,
-                        "premarket_change": round(pre_change, 2) if pre_change is not None else None,
-                        "postmarket_close": round(post_close, 2) if post_close is not None else None,
-                        "postmarket_change": round(post_change, 2) if post_change is not None else None,
-                        "updated_at": datetime.now().isoformat()
-                    }
+                raw_name = str(vals[0] or "").strip().upper()
+                if not raw_name:
+                    continue
+                canonical_name = _TV_SYMBOL_TO_CATALOG.get(raw_name, raw_name)
+
+                raw_close = float(vals[2]) if vals[2] is not None else 0.0
+                raw_change_pct = float(vals[3]) if vals[3] is not None else 0.0
+                raw_change_abs = float(vals[4]) if vals[4] is not None else None
+                open_val = float(vals[5]) if vals[5] is not None else None
+
+                rsi_val = float(vals[6]) if vals[6] is not None else 50.0
+                sma20 = float(vals[7]) if vals[7] is not None else raw_close
+                sma50 = float(vals[8]) if vals[8] is not None else raw_close
+                sma200 = float(vals[9]) if vals[9] is not None else raw_close
+                ema20 = float(vals[10]) if vals[10] is not None else raw_close
+                ema50 = float(vals[11]) if vals[11] is not None else raw_close
+                ema200 = float(vals[12]) if vals[12] is not None else raw_close
+                rec_all = float(vals[13]) if vals[13] is not None else 0.0
+                volume = float(vals[14]) if vals[14] is not None else 0.0
+                mcap = float(vals[15]) if vals[15] is not None else 0.0
+                pe_ttm = float(vals[16]) if vals[16] is not None else None
+                high_52w = float(vals[17]) if len(vals) > 17 and vals[17] is not None else None
+                low_52w = float(vals[18]) if len(vals) > 18 and vals[18] is not None else None
+                pre_close = float(vals[19]) if len(vals) > 19 and vals[19] is not None else None
+                pre_change = float(vals[20]) if len(vals) > 20 and vals[20] is not None else None
+                post_close = float(vals[21]) if len(vals) > 21 and vals[21] is not None else None
+                post_change = float(vals[22]) if len(vals) > 22 and vals[22] is not None else None
+                earnings_ts = vals[23] if len(vals) > 23 else None
+
+                # Determinar cierre oficial previo y precio/variación efectiva en apertura (10:30 hs ART)
+                if curr_session == "PRE":
+                    # En PRE, 'close' en TradingView es el cierre oficial del día hábil anterior
+                    if raw_close > 0:
+                        _PREV_OFFICIAL_CLOSES[canonical_name] = raw_close
+                    prev_close = raw_close
+                    eff_close = raw_close
+                    eff_change_pct = raw_change_pct
+                    eff_change_abs = raw_change_abs if raw_change_abs is not None else 0.0
+                elif curr_session == "REGULAR":
+                    if open_val is not None and open_val > 0:
+                        # Ya imprimió tick regular hoy: usar close y change en vivo contra el cierre oficial previo
+                        eff_close = raw_close
+                        eff_change_pct = raw_change_pct
+                        if raw_change_abs is not None:
+                            eff_change_abs = raw_change_abs
+                            prev_close = max(0.0, raw_close - raw_change_abs)
+                        elif abs(100.0 + raw_change_pct) > 1e-6 and raw_close > 0:
+                            prev_close = raw_close / (1.0 + raw_change_pct / 100.0)
+                            eff_change_abs = raw_close - prev_close
+                        else:
+                            prev_close = _PREV_OFFICIAL_CLOSES.get(canonical_name, raw_close)
+                            eff_change_abs = raw_close - prev_close
+                        if prev_close > 0:
+                            _PREV_OFFICIAL_CLOSES[canonical_name] = prev_close
+                    else:
+                        # Primeros instantes de las 10:30 hs ART sin primer tick regular impreso aún:
+                        # usar precio operado de apertura/premarket contra el cierre previo (jamás congelar variación de ayer)
+                        prev_close = _PREV_OFFICIAL_CLOSES.get(canonical_name) or raw_close
+                        if pre_close is not None and pre_close > 0:
+                            if prev_close <= 0 and pre_change is not None and abs(100.0 + pre_change) > 1e-6:
+                                prev_close = pre_close / (1.0 + pre_change / 100.0)
+                            eff_close = pre_close
+                            if pre_change is not None:
+                                eff_change_pct = pre_change
+                            elif prev_close > 0:
+                                eff_change_pct = ((pre_close - prev_close) / prev_close) * 100.0
+                            else:
+                                eff_change_pct = 0.0
+                            eff_change_abs = pre_close - prev_close if prev_close > 0 else 0.0
+                        else:
+                            eff_close = prev_close
+                            eff_change_pct = 0.0
+                            eff_change_abs = 0.0
+                else:
+                    # POST / Mercado cerrado
+                    eff_close = raw_close
+                    eff_change_pct = raw_change_pct
+                    if raw_change_abs is not None:
+                        eff_change_abs = raw_change_abs
+                        prev_close = max(0.0, raw_close - raw_change_abs)
+                    elif abs(100.0 + raw_change_pct) > 1e-6 and raw_close > 0:
+                        prev_close = raw_close / (1.0 + raw_change_pct / 100.0)
+                        eff_change_abs = raw_close - prev_close
+                    else:
+                        prev_close = raw_close
+                        eff_change_abs = 0.0
+
+                # Decodificar fecha de próximo balance y días hábiles restantes
+                next_earnings_date: Optional[str] = None
+                earnings_b_days: Optional[int] = None
+                if earnings_ts is not None:
+                    try:
+                        e_dt = datetime.fromtimestamp(float(earnings_ts), tz=ART_TZ).date()
+                        b_diff = compute_business_days_until(e_dt, today_art)
+                        if b_diff >= 0:
+                            next_earnings_date = e_dt.strftime("%Y-%m-%d")
+                            earnings_b_days = b_diff
+                    except Exception:
+                        pass
+
+                quote_obj = {
+                    "ticker": canonical_name,
+                    "description": vals[1] or canonical_name,
+                    "close": round(eff_close, 2),
+                    "change_pct": round(eff_change_pct, 2),
+                    "change_abs": round(eff_change_abs, 2),
+                    "open": round(open_val, 2) if open_val is not None else None,
+                    "prev_close": round(prev_close, 2) if prev_close > 0 else round(eff_close, 2),
+                    "rsi": round(rsi_val, 2),
+                    "sma20": round(sma20, 2),
+                    "sma50": round(sma50, 2),
+                    "sma200": round(sma200, 2),
+                    "ema20": round(ema20, 2),
+                    "ema50": round(ema50, 2),
+                    "ema200": round(ema200, 2),
+                    "recommend_all": round(rec_all, 3),
+                    "volume": volume,
+                    "market_cap": mcap,
+                    "pe_ttm": round(pe_ttm, 2) if pe_ttm is not None else None,
+                    "price_52_week_high": round(high_52w, 2) if high_52w is not None and high_52w > 0 else None,
+                    "price_52_week_low": round(low_52w, 2) if low_52w is not None and low_52w > 0 else None,
+                    "premarket_close": round(pre_close, 2) if pre_close is not None else None,
+                    "premarket_change": round(pre_change, 2) if pre_change is not None else None,
+                    "postmarket_close": round(post_close, 2) if post_close is not None else None,
+                    "postmarket_change": round(post_change, 2) if post_change is not None else None,
+                    "next_earnings_date": next_earnings_date,
+                    "earnings_business_days": earnings_b_days,
+                    "updated_at": now_iso,
+                }
+                results[canonical_name] = quote_obj
+                if raw_name != canonical_name:
+                    results[raw_name] = quote_obj
     except Exception as e:
-        # Falla silenciosa con fallback
-        pass
+        logger.debug(f"fetch_tradingview_batch fallback: {e}")
 
     return results
 
 
-# ── 2. Cotizaciones de Dólar Oficial, CCL y MEP en Vivo ─────────────────────────
+# ── 1.B. Capa 2: Fundamentales y Consenso de Analistas en RAM (6 a 12 hs) ─────
+TRADINGVIEW_LAYER2_COLUMNS = [
+    "name",                                     # 0
+    "price_earnings_ttm",                       # 1
+    "price_book_fq",                            # 2
+    "price_sales_current",                      # 3
+    "return_on_equity",                         # 4
+    "debt_to_equity",                           # 5
+    "dividends_yield_current",                  # 6
+    "price_target_average",                     # 7
+    "price_target_high",                        # 8
+    "price_target_low",                         # 9
+    "earnings_per_share_basic_ttm",             # 10
+    "total_revenue_yoy_growth_ttm",             # 11
+    "earnings_per_share_diluted_yoy_growth_ttm",# 12
+    "free_cash_flow_ttm",                       # 13
+    "sector",                                   # 14
+]
+
+
+async def refresh_layer2_fundamentals(cedear_catalog: Dict[str, Any]) -> None:
+    """
+    Capa 2: Actualiza asíncronamente en lote los fundamentales, múltiplos y precios objetivo
+    de consenso de Wall Street para todo el universo de CEDEARs cada 8 horas.
+    """
+    global _LAYER2_LAST_UPDATED
+    client = get_async_client()
+    tv_syms = set()
+    for meta in cedear_catalog.values():
+        und = meta.get("underlying")
+        if und:
+            clean = und.strip().upper()
+            tv_syms.add(_CATALOG_TO_TV_SYMBOL.get(clean, clean))
+
+    if not tv_syms:
+        return
+
+    payload = {
+        "filter": [
+            {"left": "name", "operation": "in_range", "right": sorted(tv_syms)},
+            {"left": "exchange", "operation": "in_range", "right": ["NYSE", "NASDAQ", "AMEX"]},
+        ],
+        "options": {"lang": "en"},
+        "range": [0, 1000],
+        "columns": TRADINGVIEW_LAYER2_COLUMNS,
+    }
+
+    try:
+        resp = await client.post(TRADINGVIEW_SCAN_URL, json=payload)
+        if resp.status_code == 200:
+            rows = resp.json().get("data", [])
+            now_ts = time.time()
+            for r in rows:
+                d = r.get("d", [])
+                if len(d) < 10 or not d[0]:
+                    continue
+                raw_sym = str(d[0]).strip().upper()
+                sym = _TV_SYMBOL_TO_CATALOG.get(raw_sym, raw_sym)
+                LAYER2_FUNDAMENTALS_CACHE[sym] = {
+                    "pe_ttm": float(d[1]) if d[1] is not None else None,
+                    "pb_fq": float(d[2]) if d[2] is not None else None,
+                    "ps_ttm": float(d[3]) if d[3] is not None else None,
+                    "roe": float(d[4]) if d[4] is not None else None,
+                    "debt_to_equity": float(d[5]) if d[5] is not None else None,
+                    "dividend_yield": float(d[6]) if d[6] is not None else None,
+                    "target_mean": float(d[7]) if d[7] is not None else None,
+                    "target_high": float(d[8]) if d[8] is not None else None,
+                    "target_low": float(d[9]) if d[9] is not None else None,
+                    "eps_ttm": float(d[10]) if len(d) > 10 and d[10] is not None else None,
+                    "revenue_growth_yoy": float(d[11]) if len(d) > 11 and d[11] is not None else None,
+                    "eps_growth_yoy": float(d[12]) if len(d) > 12 and d[12] is not None else None,
+                    "fcf_ttm": float(d[13]) if len(d) > 13 and d[13] is not None else None,
+                    "tv_sector": d[14] if len(d) > 14 else None,
+                    "updated_at": now_ts,
+                }
+            _LAYER2_LAST_UPDATED = now_ts
+    except Exception as e:
+        logger.debug(f"refresh_layer2_fundamentals error: {e}")
+
+
+# ── 2. Cotizaciones de Dólar Oficial, CCL y MEP en Vivo ───────────────────────
 async def fetch_live_dolar_rates() -> Dict[str, Any]:
     """Obtiene Dólar CCL, MEP y Oficial Minorista BNA desde DolarApi de forma concurrente."""
     client = get_async_client()
@@ -189,7 +465,7 @@ async def fetch_live_dolar_rates() -> Dict[str, Any]:
         "mep": LIVE_STATE["rates"]["mep"],
         "oficial_venta": LIVE_STATE["rates"]["oficial_venta"],
         "oficial_compra": LIVE_STATE["rates"]["oficial_compra"],
-        "fecha": datetime.now().strftime("%d/%m/%Y %H:%M")
+        "fecha": get_art_now().strftime("%d/%m/%Y %H:%M")
     }
 
     async def get_ccl():
@@ -233,7 +509,7 @@ async def fetch_live_dolar_rates() -> Dict[str, Any]:
     return rates
 
 
-# ── 3. Series Históricas Directas vía Yahoo Finance v8 (Pure Close, No Dividends) 
+# ── 3. Series Históricas Directas vía Yahoo Finance v8 (Pure Close, No Dividends)
 async def fetch_yahoo_v8_history(
     symbol: str,
     range_str: str = "1y",
@@ -301,7 +577,7 @@ async def fetch_yahoo_v8_history(
                     "candles": candles,
                     "count": len(dates)
                 }
-    except Exception as e:
+    except Exception:
         pass
 
     return {"symbol": clean_sym, "dates": [], "closes": [], "candles": [], "count": 0}
@@ -310,6 +586,7 @@ async def fetch_yahoo_v8_history(
 # ── 4. Matriz Estratégica de Megatendencias Globales & Catalizadores ───────────
 MEGATREND_CATALYSTS: Dict[str, tuple] = {
     "NVDA": ("Infraestructura IA", "Semis & GPUs IA"),
+    "MU":   ("Memoria HBM para IA", "Líder DRAM & HBM3E Data Center"),
     "TSM":  ("Semis & Foundry IA", "Monopolio Foundry 3nm"),
     "AVGO": ("Custom AI & Redes", "Líder Networking Hyperscalers"),
     "AMD":  ("Chips IA & Data Centers", "Competidor Clave GPU Data Center"),
@@ -358,7 +635,7 @@ def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -
     """
     Modelo Cuantitativo Institucional Multi-Factor (0 a 100):
       - Pilar A: Setup Gráfico y Timing Asimétrico (35 pts)
-      - Pilar B: Fundamentos, Calidad y Anti-Value-Trap (40 pts)
+      - Pilar B: Fundamentos, Calidad y Anti-Value-Trap (40 pts, enriquecido por Capa 2 en RAM)
       - Pilar C: Contexto Global, Megatendencias y Fuerza Relativa (25 pts)
     """
     ticker = tv_item.get("ticker", "")
@@ -368,7 +645,8 @@ def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -
     sma200 = tv_item.get("sma200", close)
     high_52w = tv_item.get("price_52_week_high", close)
     rec_all = tv_item.get("recommend_all", 0.0)
-    pe_ttm = tv_item.get("pe_ttm")
+    l2 = LAYER2_FUNDAMENTALS_CACHE.get(ticker, {})
+    pe_ttm = tv_item.get("pe_ttm") or l2.get("pe_ttm")
     mcap = tv_item.get("market_cap", 0.0)
     day_chg = tv_item.get("change_pct", 0.0)
 
@@ -378,53 +656,47 @@ def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -
     dd_52w      = ((close - high_52w) / high_52w * 100.0) if (high_52w and high_52w > 0) else 0.0
 
     # ── PILAR A: Setup Gráfico y Timing Asimétrico (0 - 35 pts) ──────────
-    # 1. Asimetría RSI(14) (0 a 12 pts)
-    # Zona de acumulación óptima (32 a 52); penaliza cuchillo cayendo (<25) o sobrecompra (>70)
     if 32.0 <= rsi <= 52.0:
         rsi_pts = 12.0
     elif 25.0 <= rsi < 32.0:
         rsi_pts = 9.0
     elif rsi < 25.0:
-        rsi_pts = 4.0  # Cuchillo cayendo / caída descontrolada
+        rsi_pts = 4.0
     elif 52.0 < rsi <= 62.0:
         rsi_pts = 8.0
     elif 62.0 < rsi <= 70.0:
         rsi_pts = 4.0
     else:
-        rsi_pts = 1.0  # Sobrecompra > 70
+        rsi_pts = 1.0
 
-    # 2. Estructura de Tendencia y Pullback a Medias (0 a 12 pts)
     sma_pts = 4.0
     if -4.0 <= dist_sma200 <= 6.0:
-        sma_pts += 8.0  # Soporte estructural clave SMA200
+        sma_pts += 8.0
     elif 6.0 < dist_sma200 <= 15.0 and -6.0 <= dist_sma50 <= 2.0:
-        sma_pts += 7.0  # Pullback sano a SMA50 en tendencia fuerte
+        sma_pts += 7.0
     elif -12.0 <= dist_sma200 < -4.0:
         sma_pts += 5.0
     elif dist_sma200 > 15.0:
         sma_pts += 4.0
     else:
-        sma_pts += 1.0  # Caída severa bajo la 200
+        sma_pts += 1.0
 
-    # 3. Descuento Óptimo desde Máximo 52 Semanas (0 a 7 pts)
     if -28.0 <= dd_52w <= -8.0:
         dd_pts = 7.0
     elif -8.0 < dd_52w <= -2.0:
         dd_pts = 4.5
     elif dd_52w > -2.0:
-        dd_pts = 3.0  # En máximos absolutos
+        dd_pts = 3.0
     elif -38.0 <= dd_52w < -28.0:
         dd_pts = 3.5
     else:
-        dd_pts = 1.5  # Desplome estructural
+        dd_pts = 1.5
 
-    # 4. Inflexión y Señal TradingView (0 a 4 pts)
     norm_rec = (rec_all + 1.0) / 2.0
     rec_pts = norm_rec * 4.0
 
     pilar_a = round(min(35.0, rsi_pts + sma_pts + dd_pts + rec_pts), 1)
 
-    # Setup técnico compacto deducido
     if -4.0 <= dist_sma200 <= 3.0:
         setup_label = "Rebote SMA200"
     elif -5.0 <= dist_sma50 <= 2.0 and close >= sma200:
@@ -442,13 +714,13 @@ def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -
     pe_pts = 10.0
     if pe_ttm is not None:
         if 10.0 <= pe_ttm <= 32.0:
-            pe_pts = 16.0  # Valuación óptima institucional
+            pe_pts = 16.0
         elif 32.0 < pe_ttm <= 48.0:
-            pe_pts = 13.0  # Calidad/Hipercrecimiento (NVDA, LLY, etc.)
+            pe_pts = 13.0
         elif 4.0 <= pe_ttm < 10.0:
-            pe_pts = 8.0   # Posible value trap
+            pe_pts = 8.0
         elif pe_ttm < 4.0:
-            pe_pts = 4.0   # Fuerte riesgo de value trap
+            pe_pts = 4.0
         elif 48.0 < pe_ttm <= 75.0:
             pe_pts = 7.0
         else:
@@ -456,11 +728,16 @@ def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -
     else:
         pe_pts = 9.0
 
-    # Margen de Seguridad & Upside vs Fair Value (0 a 14 pts)
-    est_fair = close * (1.18 if pilar_a >= 25 else 1.12)
-    if dd_52w < -10.0:
-        est_fair = max(est_fair, close * (1.0 + min(0.45, abs(dd_52w) * 0.008)))
-    raw_upside = max(8.0, round(((est_fair - close) / close * 100.0), 1)) if close > 0 else 15.0
+    # Upside vs Consenso Wall Street (Capa 2) o Fair Value Estimado
+    target_mean = l2.get("target_mean")
+    if target_mean and target_mean > 0 and close > 0:
+        raw_upside = round(((float(target_mean) - close) / close) * 100.0, 1)
+        raw_upside = max(0.0, min(65.0, raw_upside))
+    else:
+        est_fair = close * (1.18 if pilar_a >= 25 else 1.12)
+        if dd_52w < -10.0:
+            est_fair = max(est_fair, close * (1.0 + min(0.45, abs(dd_52w) * 0.008)))
+        raw_upside = max(8.0, round(((est_fair - close) / close * 100.0), 1)) if close > 0 else 15.0
 
     if raw_upside >= 25.0:
         upside_pts = 14.0
@@ -471,12 +748,11 @@ def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -
     else:
         upside_pts = 5.0
 
-    # Solidez y Tamaño de Negocio (0 a 10 pts)
-    if mcap >= 1e11:     # > $100B
+    if mcap >= 1e11:
         mcap_pts = 10.0
-    elif mcap >= 2e10:   # > $20B
+    elif mcap >= 2e10:
         mcap_pts = 8.0
-    elif mcap >= 5e9:    # > $5B
+    elif mcap >= 5e9:
         mcap_pts = 6.0
     else:
         mcap_pts = 4.0
@@ -492,7 +768,6 @@ def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -
         catalyst = tv_item.get("sector", "Líder Global")
         mega_pts = 10.0
 
-    # Fuerza Relativa (RS) vs S&P 500 en Vivo (0 a 10 pts)
     rs_diff = day_chg - spy_chg
     if rs_diff >= 2.0:
         rs_pts = 10.0
@@ -506,7 +781,6 @@ def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -
         rs_pts = 2.0
 
     pilar_c = round(min(25.0, mega_pts + rs_pts), 1)
-
     total_score = round(min(100.0, max(0.0, pilar_a + pilar_b + pilar_c)), 0)
 
     signal = (
@@ -533,14 +807,55 @@ def calculate_opportunity_score(tv_item: Dict[str, Any], spy_chg: float = 0.0) -
     }
 
 
-# ── 5. Actualización en Memoria RAM & Worker de Fondo ──────────────────────────
-async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_symbols: List[str]):
+def _persist_daily_fx_in_background(dolar_rates: Dict[str, Any]) -> None:
+    """Registra silenciosamente en daily_fx_rates el CCL, MEP y Oficial del día."""
+    global _LAST_FX_DB_SAVE_TS
+    now_ts = time.time()
+    if (now_ts - _LAST_FX_DB_SAVE_TS) < 600.0:
+        return
+    try:
+        from database import upsert_daily_fx_rate
+        ccl_v = float(dolar_rates.get("ccl") or 0.0)
+        mep_v = float(dolar_rates.get("mep") or 0.0)
+        ofi_v = float(dolar_rates.get("oficial_venta") or 0.0)
+        if ccl_v > 0:
+            upsert_daily_fx_rate(
+                rate_date=get_art_now().date(),
+                ccl=ccl_v,
+                mep=mep_v if mep_v > 0 else None,
+                oficial=ofi_v if ofi_v > 0 else None,
+            )
+            _LAST_FX_DB_SAVE_TS = now_ts
+    except Exception:
+        pass
+
+
+# ── 5. Actualización en Memoria RAM & Workers de Fondo (Capa 1 + Capa 2) ──────
+async def refresh_live_market_state(
+    cedear_catalog: Dict[str, Any],
+    portfolio_symbols: List[str],
+    force_session_purge: bool = False,
+):
     """
-    Ejecuta la actualización en lote de cotizaciones, dólares y Top 10 Oportunidades.
-    Tarda ~120ms sin bloquear el servidor.
+    Capa 1: Ejecuta la actualización en lote de cotizaciones, dólares y Top 10 Oportunidades (~120ms).
+    Si force_session_purge=True (ej. exactamente a las 10:30:00 hs ART), purga la caché de cierre/premarket
+    anterior antes de poblar los ticks frescos de la rueda regular.
     """
-    # 1. Lista exhaustiva de subyacentes a cotizar
-    all_symbols = set(["SPY", "QQQ"])
+    curr_session = get_market_session()
+    prev_session = LIVE_STATE.get("market_session")
+
+    if force_session_purge or (prev_session != "REGULAR" and curr_session == "REGULAR"):
+        # Resguardar cierres previos conocidos antes de purgar la caché de premarket/ayer
+        for sym_k, q_prev in list(LIVE_STATE.get("quotes", {}).items()):
+            prev_c = q_prev.get("prev_close") or q_prev.get("close")
+            if prev_c and float(prev_c) > 0:
+                _PREV_OFFICIAL_CLOSES[sym_k] = float(prev_c)
+        LIVE_STATE["quotes"].clear()
+
+    LIVE_STATE["market_session"] = curr_session
+
+    # 1. Lista exhaustiva de subyacentes a cotizar (~350+ activos globales)
+    all_symbols = {"SPY", "QQQ", "DIA", "IWM"}
     for s in portfolio_symbols:
         clean = s.replace(".BA", "").strip().upper()
         if clean:
@@ -551,21 +866,30 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
         if und:
             all_symbols.add(und.strip().upper())
 
+    for usd_sym in CEDEAR_TICKERS_MAP.keys():
+        all_symbols.add(usd_sym.strip().upper())
+
     sym_list = list(all_symbols)
 
-    # 2. Consultas concurrentes en paralelo
-    tv_task = fetch_tradingview_batch(sym_list)
+    # 2. Consultas concurrentes en paralelo (Capa 1)
+    tv_task = fetch_tradingview_batch(sym_list, session=curr_session)
     dolar_task = fetch_live_dolar_rates()
 
     tv_quotes, dolar_rates = await asyncio.gather(tv_task, dolar_task)
 
-    # 3. Actualizar memoria RAM
-    LIVE_STATE["quotes"].update(tv_quotes)
+    # 3. Actualizar memoria RAM y persistir FX diario en background
+    if tv_quotes:
+        LIVE_STATE["quotes"].update(tv_quotes)
     LIVE_STATE["rates"].update(dolar_rates)
+    await asyncio.to_thread(_persist_daily_fx_in_background, dolar_rates)
+
+    # Si Capa 2 aún no se inicializó, disparar carga inicial no bloqueante
+    if not LAYER2_FUNDAMENTALS_CACHE:
+        asyncio.create_task(refresh_layer2_fundamentals(cedear_catalog))
 
     # 4. Actualizar market summary
-    spy_quote = tv_quotes.get("SPY", {})
-    qqq_quote = tv_quotes.get("QQQ", {})
+    spy_quote = LIVE_STATE["quotes"].get("SPY", {})
+    qqq_quote = LIVE_STATE["quotes"].get("QQQ", {})
 
     spy_chg = spy_quote.get("change_pct", 0.0)
     qqq_chg = qqq_quote.get("change_pct", 0.0)
@@ -573,7 +897,6 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
     ccl_val = dolar_rates.get("ccl", 1615.0)
     mep_val = dolar_rates.get("mep", 1540.0)
 
-    # Calcular variación respecto a referencia o cotización previa
     prev_rates = LIVE_STATE.get("rates", {})
     prev_ccl = prev_rates.get("ccl_prev", 1610.0)
     ccl_chg = ((ccl_val - prev_ccl) / prev_ccl * 100.0) if prev_ccl > 0 else 0.31
@@ -616,22 +939,26 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
             "change_pct": f"{'+' if qqq_chg >= 0 else ''}{qqq_chg:.2f}%",
             "is_pos": qqq_chg >= 0
         },
-        "timestamp": datetime.now().isoformat()
+        "market_session": curr_session,
+        "timestamp": get_art_now().isoformat()
     }
 
     # 5. Calcular Top 10 Acciones Oportunidades en Memoria (filtrando ETFs y bonos)
     scored_assets = []
+    quotes_ref = LIVE_STATE["quotes"]
 
     for ticker_ba, meta in cedear_catalog.items():
-        # Excluir explícitamente ETFs e instrumentos de renta fija para focalizar en Acciones
-        if meta.get("type") in ("ETF", "BOND"):
+        if meta.get("type") in ("ETF", "BOND", "LOCAL"):
             continue
 
         und = meta.get("underlying")
-        if not und or und not in tv_quotes:
+        if not und or und not in quotes_ref:
             continue
 
-        q = tv_quotes[und]
+        q = quotes_ref[und]
+        if q.get("close", 0.0) <= 0:
+            continue
+
         score_info = calculate_opportunity_score(q, spy_chg)
         ratio = float(meta.get("ratio", 1.0))
         usd_price = q.get("close", 0.0)
@@ -657,10 +984,11 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
             "catalyst": score_info["catalyst"],
             "fundamental_pts": score_info["pilar_b"],
             "technical_pts": round(score_info["pilar_a"] + score_info["pilar_c"], 1),
-            "superinvestors": meta.get("superinvestors", [])
+            "superinvestors": meta.get("superinvestors", []),
+            "next_earnings_date": q.get("next_earnings_date"),
+            "earnings_business_days": q.get("earnings_business_days"),
         })
 
-    # Ordenar estrictamente de mayor a menor score
     scored_assets.sort(key=lambda x: x["opportunity_score"], reverse=True)
     LIVE_STATE["screener_top10"] = scored_assets[:10]
     LIVE_STATE["all_screener"] = scored_assets
@@ -669,38 +997,86 @@ async def refresh_live_market_state(cedear_catalog: Dict[str, Any], portfolio_sy
 
 
 async def background_market_worker(cedear_catalog: Dict[str, Any], get_tx_symbols_fn):
-    """Tarea continua en segundo plano que refresca cotizaciones cada 25 segundos."""
+    """
+    Worker Capa 1 en segundo plano:
+      - Durante la rueda (10:30:00 a 17:00:00 hs ART): actualiza cada 15 segundos exactos.
+      - En PRE-market (05:00 a 10:29:59 hs ART): calcula el tiempo restante hasta las 10:30:00.0 hs ART
+        para despertar con CERO delay en el segundo exacto de apertura, purgar caché previa y conmutar a REGULAR.
+      - En POST / fines de semana: actualiza cada 45 segundos.
+    """
+    last_seen_session = get_market_session()
     while True:
+        art_now = get_art_now()
+        curr_session = get_market_session(art_now)
+        just_opened = (last_seen_session != "REGULAR" and curr_session == "REGULAR")
+        last_seen_session = curr_session
+
         try:
             tx_syms = get_tx_symbols_fn()
-            await refresh_live_market_state(cedear_catalog, tx_syms)
+            await refresh_live_market_state(
+                cedear_catalog,
+                tx_syms,
+                force_session_purge=just_opened,
+            )
         except Exception as e:
-            pass
-        await asyncio.sleep(25)
+            logger.debug(f"background_market_worker error: {e}")
+
+        # Calcular espera dinámica con disparo exacto a las 10:30:00.0 hs ART
+        art_after = get_art_now()
+        session_after = get_market_session(art_after)
+        if session_after == "REGULAR":
+            sleep_secs = 15.0
+        elif session_after == "PRE":
+            open_target = art_after.replace(hour=10, minute=30, second=0, microsecond=50000)
+            secs_to_open = (open_target - art_after).total_seconds()
+            if 0.0 < secs_to_open <= 20.0:
+                sleep_secs = max(0.05, secs_to_open)
+            else:
+                sleep_secs = 20.0
+        else:
+            sleep_secs = 45.0
+
+        await asyncio.sleep(sleep_secs)
 
 
-# ── Caché en Memoria RAM para Vista 360° (TTL 10 minutos) ──────────────────────
+async def background_layer2_worker(cedear_catalog: Dict[str, Any]):
+    """
+    Worker Capa 2 en segundo plano:
+      Refresca asíncronamente cada 8 horas (rango 6-12 hs) los fundamentales y consensos en RAM.
+    """
+    while True:
+        try:
+            await refresh_layer2_fundamentals(cedear_catalog)
+        except Exception as e:
+            logger.debug(f"background_layer2_worker error: {e}")
+        await asyncio.sleep(LAYER2_TTL_SECONDS)
+
+
+# ── Caché Capa 2 en Memoria RAM para Vista 360° (TTL 8 horas) ──────────────────
 _deep_dive_cache: Dict[str, Dict[str, Any]] = {}
-DEEP_DIVE_CACHE_TTL = 600.0  # 10 minutos
+DEEP_DIVE_CACHE_TTL = LAYER2_TTL_SECONDS  # 8 horas (dentro de la ventana de 6 a 12 hs)
+
 
 def get_cached_deep_dive(ticker: str) -> Optional[Dict[str, Any]]:
-    """Obtiene la respuesta en caché si tiene menos de 10 minutos."""
+    """Obtiene una copia superficial de la Capa 2 de 360° en caché (TTL 8 horas)."""
     clean = ticker.upper().strip().replace(".BA", "")
     entry = _deep_dive_cache.get(clean)
     if entry:
         if (time.time() - entry["timestamp"]) < DEEP_DIVE_CACHE_TTL:
-            return entry["data"]
+            return copy.deepcopy(entry["data"])
         else:
             del _deep_dive_cache[clean]
     return None
 
+
 def set_cached_deep_dive(ticker: str, data: Dict[str, Any]):
-    """Almacena en RAM la respuesta de 360°."""
+    """Almacena en RAM (Capa 2) los fundamentales, promedios 5Y y consenso de 360°."""
     clean = ticker.upper().strip().replace(".BA", "")
     _deep_dive_cache[clean] = {
         "timestamp": time.time(),
-        "data": data
+        "data": copy.deepcopy(data)
     }
+
 
 def clear_deep_dive_cache(ticker: Optional[str] = None):
     """Limpia el caché total o de un ticker específico."""
@@ -710,4 +1086,3 @@ def clear_deep_dive_cache(ticker: Optional[str] = None):
         _deep_dive_cache.pop(clean, None)
     else:
         _deep_dive_cache.clear()
-

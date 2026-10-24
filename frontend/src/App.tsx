@@ -1,5 +1,5 @@
 // src/App.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Header } from './components/Header';
 import { PortfolioTab } from './components/tabs/PortfolioTab';
@@ -17,12 +17,25 @@ import {
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { PortfolioResponse, ScreenerResponse, SwingResponse } from './types';
 import { useAppStore } from './store/useAppStore';
+import { usePageVisibility } from './utils/usePageVisibility';
+import { CEDEAR_UNIVERSE } from './utils/cedearUniverse';
 
 import { PinGate } from './components/PinGate';
 import { Briefcase, BarChart2, Cpu, Bot, Wallet } from 'lucide-react';
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
+
+  // Smart Polling (Page Visibility API): pausar polling en oculto y refrescar al volver a visible
+  const handleBecomeVisible = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ['portfolio'] });
+    queryClient.invalidateQueries({ queryKey: ['performance'] });
+    queryClient.invalidateQueries({ queryKey: ['market-summary'] });
+    queryClient.invalidateQueries({ queryKey: ['screener'] });
+    queryClient.invalidateQueries({ queryKey: ['swing'] });
+    queryClient.invalidateQueries({ queryKey: ['bot-dashboard'] });
+  }, [queryClient]);
+  const isPageVisible = usePageVisibility(handleBecomeVisible);
 
   // Sincronizar ruta a /portfolio de forma limpia sin recargar
   useEffect(() => {
@@ -51,18 +64,18 @@ export const App: React.FC = () => {
   const { data: healthData } = useQuery({
     queryKey: ['health'],
     queryFn: checkHealth,
-    refetchInterval: 15000,
+    refetchInterval: isPageVisible ? 15000 : false,
   });
   const backendOnline = healthData?.status === 'online';
 
-  // 2. Portafolio en Vivo (Tick-by-tick live quotes cada 5 segundos)
+  // 2. Portafolio en Vivo (Smart Polling: pausa si la pestaña está oculta)
   const {
     data: portfolio = null,
     isLoading: loadingPortfolio,
   } = useQuery<PortfolioResponse | null>({
     queryKey: ['portfolio', selectedPortfolioId],
     queryFn: () => fetchPortfolio(selectedPortfolioId, false),
-    refetchInterval: 5000,
+    refetchInterval: isPageVisible ? 5000 : false,
     staleTime: 0,
   });
 
@@ -74,7 +87,7 @@ export const App: React.FC = () => {
     queryKey: ['screener'],
     queryFn: () => fetchScreener(false),
     staleTime: 30000,
-    refetchInterval: 30000,
+    refetchInterval: isPageVisible ? 30000 : false,
   });
 
   // 4. Swing Scanner
@@ -85,7 +98,7 @@ export const App: React.FC = () => {
     queryKey: ['swing'],
     queryFn: () => fetchSwing(false),
     staleTime: 60000,
-    refetchInterval: 60000,
+    refetchInterval: isPageVisible ? 60000 : false,
   });
 
   const handleUploadCsv = async (file: File) => {
@@ -93,6 +106,7 @@ export const App: React.FC = () => {
       const updated = await uploadPortfolioCsv(file, selectedPortfolioId, 'replace');
       queryClient.setQueryData(['portfolio', selectedPortfolioId], updated);
       queryClient.invalidateQueries({ queryKey: ['portfolio'] });
+      queryClient.invalidateQueries({ queryKey: ['performance'] });
       queryClient.invalidateQueries({ queryKey: ['screener'] });
       showToast(`${file.name} procesado`);
     } catch (err: any) {
@@ -117,11 +131,26 @@ export const App: React.FC = () => {
     setActiveTab('deepdive');
   };
 
-  const availableTickers = (screener?.assets || []).map((a) => ({
-    ticker_ba: a.ticker_ba,
-    ticker_usd: a.ticker_usd,
-    name: a.company_name,
-  }));
+  const availableTickers = useMemo(() => {
+    const map = new Map<string, { ticker_ba: string; ticker_usd: string; name: string }>();
+    for (const c of CEDEAR_UNIVERSE) {
+      map.set(c.ticker_usd, {
+        ticker_ba: c.ticker_ba,
+        ticker_usd: c.ticker_usd,
+        name: c.name,
+      });
+    }
+    for (const a of screener?.assets || []) {
+      if (!map.has(a.ticker_usd)) {
+        map.set(a.ticker_usd, {
+          ticker_ba: a.ticker_ba,
+          ticker_usd: a.ticker_usd,
+          name: a.company_name,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [screener?.assets]);
 
   const medianCcl = portfolio?.kpi?.median_ccl || screener?.median_ccl || 1615.0;
   const dolarOficial = portfolio?.kpi?.dolar_oficial_bna || portfolio?.kpi?.dolar_oficial || 1535.0;

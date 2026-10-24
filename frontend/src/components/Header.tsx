@@ -11,6 +11,7 @@ import {
 import { fetchMarketSummary } from '../services/api';
 import { AppLogo } from './common/AppLogo';
 import { TabType } from '../store/useAppStore';
+import { usePageVisibility } from '../utils/usePageVisibility';
 
 interface HeaderProps {
   activeTab: TabType;
@@ -35,11 +36,13 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'finance', label: 'Finanzas', icon: Wallet },
   ] as const;
 
+  const isPageVisible = usePageVisibility();
+
   // Consulta React Query para cotizaciones e indicadores de mercado en vivo
   const { data: marketData } = useQuery({
     queryKey: ['market-summary'],
     queryFn: fetchMarketSummary,
-    refetchInterval: 8000,
+    refetchInterval: isPageVisible ? 8000 : false,
   });
 
   const spy = marketData?.spy || { name: 'S&P 500', change_pct: '+0.38%', is_pos: true };
