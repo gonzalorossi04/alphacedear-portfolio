@@ -35,6 +35,37 @@ except Exception:
 
 from cedear_catalog import CEDEAR_CATALOG, CEDEAR_TICKERS_MAP
 
+# Garantizar en CEDEAR_TICKERS_MAP las ampliaciones recientes autorizadas por Comafi / BYMA
+_COMAFI_RECENT_EXPANSIONS: Dict[str, Dict[str, Any]] = {
+    "IREN": {"ticker_ba": "IREN.BA", "ticker_usd": "IREN", "ratio": 12.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Data Centers IA & Mining", "name": "IREN Ltd. (Iris Energy)"},
+    "NBIS": {"ticker_ba": "NBIS.BA", "ticker_usd": "NBIS", "ratio": 27.0, "type": "CEDEAR", "region": "Europa y Reino Unido", "sector": "AI Cloud Infrastructure", "name": "Nebius Group N.V."},
+    "CRWV": {"ticker_ba": "CRWV.BA", "ticker_usd": "CRWV", "ratio": 27.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "AI Cloud & GPU Data Centers", "name": "CoreWeave Inc."},
+    "ALAB": {"ticker_ba": "ALAB.BA", "ticker_usd": "ALAB", "ratio": 44.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Semis / AI Connectivity", "name": "Astera Labs Inc."},
+    "ASTS": {"ticker_ba": "ASTS.BA", "ticker_usd": "ASTS", "ratio": 15.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Satellite Broadband", "name": "AST SpaceMobile Inc."},
+    "RKLB": {"ticker_ba": "RKLB.BA", "ticker_usd": "RKLB", "ratio": 12.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Aerospace & Space Launch", "name": "Rocket Lab USA Inc."},
+    "OKLO": {"ticker_ba": "OKLO.BA", "ticker_usd": "OKLO", "ratio": 28.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Clean Energy / Nuclear", "name": "Oklo Inc."},
+    "TEM":  {"ticker_ba": "TEM.BA",  "ticker_usd": "TEM",  "ratio": 12.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "AI Healthcare & Diagnostics", "name": "Tempus AI Inc."},
+    "HIMS": {"ticker_ba": "HIMS.BA", "ticker_usd": "HIMS", "ratio": 4.0,  "type": "CEDEAR", "region": "EE.UU.", "sector": "Digital Health", "name": "Hims & Hers Health Inc."},
+    "TLN":  {"ticker_ba": "TLN.BA",  "ticker_usd": "TLN",  "ratio": 63.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Utilities / Energy AI", "name": "Talen Energy Corp."},
+    "IBKR": {"ticker_ba": "IBKR.BA", "ticker_usd": "IBKR", "ratio": 17.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Brokerage", "name": "Interactive Brokers Group"},
+    "NTRA": {"ticker_ba": "NTRA.BA", "ticker_usd": "NTRA", "ratio": 51.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Diagnostics & Biotech", "name": "Natera Inc."},
+    "WELL": {"ticker_ba": "WELL.BA", "ticker_usd": "WELL", "ratio": 48.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Healthcare REIT", "name": "Welltower Inc."},
+    "BMNR": {"ticker_ba": "BMNR.BA", "ticker_usd": "BMNR", "ratio": 8.0,  "type": "CEDEAR", "region": "EE.UU.", "sector": "Crypto Infrastructure", "name": "Bitmine Immersion Technologies"},
+}
+for _und_sym, _exp_meta in _COMAFI_RECENT_EXPANSIONS.items():
+    CEDEAR_TICKERS_MAP.setdefault(_und_sym, _exp_meta)
+    CEDEAR_CATALOG.setdefault(
+        _exp_meta["ticker_ba"],
+        {
+            "underlying": _exp_meta["ticker_usd"],
+            "ratio": _exp_meta["ratio"],
+            "type": _exp_meta["type"],
+            "region": _exp_meta["region"],
+            "sector": _exp_meta["sector"],
+            "name": _exp_meta["name"],
+        },
+    )
+
 logger = logging.getLogger("alphacedear.live_market")
 
 # ── Cliente HTTP Asíncrono Global con HTTP/2 & Connection Pooling Persistente ─
@@ -70,12 +101,159 @@ def get_art_now() -> datetime:
     return datetime.now(ART_TZ)
 
 
+def _compute_easter_sunday(year: int) -> dt_date:
+    """Algoritmo de Meeus/Jones/Butcher para calcular Domingo de Pascua gregoriano."""
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    return dt_date(year, month, day)
+
+
+def _nth_weekday_of_month(year: int, month: int, weekday: int, n: int) -> dt_date:
+    """Devuelve el n-ésimo día de semana (0=Lun..6=Dom) de un mes."""
+    first = dt_date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return first + timedelta(days=offset + 7 * (n - 1))
+
+
+def _last_weekday_of_month(year: int, month: int, weekday: int) -> dt_date:
+    """Devuelve el último día de semana (0=Lun..6=Dom) de un mes."""
+    if month == 12:
+        last_day = dt_date(year, 12, 31)
+    else:
+        last_day = dt_date(year, month + 1, 1) - timedelta(days=1)
+    offset = (last_day.weekday() - weekday) % 7
+    return last_day - timedelta(days=offset)
+
+
+def _us_observed_date(d: dt_date, allow_prev_year_friday: bool = True) -> Optional[dt_date]:
+    """Regla NYSE Rule 7.2: Sábado -> Viernes anterior (salvo 1 de enero), Domingo -> Lunes siguiente."""
+    if d.weekday() == 5:  # Sábado
+        return (d - timedelta(days=1)) if allow_prev_year_friday else None
+    if d.weekday() == 6:  # Domingo
+        return d + timedelta(days=1)
+    return d
+
+
+def _arg_movable_holiday(d: dt_date) -> dt_date:
+    """Ley 27.399 Argentina: Mar/Mié se trasladan al lunes previo; Jue/Vie al lunes siguiente."""
+    wd = d.weekday()
+    if wd == 1:
+        return d - timedelta(days=1)
+    if wd == 2:
+        return d - timedelta(days=2)
+    if wd == 3:
+        return d + timedelta(days=4)
+    if wd == 4:
+        return d + timedelta(days=3)
+    return d
+
+
+# Feriados puente turísticos oficiales decretados en Argentina
+_ARG_TOURIST_BRIDGE_HOLIDAYS: Dict[dt_date, str] = {
+    dt_date(2025, 5, 2): "Día no laborable con fines turísticos",
+    dt_date(2025, 8, 15): "Día no laborable con fines turísticos",
+    dt_date(2025, 11, 21): "Día no laborable con fines turísticos",
+    dt_date(2026, 3, 23): "Feriado con fines turísticos",
+    dt_date(2026, 7, 10): "Feriado con fines turísticos",
+    dt_date(2026, 12, 7): "Feriado con fines turísticos",
+}
+
+
+def get_market_holiday_status(target_date: Optional[dt_date] = None) -> Dict[str, Any]:
+    """
+    Evalúa si la fecha consultada (por defecto hoy en ART) corresponde a un día no laborable
+    bursátil en Argentina (BYMA) y/o en Wall Street (NYSE / Nasdaq).
+    Solo reporta feriado en días de semana (lunes a viernes).
+    """
+    d = target_date or get_art_now().date()
+    if d.weekday() >= 5:
+        return {
+            "date": d.isoformat(),
+            "is_arg_holiday": False,
+            "arg_name": None,
+            "is_us_holiday": False,
+            "us_name": None,
+        }
+
+    year = d.year
+    easter = _compute_easter_sunday(year)
+
+    # 1. Calendario Oficial Wall Street (NYSE / Nasdaq)
+    us_holidays: Dict[dt_date, str] = {}
+    nyd = _us_observed_date(dt_date(year, 1, 1), allow_prev_year_friday=False)
+    if nyd:
+        us_holidays[nyd] = "New Year's Day"
+    us_holidays[_nth_weekday_of_month(year, 1, 0, 3)] = "Martin Luther King, Jr. Day"
+    us_holidays[_nth_weekday_of_month(year, 2, 0, 3)] = "Presidents' Day"
+    us_holidays[easter - timedelta(days=2)] = "Good Friday"
+    us_holidays[_last_weekday_of_month(year, 5, 0)] = "Memorial Day"
+    j19 = _us_observed_date(dt_date(year, 6, 19))
+    if j19:
+        us_holidays[j19] = "Juneteenth National Independence Day"
+    jul4 = _us_observed_date(dt_date(year, 7, 4))
+    if jul4:
+        us_holidays[jul4] = "Independence Day"
+    us_holidays[_nth_weekday_of_month(year, 9, 0, 1)] = "Labor Day"
+    us_holidays[_nth_weekday_of_month(year, 11, 3, 4)] = "Thanksgiving Day"
+    xmas = _us_observed_date(dt_date(year, 12, 25))
+    if xmas:
+        us_holidays[xmas] = "Christmas Day"
+
+    # 2. Calendario Oficial Argentina (BYMA)
+    arg_holidays: Dict[dt_date, str] = {
+        dt_date(year, 1, 1): "Año Nuevo",
+        easter - timedelta(days=48): "Lunes de Carnaval",
+        easter - timedelta(days=47): "Martes de Carnaval",
+        dt_date(year, 3, 24): "Día Nacional de la Memoria por la Verdad y la Justicia",
+        dt_date(year, 4, 2): "Día del Veterano y de los Caídos en la Guerra de Malvinas",
+        easter - timedelta(days=3): "Jueves Santo",
+        easter - timedelta(days=2): "Viernes Santo",
+        dt_date(year, 5, 1): "Día del Trabajador",
+        dt_date(year, 5, 25): "Día de la Revolución de Mayo",
+        _arg_movable_holiday(dt_date(year, 6, 17)): "Paso a la Inmortalidad del Gral. Martín Miguel de Güemes",
+        dt_date(year, 6, 20): "Paso a la Inmortalidad del Gral. Manuel Belgrano",
+        dt_date(year, 7, 9): "Día de la Independencia",
+        _arg_movable_holiday(dt_date(year, 8, 17)): "Paso a la Inmortalidad del Gral. José de San Martín",
+        _arg_movable_holiday(dt_date(year, 10, 12)): "Día del Respeto a la Diversidad Cultural",
+        dt_date(year, 11, 6): "Día del Bancario (Sin operatoria BYMA)",
+        _arg_movable_holiday(dt_date(year, 11, 20)): "Día de la Soberanía Nacional",
+        dt_date(year, 12, 8): "Inmaculada Concepción de María",
+        dt_date(year, 12, 25): "Navidad",
+    }
+    if d in _ARG_TOURIST_BRIDGE_HOLIDAYS:
+        arg_holidays[d] = _ARG_TOURIST_BRIDGE_HOLIDAYS[d]
+
+    arg_name = arg_holidays.get(d)
+    us_name = us_holidays.get(d)
+
+    return {
+        "date": d.isoformat(),
+        "is_arg_holiday": arg_name is not None,
+        "arg_name": arg_name,
+        "is_us_holiday": us_name is not None,
+        "us_name": us_name,
+    }
+
+
 def get_market_session(art_dt: Optional[datetime] = None) -> str:
     """
     Detecta la sesión actual según la hora de Argentina (America/Argentina/Buenos_Aires):
-      - 'PRE': lunes a viernes de 05:00:00 a 10:29:59 hs ART (04:00 a 09:30 ET).
-      - 'REGULAR': lunes a viernes de 10:30:00 a 16:59:59 hs ART (09:30 a 16:00 ET).
-      - 'POST': desde las 17:00:00 hs ART, noches y fines de semana.
+      - 'PRE': lunes a viernes hábiles en EE.UU. de 05:00:00 a 10:29:59 hs ART.
+      - 'REGULAR': lunes a viernes hábiles en EE.UU. de 10:30:00 a 16:59:59 hs ART.
+      - 'POST': a partir de las 17:00:00 hs ART (After-Hours consolidado hasta la sesión siguiente),
+        madrugada previa a pre-market, fines de semana y feriados de Wall Street.
     """
     if art_dt is None:
         art_dt = get_art_now()
@@ -87,11 +265,15 @@ def get_market_session(art_dt: Optional[datetime] = None) -> str:
     if art_dt.weekday() >= 5:
         return "POST"
 
+    holiday_info = get_market_holiday_status(art_dt.date())
+    if holiday_info.get("is_us_holiday"):
+        return "POST"
+
     sec_of_day = art_dt.hour * 3600 + art_dt.minute * 60 + art_dt.second
-    # 05:00:00 (18000s) a 10:30:00 (37800s) -> PRE
+    # Hasta las 10:29:59 ART (desde inicio de pre-market 05:00:00 ART) -> PRE
     if 18000 <= sec_of_day < 37800:
         return "PRE"
-    # 10:30:00 (37800s) a 17:00:00 (61200s) -> REGULAR
+    # 10:30:00 (37800s) a 16:59:59 (61199s) -> REGULAR
     elif 37800 <= sec_of_day < 61200:
         return "REGULAR"
     else:
@@ -138,6 +320,7 @@ LIVE_STATE: Dict[str, Any] = {
         "mep": {"name": "Dólar MEP", "venta": 1540.0},
         "spy": {"name": "SPY", "price": 585.0, "change_pct": "+0.00%", "is_pos": True},
         "qqq": {"name": "QQQ", "price": 498.0, "change_pct": "+0.00%", "is_pos": True},
+        "holiday": get_market_holiday_status(),
         "timestamp": ""
     },
     "screener_top10": [],   # Top 10 Oportunidades pre-calculadas en RAM
@@ -338,6 +521,23 @@ async def fetch_tradingview_batch(
                     except Exception:
                         pass
 
+                # Ciclo de sesiones horarias:
+                # - PRE (hasta 10:29:59 ART): mostrar Pre-market solo si existe precio operado (pre_close > 0)
+                # - REGULAR (10:30:00 a 16:59:59 ART): purgar Pre/Post market y mostrar solo cambio intradiario
+                # - POST (desde 17:00:00 ART): mostrar After-Hours consolidado si existe precio operado
+                out_pre_close: Optional[float] = None
+                out_pre_change: Optional[float] = None
+                out_post_close: Optional[float] = None
+                out_post_change: Optional[float] = None
+                if curr_session == "PRE":
+                    if pre_close is not None and pre_close > 0 and pre_change is not None:
+                        out_pre_close = round(pre_close, 2)
+                        out_pre_change = round(pre_change, 2)
+                elif curr_session == "POST":
+                    if post_close is not None and post_close > 0 and post_change is not None:
+                        out_post_close = round(post_close, 2)
+                        out_post_change = round(post_change, 2)
+
                 quote_obj = {
                     "ticker": canonical_name,
                     "description": vals[1] or canonical_name,
@@ -359,10 +559,10 @@ async def fetch_tradingview_batch(
                     "pe_ttm": round(pe_ttm, 2) if pe_ttm is not None else None,
                     "price_52_week_high": round(high_52w, 2) if high_52w is not None and high_52w > 0 else None,
                     "price_52_week_low": round(low_52w, 2) if low_52w is not None and low_52w > 0 else None,
-                    "premarket_close": round(pre_close, 2) if pre_close is not None else None,
-                    "premarket_change": round(pre_change, 2) if pre_change is not None else None,
-                    "postmarket_close": round(post_close, 2) if post_close is not None else None,
-                    "postmarket_change": round(post_change, 2) if post_change is not None else None,
+                    "premarket_close": out_pre_close,
+                    "premarket_change": out_pre_change,
+                    "postmarket_close": out_post_close,
+                    "postmarket_change": out_post_change,
                     "next_earnings_date": next_earnings_date,
                     "earnings_business_days": earnings_b_days,
                     "updated_at": now_iso,
@@ -586,6 +786,15 @@ async def fetch_yahoo_v8_history(
 # ── 4. Matriz Estratégica de Megatendencias Globales & Catalizadores ───────────
 MEGATREND_CATALYSTS: Dict[str, tuple] = {
     "NVDA": ("Infraestructura IA", "Semis & GPUs IA"),
+    "IREN": ("Data Centers IA & HPC", "Expansión Clusters GPU & Energía Limpia"),
+    "NBIS": ("AI Cloud Infrastructure", "Clusters GPU Full-Stack para IA"),
+    "CRWV": ("Hyperscaler GPU Cloud", "Infraestructura Dedicada IA Generativa"),
+    "ALAB": ("Conectividad IA & PCIe", "Semiconductores para Data Centers IA"),
+    "ASTS": ("Banda Ancha Satelital", "Red Celular Espacial Direct-to-Device"),
+    "RKLB": ("Lanzamiento Espacial", "Cohetes Electron/Neutron & Sistemas Espaciales"),
+    "OKLO": ("Energía Nuclear SMR", "Reactores Avanzados para Data Centers"),
+    "TEM":  ("IA en Medicina de Precisión", "Diagnóstico Genómico & Datos Clínicos"),
+    "HIMS": ("Salud Digital & GLP-1", "Plataforma Telemedicina Personalizada"),
     "MU":   ("Memoria HBM para IA", "Líder DRAM & HBM3E Data Center"),
     "TSM":  ("Semis & Foundry IA", "Monopolio Foundry 3nm"),
     "AVGO": ("Custom AI & Redes", "Líder Networking Hyperscalers"),
@@ -940,6 +1149,7 @@ async def refresh_live_market_state(
             "is_pos": qqq_chg >= 0
         },
         "market_session": curr_session,
+        "holiday": get_market_holiday_status(),
         "timestamp": get_art_now().isoformat()
     }
 

@@ -489,6 +489,7 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
                   fill="#0052FF"
                   radius={[4, 4, 0, 0]}
                   maxBarSize={48}
+                  isAnimationActive={false}
                 />
               ) : (
                 <Line
@@ -498,6 +499,7 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
                   stroke="#0052FF"
                   strokeWidth={2.5}
                   dot={{ r: 4, fill: '#0052FF' }}
+                  isAnimationActive={false}
                 />
               )}
 
@@ -512,6 +514,7 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
                     fill={color}
                     radius={[4, 4, 0, 0]}
                     maxBarSize={48}
+                    isAnimationActive={false}
                   />
                 ) : (
                   <Line
@@ -522,6 +525,7 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
                     stroke={color}
                     strokeWidth={2}
                     dot={{ r: 3, fill: color }}
+                    isAnimationActive={false}
                   />
                 );
               })}

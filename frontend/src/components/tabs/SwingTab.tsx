@@ -38,9 +38,10 @@ import {
   testBotNotification 
 } from '../../services/api';
 import { StockLogo } from '../common/StockLogo';
-import { LoadingSpinner } from '../common/LoadingSpinner';
+import { ScreenerSkeleton } from '../common/SkeletonLoaders';
 import { formatMoney, formatPct } from '../../utils/formatters';
 import { usePageVisibility } from '../../utils/usePageVisibility';
+import { useAppStore } from '../../store/useAppStore';
 
 interface SwingTabProps {
   data: SwingResponse | null;
@@ -63,7 +64,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   const [isExecuting, setIsExecuting] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isTestingNotification, setIsTestingNotification] = useState(false);
-  const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const globalShowToast = useAppStore((s) => s.showToast);
 
   // Estados para configuración de notificaciones
   const [tgToken, setTgToken] = useState('');
@@ -107,9 +108,8 @@ export const SwingTab: React.FC<SwingTabProps> = ({
     }
   }, [serverSettings]);
 
-  const showToast = (text: string, type: 'success' | 'error' = 'success') => {
-    setToastMessage({ text, type });
-    setTimeout(() => setToastMessage(null), 4000);
+  const showToast = (text: string, _type: 'success' | 'error' = 'success') => {
+    globalShowToast(text);
   };
 
   // Manejo de Escaneo Forzado
@@ -222,7 +222,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   }, [signals, filterDirection]);
 
   if (loadingBot && !botData) {
-    return <LoadingSpinner />;
+    return <ScreenerSkeleton />;
   }
 
   const openTrades = botData?.open_trades || [];
@@ -237,18 +237,6 @@ export const SwingTab: React.FC<SwingTabProps> = ({
 
   return (
     <div className="pt-4 md:pt-6 space-y-6 font-sans">
-      {/* Toast Notificación */}
-      {toastMessage && (
-        <div
-          className={`fixed bottom-20 md:bottom-8 right-4 sm:right-8 z-50 rounded-2xl px-5 py-3 font-sans text-xs font-bold shadow-2xl transition-all border ${
-            toastMessage.type === 'success'
-              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
-              : 'bg-[#FFF1F2] border-[#FECDD3] text-[#9F1239]'
-          }`}
-        >
-          {toastMessage.text}
-        </div>
-      )}
 
       {/* ── 1. CABECERA DE COMANDO DEL BOT ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">

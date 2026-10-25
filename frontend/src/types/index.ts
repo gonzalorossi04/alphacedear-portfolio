@@ -504,7 +504,17 @@ export interface MarketSummaryResponse {
     change_pct: string;
     is_pos: boolean;
   };
+  market_session?: 'REGULAR' | 'PRE' | 'POST';
+  holiday?: MarketHolidayInfo;
   timestamp: string;
+}
+
+export interface MarketHolidayInfo {
+  date?: string;
+  is_arg_holiday: boolean;
+  arg_name?: string | null;
+  is_us_holiday: boolean;
+  us_name?: string | null;
 }
 
 export interface BotSignal {

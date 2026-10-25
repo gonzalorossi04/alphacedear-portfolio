@@ -45,8 +45,9 @@ import {
   deleteFinanceTransaction,
 } from '../../services/api';
 import { formatMoney, formatPct } from '../../utils/formatters';
-import { LoadingSpinner } from '../common/LoadingSpinner';
+import { FinanceSkeleton } from '../common/SkeletonLoaders';
 import { FinanceInstallmentPlan, FinanceTransaction } from '../../types';
+import { useAppStore } from '../../store/useAppStore';
 
 const INCOME_CATEGORIES = ['Sueldo', 'Ingreso Extra'] as const;
 const EXPENSE_CATEGORIES = [
@@ -262,6 +263,7 @@ export const FinanceTab: React.FC = () => {
       });
       setEditingTxId(null);
       setIsModalOpen(false);
+      useAppStore.getState().showToast('Operación registrada con éxito');
     } catch (err: any) {
       setFormError(err.message || 'Error al guardar el movimiento');
     } finally {
@@ -278,8 +280,9 @@ export const FinanceTab: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['financeSummary'] });
       queryClient.invalidateQueries({ queryKey: ['financeTransactions'] });
       queryClient.invalidateQueries({ queryKey: ['financeInstallments'] });
+      useAppStore.getState().showToast('Movimiento eliminado');
     } catch (err: any) {
-      alert(`Error al eliminar: ${err.message}`);
+      useAppStore.getState().showToast(err.message || 'Error al eliminar');
     } finally {
       setDeletingId(null);
     }
@@ -334,6 +337,10 @@ export const FinanceTab: React.FC = () => {
     if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
     return isoDate;
   };
+
+  if ((isLoadingSummary || isLoadingTx) && !summary) {
+    return <FinanceSkeleton />;
+  }
 
   return (
     <div className="space-y-6 pb-20 font-sans text-[#0F172A]">
@@ -540,8 +547,8 @@ export const FinanceTab: React.FC = () => {
                     ]}
                   />
                   {/* Ingresos: Verde #10B981, Gastos: Rojo #EF4444 */}
-                  <Bar dataKey="income" name="income" fill="#10B981" radius={[4, 4, 0, 0]} maxBarSize={32} />
-                  <Bar dataKey="expense" name="expense" fill="#EF4444" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                  <Bar dataKey="income" name="income" fill="#10B981" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={false} />
+                  <Bar dataKey="expense" name="expense" fill="#EF4444" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
             )}

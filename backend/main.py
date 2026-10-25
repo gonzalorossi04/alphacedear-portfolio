@@ -94,6 +94,7 @@ from live_market_engine import (
     close_async_client,
     calculate_opportunity_score,
     get_market_session,
+    get_market_holiday_status,
     get_art_now,
     get_cached_deep_dive,
     set_cached_deep_dive,
@@ -559,10 +560,11 @@ def healthcheck():
 # ═══════════════════════════════════════════════════════════════════════════════
 @app.get("/api/market-summary")
 def get_market_summary():
-    """Retorna las cotizaciones del Header en tiempo real: SPY, QQQ y Dólar Oficial BNA desde RAM."""
+    """Retorna las cotizaciones del Header en tiempo real: SPY, QQQ, Dólar Oficial BNA y estado de feriado."""
+    holiday_status = get_market_holiday_status()
     ms = LIVE_STATE.get("market_summary")
     if ms and ms.get("timestamp"):
-        return ms
+        return {**ms, "holiday": holiday_status}
 
     # Fallback inmediato
     rates = LIVE_STATE.get("rates", {})
@@ -577,6 +579,7 @@ def get_market_summary():
         },
         "spy": {"name": "SPY", "price": 585.0, "change_pct": "+0.00%", "is_pos": True},
         "qqq": {"name": "QQQ", "price": 498.0, "change_pct": "+0.00%", "is_pos": True},
+        "holiday": holiday_status,
         "timestamp": datetime.now().isoformat()
     }
 
@@ -698,15 +701,24 @@ def get_portfolio(
         tot_day_chg_ars += day_chg_ars
         tot_day_chg_usd += day_chg_usd
 
-        # Datos de Pre/Post Market según la sesión actual
+        # Datos de Pre/Post Market según el ciclo de sesiones horarias en ART:
+        # - PRE (hasta 10:29:59 ART): mostrar Pre-market si existe precio operado
+        # - REGULAR (10:30:00 a 16:59:59 ART): exclusivamente cambio intradiario regular (sin Pre/Post)
+        # - POST (desde 17:00:00 ART): After-Hours consolidado hasta la apertura siguiente
         ext_chg = None
         ext_price = None
         if current_session == "PRE":
-            ext_chg = info.get("premarket_change")
-            ext_price = info.get("premarket_close")
+            p_pre = info.get("premarket_close")
+            c_pre = info.get("premarket_change")
+            if p_pre is not None and float(p_pre) > 0 and c_pre is not None:
+                ext_price = p_pre
+                ext_chg = c_pre
         elif current_session == "POST":
-            ext_chg = info.get("postmarket_change")
-            ext_price = info.get("postmarket_close")
+            p_post = info.get("postmarket_close")
+            c_post = info.get("postmarket_change")
+            if p_post is not None and float(p_post) > 0 and c_post is not None:
+                ext_price = p_post
+                ext_chg = c_post
 
         item = {
             **pos,
@@ -816,6 +828,12 @@ async def create_transaction(tx: TransactionCreate):
     if tx.quantity <= 0 or tx.purchase_price <= 0:
         raise HTTPException(400, "quantity y purchase_price deben ser > 0.")
 
+    if not is_valid_cedear(tx.symbol):
+        raise HTTPException(
+            400,
+            "El ticker ingresado no pertenece al universo autorizado de CEDEARs en Argentina (BYMA / Comafi).",
+        )
+
     norm_symbol = _normalize_portfolio_symbol(tx.symbol)
     norm_date = _normalize_trade_date_str(tx.trade_date)
 
@@ -848,6 +866,12 @@ async def edit_portfolio_transaction(tx_id: int, payload: TransactionUpdate):
         raise HTTPException(400, "La cantidad debe ser mayor a 0.")
     if payload.purchase_price is not None and payload.purchase_price <= 0:
         raise HTTPException(400, "El precio debe ser mayor a 0.")
+
+    if payload.symbol is not None and not is_valid_cedear(payload.symbol):
+        raise HTTPException(
+            400,
+            "El ticker ingresado no pertenece al universo autorizado de CEDEARs en Argentina (BYMA / Comafi).",
+        )
 
     norm_sym = _normalize_portfolio_symbol(payload.symbol) if payload.symbol is not None else None
     norm_td = _normalize_trade_date_str(payload.trade_date) if payload.trade_date is not None else None

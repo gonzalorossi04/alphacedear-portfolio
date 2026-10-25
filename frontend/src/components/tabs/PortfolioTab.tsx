@@ -20,7 +20,9 @@ import {
   Eye,
   EyeOff,
   Sun,
-  Moon
+  Moon,
+  Bell,
+  BarChart2
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -31,9 +33,9 @@ import {
   Tooltip 
 } from 'recharts';
 import { PortfolioResponse, PerformanceResponse, MonthlyReturnItem, YearlyReturnItem, Transaction } from '../../types';
-import { addTransaction, updateTransaction, deleteTransaction, fetchPerformance, fetchCedearCatalog } from '../../services/api';
+import { addTransaction, updateTransaction, deleteTransaction, fetchPortfolio, fetchPerformance, fetchCedearCatalog } from '../../services/api';
 import { StockLogo } from '../common/StockLogo';
-import { LoadingSpinner } from '../common/LoadingSpinner';
+import { PortfolioSkeleton, ChartSkeleton } from '../common/SkeletonLoaders';
 import { formatMoney, formatPct, formatQuantity } from '../../utils/formatters';
 import { CEDEAR_UNIVERSE, CedearCatalogItem } from '../../utils/cedearUniverse';
 import { usePageVisibility } from '../../utils/usePageVisibility';
@@ -70,6 +72,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   const setRendimientoView = useAppStore((s) => s.setRendimientoView);
   const isPrivateMode = useAppStore((s) => s.isPrivateMode);
   const togglePrivateMode = useAppStore((s) => s.togglePrivateMode);
+  const showToast = useAppStore((s) => s.showToast);
 
   const [hoveredBar, setHoveredBar] = useState<MonthlyReturnItem | YearlyReturnItem | null>(null);
   const [showClosed, setShowClosed] = useState(false);
@@ -155,10 +158,26 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return rawDate;
   };
 
-  // Buscador predictivo de CEDEARs para el modal manual (NO autocompleta precio)
+  // Universo consolidado estrictamente restringido a CEDEARs autorizados en Argentina (BYMA / Comafi)
+  const authorizedCedearCatalog = useMemo(() => {
+    const byUsd = new Map<string, CedearCatalogItem>();
+    for (const item of CEDEAR_UNIVERSE) {
+      if (item.ticker_usd && item.ticker_ba) {
+        byUsd.set(item.ticker_usd.toUpperCase(), item);
+      }
+    }
+    for (const item of remoteCatalog) {
+      if (item.ticker_usd && item.ticker_ba) {
+        byUsd.set(item.ticker_usd.toUpperCase(), item);
+      }
+    }
+    return Array.from(byUsd.values());
+  }, [remoteCatalog]);
+
+  // Buscador predictivo de CEDEARs para el modal manual (restringido a BYMA / Comafi, NO autocompleta precio)
   const modalTickerSuggestions = useMemo(() => {
     const q = formData.symbol.trim().replace(/\.BA$/i, '').toUpperCase();
-    const universe = remoteCatalog.length > 0 ? remoteCatalog : CEDEAR_UNIVERSE;
+    const universe = authorizedCedearCatalog;
     if (!q) return universe.slice(0, 10);
 
     const matches = universe.filter((item) => {
@@ -183,7 +202,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     });
 
     return matches.slice(0, 10);
-  }, [formData.symbol, remoteCatalog]);
+  }, [formData.symbol, authorizedCedearCatalog]);
 
   const openNewTransactionModal = () => {
     setEditingTxId(null);
@@ -252,6 +271,36 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   const open_positions = data?.open_positions || [];
   const closed_positions = data?.closed_positions || [];
   const transactions = data?.transactions || [];
+
+  // Micro-interacción Price Flash (300 ms) cuando el polling actualiza precios en vivo
+  const prevPricesRef = useRef<Record<string, number>>({});
+  const [priceFlashes, setPriceFlashes] = useState<Record<string, 'up' | 'down'>>({});
+
+  useEffect(() => {
+    if (!open_positions || open_positions.length === 0) return;
+    const updates: Record<string, 'up' | 'down'> = {};
+    for (const pos of open_positions) {
+      const livePrice = Number(pos.current_price_usd || pos.current_price_ars || 0);
+      if (livePrice <= 0) continue;
+      const prev = prevPricesRef.current[pos.symbol_ba];
+      if (prev !== undefined && Math.abs(livePrice - prev) > 1e-5) {
+        updates[pos.symbol_ba] = livePrice > prev ? 'up' : 'down';
+      }
+      prevPricesRef.current[pos.symbol_ba] = livePrice;
+    }
+    const keys = Object.keys(updates);
+    if (keys.length === 0) return;
+
+    setPriceFlashes((curr) => ({ ...curr, ...updates }));
+    const timer = setTimeout(() => {
+      setPriceFlashes((curr) => {
+        const next = { ...curr };
+        for (const k of keys) delete next[k];
+        return next;
+      });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [open_positions]);
 
   // Formateadores numéricos centralizados con regla estricta: USD 1.000,00 (2 dec), ARS 1.000 (0 dec), signo '-' explícito
   const maskMoney = (val: number | undefined | null, showPlus = false, forceCurrency?: 'ARS' | 'USD') => {
@@ -420,15 +469,14 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return groups;
   }, [effectiveXTicks]);
 
-  // Dominio dinámico del Eje Y: ajustado al punto más bajo y alto de las líneas visibles activas
-  // Elimina espacio negativo vacío innecesario (ej. -40%)
+  // Dominio del Eje Y derecho: 0% obligatorio y saltos enteros simétricos (5 o 6 marcas totales)
   const yAxisConfig = useMemo(() => {
     if (!performanceData?.series || performanceData.series.length === 0) {
-      return { domain: [-5, 10] as [number, number], ticks: [-5, 0, 5, 10] };
+      return { domain: [-8, 8] as [number, number], ticks: [-8, -4, 0, 4, 8] };
     }
 
-    let minVal = Infinity;
-    let maxVal = -Infinity;
+    let minVal = 0;
+    let maxVal = 0;
 
     for (const pt of performanceData.series) {
       if (typeof pt.return_pct === 'number' && !isNaN(pt.return_pct)) {
@@ -446,30 +494,63 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     }
 
     if (!isFinite(minVal) || !isFinite(maxVal)) {
-      return { domain: [-5, 10] as [number, number], ticks: [-5, 0, 5, 10] };
+      return { domain: [-8, 8] as [number, number], ticks: [-8, -4, 0, 4, 8] };
     }
 
-    // Margen de 1-2% arriba y abajo para que las curvas no toquen el borde
-    const span = maxVal - minVal;
-    const padding = Math.max(1, Math.round(span * 0.05));
+    const needDown = minVal < 0 ? Math.abs(minVal) * 1.05 : 0;
+    const needUp = maxVal > 0 ? maxVal * 1.05 : 0;
+    const maxBound = Math.max(4, Math.ceil(Math.max(needDown, needUp)));
 
-    // El mínimo arranca en el punto más bajo real (ej. Math.floor(minVal)) sin caer a -40%
-    const minDomain = Math.floor(minVal - padding);
-    const maxDomain = Math.ceil(maxVal + padding);
+    let chosenStep = 1;
+    let kDown = 2;
+    let kUp = 2;
 
-    // Generar 4 o 5 ticks limpios entre minDomain y maxDomain
-    const totalRange = maxDomain - minDomain;
-    const step = Math.max(1, Math.round(totalRange / (isMobile ? 3 : 5)));
+    for (let s = 1; s <= maxBound; s++) {
+      const kd = Math.max(1, Math.ceil(needDown / s));
+      const ku = Math.max(1, Math.ceil(needUp / s));
+      if (kd + ku + 1 <= 6) {
+        chosenStep = s;
+        kDown = kd;
+        kUp = ku;
+        while (kDown + kUp + 1 < 5) {
+          if (kUp <= kDown) kUp++;
+          else kDown++;
+        }
+        break;
+      }
+    }
+
     const ticks: number[] = [];
-    for (let t = minDomain; t <= maxDomain; t += step) {
-      ticks.push(t);
-    }
-    if (ticks[ticks.length - 1] < maxDomain) {
-      ticks.push(maxDomain);
+    for (let k = -kDown; k <= kUp; k++) {
+      ticks.push(k * chosenStep);
     }
 
-    return { domain: [minDomain, maxDomain] as [number, number], ticks };
-  }, [performanceData?.series, compareMode, isMobile]);
+    return {
+      domain: [ticks[0], ticks[ticks.length - 1]] as [number, number],
+      ticks,
+    };
+  }, [performanceData?.series, compareMode]);
+
+  // Custom tick para Eje Y derecho: alineación derecha estricta sobre el signo '%'
+  const renderCustomYAxisTick = useCallback((props: any) => {
+    const { x, y, payload } = props;
+    const raw = Number(payload?.value ?? 0);
+    const label = raw > 0 ? `+${raw}%` : `${raw}%`;
+    return (
+      <text
+        x={x + 40}
+        y={y}
+        dy={4}
+        textAnchor="end"
+        fill="#64748B"
+        fontSize={11}
+        fontWeight={700}
+        style={{ fontVariantNumeric: 'tabular-nums' }}
+      >
+        {label}
+      </text>
+    );
+  }, []);
 
   // Custom tick para el Eje X: 2 niveles en ALL multi-año exclusivo desktop, o 1 nivel continuo estándar en celular y YTD
   const renderCustomXAxisTick = useCallback((props: any) => {
@@ -632,7 +713,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     if (upcoming.length === 0) return null;
 
     const weekdays = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-    const parts = upcoming.map((pos, idx) => {
+    const parts = upcoming.map((pos) => {
       const ticker = (pos.underlying_usd || pos.symbol_ba.replace(/\.BA$/i, '')).toUpperCase();
       const iso = String(pos.next_earnings_date).slice(0, 10);
       const [yr, mo, dy] = iso.split('-').map(Number);
@@ -652,13 +733,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           ? 'en 1 día hábil'
           : `en ${bdays} días hábiles`;
 
-      if (idx === 0) {
-        return `${ticker} presenta resultados el ${dateLabel} (${bdaysLabel})`;
-      }
       return `${ticker} el ${dateLabel} (${bdaysLabel})`;
     });
 
-    return `📊 Próximos balances en cartera: ${parts.join(' • ')}`;
+    return parts.join(' • ');
   }, [open_positions]);
 
   const handleSaveTransaction = async (e: React.FormEvent) => {
@@ -668,7 +746,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     try {
       const rawSym = formData.symbol.toUpperCase().trim();
       if (!rawSym) {
-        throw new Error('Selecciona o escribe un Ticker válido');
+        throw new Error('Selecciona o escribe un CEDEAR autorizado');
       }
       const qtyNum = Number(String(formData.quantity).replace(',', '.'));
       const priceNum = Number(String(formData.purchase_price).replace(',', '.'));
@@ -679,18 +757,33 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         throw new Error('Ingresa un precio unitario mayor a 0');
       }
 
-      const catalogList = remoteCatalog.length > 0 ? remoteCatalog : CEDEAR_UNIVERSE;
+      const aliasMap: Record<string, string> = {
+        'BRK.B': 'BRK-B',
+        'BRKB': 'BRK-B',
+        'GOOG': 'GOOGL',
+        'YPFD': 'YPF',
+        'PAMP': 'PAM',
+        'PAMPB': 'PAM',
+        'TGSU2': 'TGS',
+        'CRES': 'CRESY',
+        'IRSA': 'IRS',
+        'TECO2': 'TEO',
+        'TXAR': 'TX',
+      };
       const cleanLookup = rawSym.replace(/\.BA$/i, '');
-      const matched = catalogList.find(
+      const canonicalLookup = aliasMap[cleanLookup] || cleanLookup;
+      const matched = authorizedCedearCatalog.find(
         (c) =>
           c.ticker_usd.toUpperCase() === cleanLookup ||
+          c.ticker_usd.toUpperCase() === canonicalLookup ||
           c.ticker_ba.replace(/\.BA$/i, '').toUpperCase() === cleanLookup
       );
-      const symbolFormatted = matched
-        ? matched.ticker_ba.toUpperCase()
-        : rawSym.endsWith('.BA')
-        ? rawSym
-        : `${rawSym}.BA`;
+      if (!matched) {
+        throw new Error(
+          'El activo no pertenece al universo de CEDEARs autorizados en Argentina (BYMA / Comafi).'
+        );
+      }
+      const symbolFormatted = matched.ticker_ba.toUpperCase();
 
       const payload = {
         portfolio_id: selectedPortfolioId,
@@ -703,7 +796,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         comment: formData.comment || undefined,
       };
 
-      if (editingTxId !== null) {
+      const wasEditing = editingTxId !== null;
+      if (wasEditing) {
         await updateTransaction(editingTxId, payload);
       } else {
         await addTransaction(payload);
@@ -711,9 +805,11 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
 
       setIsModalOpen(false);
       setEditingTxId(null);
+      const updated = await fetchPortfolio(selectedPortfolioId, true);
+      queryClient.setQueryData(['portfolio', selectedPortfolioId], updated);
       queryClient.invalidateQueries({ queryKey: ['portfolio', selectedPortfolioId] });
       queryClient.invalidateQueries({ queryKey: ['performance', selectedPortfolioId] });
-      onReload();
+      showToast('Operación registrada con éxito');
     } catch (err: any) {
       setTxError(err.message || 'Error al guardar la operación');
     } finally {
@@ -725,17 +821,19 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     if (!window.confirm(`¿Eliminar transacción #${txId}?`)) return;
     try {
       await deleteTransaction(txId, selectedPortfolioId);
+      const updated = await fetchPortfolio(selectedPortfolioId, true);
+      queryClient.setQueryData(['portfolio', selectedPortfolioId], updated);
       queryClient.invalidateQueries({ queryKey: ['portfolio', selectedPortfolioId] });
       queryClient.invalidateQueries({ queryKey: ['performance', selectedPortfolioId] });
-      onReload();
+      showToast('Movimiento eliminado');
     } catch (err: any) {
-      alert(`Error: ${err.message}`);
+      showToast(err.message || 'Error al eliminar movimiento');
     }
   };
 
-  // Solo Spinner si aún no hay datos cargados
+  // Skeleton Loader estructurado en carga inicial
   if (loading && !data) {
-    return <LoadingSpinner className="h-96" />;
+    return <PortfolioSkeleton />;
   }
 
   // Métricas Doble Benchmark Header
@@ -1014,7 +1112,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           {/* Gráfico Recharts TWR (Eje X con meses sin repetir) */}
           <div className="h-60 w-full pt-1">
             {loadingPerf ? (
-              <LoadingSpinner className="h-full" />
+              <ChartSkeleton heightClass="h-full" />
             ) : performanceData && performanceData.series && performanceData.series.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={performanceData.series} margin={{ top: 8, right: 4, left: 8, bottom: (isMultiYearAll && !isMobile) ? 12 : 2 }}>
@@ -1031,15 +1129,13 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   />
                   <YAxis 
                     stroke="#94A3B8" 
-                    tick={{ fontSize: 11, fill: '#64748B', fontWeight: 700 }}
-                    tickFormatter={(v) => `${v}%`}
+                    tick={renderCustomYAxisTick}
                     tickLine={false}
                     axisLine={false}
                     domain={yAxisConfig.domain}
                     ticks={yAxisConfig.ticks}
                     orientation="right"
-                    width={48}
-                    tickMargin={8}
+                    width={52}
                     mirror={false}
                   />
                   <Tooltip 
@@ -1051,6 +1147,19 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       fontSize: '11px',
                       fontVariantNumeric: 'tabular-nums',
                       boxShadow: '0 4px 20px -4px rgba(15,23,42,0.1)'
+                    }}
+                    labelStyle={{
+                      fontWeight: 800,
+                      color: '#0F172A',
+                      marginBottom: '4px',
+                    }}
+                    labelFormatter={(label: any) => {
+                      const iso = String(label ?? '').slice(0, 10);
+                      const parts = iso.split('-');
+                      if (parts.length === 3) {
+                        return `${parts[2]}/${parts[1]}/${parts[0]}`;
+                      }
+                      return String(label ?? '');
                     }}
                     formatter={(val: any, name: string) => [
                       `${Number(val).toFixed(2)}%`, 
@@ -1064,6 +1173,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     stroke="#0052FF" 
                     strokeWidth={3} 
                     dot={false}
+                    isAnimationActive={false}
                   />
                   {(compareMode === 'spy' || compareMode === 'todos') && (
                     <Line 
@@ -1074,6 +1184,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       strokeWidth={1.5} 
                       dot={false}
                       strokeDasharray="4 4"
+                      isAnimationActive={false}
                     />
                   )}
                   {(compareMode === 'qqq' || compareMode === 'todos') && (
@@ -1085,6 +1196,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       strokeWidth={1.5} 
                       dot={false}
                       strokeDasharray="2 2"
+                      isAnimationActive={false}
                     />
                   )}
                 </LineChart>
@@ -1239,7 +1351,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
       {/* ── AVISO SUTIL DE BALANCES PRÓXIMOS + TABLA DE POSICIONES ABIERTAS ── */}
       <div>
         {upcomingEarningsBannerText && (
-          <div className="bg-[#F7F8FA] border border-[#D8DEE6] rounded-xl px-4 py-2.5 mb-3 flex items-center gap-2.5 text-xs md:text-sm font-semibold text-[#0F172A]">
+          <div className="bg-[#F7F8FA] border border-[#D8DEE6] rounded-xl px-4 py-2.5 mb-3 flex items-center flex-wrap text-xs md:text-sm font-semibold text-[#0F172A]">
+            <Bell className="w-4 h-4 text-amber-500 mr-1.5 shrink-0" />
+            <BarChart2 className="w-4 h-4 text-blue-500 mr-2 shrink-0" />
+            <span className="font-extrabold mr-1.5">Próximos balances en cartera:</span>
             <span>{upcomingEarningsBannerText}</span>
           </div>
         )}
@@ -1256,7 +1371,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
 
           <div className="flex items-center gap-2">
             {/* Input File para CSV */}
-            <label className="flex items-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-3 py-1.5 text-xs font-bold text-[#0F172A] cursor-pointer transition-all">
+            <label className="touch-manipulation flex items-center gap-1.5 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-3 py-1.5 text-xs font-bold text-[#0F172A] cursor-pointer transition-all">
               <UploadCloud className="h-3.5 w-3.5 text-[#0052FF]" />
               <span className="hidden sm:inline">Importar CSV</span>
               <input
@@ -1272,7 +1387,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           </div>
         </div>
 
-        {/* ── VISTA CELULAR (<768px): 3 COLUMNAS CON ALINEACIÓN EXACTA Y FUENTE GRANDE ── */}
+        {/* ── VISTA CELULAR (<768px): 3 COLUMNAS CON SCROLL NATURAL (SIN STICKY HEADER) ── */}
         <div className="block md:hidden divide-y divide-[#D8DEE6]">
           {sortedOpenPositions.map((pos) => {
             const cleanTicker = pos.symbol_ba.replace(/\.BA$/i, '');
@@ -1282,12 +1397,19 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             const pnlVal = currency === 'ARS' ? (pos.unrealized_pnl_ars ?? 0) : (pos.unrealized_pnl_usd_ccl ?? pos.unrealized_pnl_usd ?? 0);
             const pnlPct = currency === 'ARS' ? (pos.unrealized_pct_ars ?? 0) : (pos.unrealized_pct_usd_ccl ?? pos.unrealized_pct_usd ?? 0);
             const posWeight = currentVal > 0 ? (posVal / currentVal) * 100 : 0;
+            const flash = priceFlashes[pos.symbol_ba];
+            const flashCls =
+              flash === 'up'
+                ? 'bg-emerald-500/15 text-emerald-600'
+                : flash === 'down'
+                ? 'bg-rose-500/15 text-rose-600'
+                : '';
 
             return (
               <div
                 key={pos.symbol_ba}
                 onClick={() => onSelectAsset(cleanTicker)}
-                className="grid grid-cols-3 items-center p-3.5 hover:bg-[#EDEFF4] active:bg-[#D8DEE6] transition-colors cursor-pointer"
+                className="touch-manipulation grid grid-cols-3 items-center p-3.5 hover:bg-[#EDEFF4] active:bg-[#D8DEE6] transition-colors cursor-pointer"
               >
                 {/* 1. Activo */}
                 <div className="flex items-center gap-2.5 min-w-0 pr-1">
@@ -1303,19 +1425,19 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                 </div>
 
                 {/* 2. Hoy (En Vivo) - Estructurado en 3 renglones exactamente alineados */}
-                <div className="flex flex-col items-end justify-center px-1 whitespace-nowrap text-right">
+                <div className={`flex flex-col items-end justify-center px-1.5 py-0.5 rounded-lg transition-colors duration-150 whitespace-nowrap text-right ${flashCls}`}>
                   {/* Renglón 1: Precio Actual */}
                   <div className="text-[15px] font-extrabold text-[#0F172A] tabular-nums tracking-tight leading-5 whitespace-nowrap">
                     {maskMoney(currPrice)}
                   </div>
                   {/* Renglón 2: Cambio Diario Regular */}
-                  <div className="text-[12px] font-bold tabular-nums leading-4 whitespace-nowrap">
-                    <span className={dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                  <div className="text-[13px] sm:text-[14px] font-bold tabular-nums leading-5 whitespace-nowrap">
+                    <span className={flash ? '' : dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
                       {formatPct(dayPct, true, 2)}
                     </span>
                   </div>
-                  {/* Renglón 3: Pre-Market (Sol) / Post-Market (Luna) */}
-                  <div className="h-4 flex items-center justify-end gap-1 text-[11px] font-bold tabular-nums leading-4 whitespace-nowrap">
+                  {/* Renglón 3: Pre-Market (Sol) / Post-Market (Luna) con idéntica tipografía */}
+                  <div className="min-h-[20px] flex items-center justify-end gap-1 text-[13px] sm:text-[14px] font-bold tabular-nums leading-5 whitespace-nowrap">
                     {pos.market_session && pos.market_session !== 'REGULAR' && pos.extended_change_pct !== null && pos.extended_change_pct !== undefined ? (
                       <>
                         {pos.market_session === 'PRE' ? (
@@ -1328,7 +1450,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                         </span>
                       </>
                     ) : (
-                      <span className="inline-block h-4" />
+                      <span className="inline-block h-5" />
                     )}
                   </div>
                 </div>
@@ -1371,25 +1493,25 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             </colgroup>
             <thead>
               <tr className="border-b border-[#D8DEE6] bg-[#EDEFF4] text-xs uppercase font-extrabold text-[#64748B]">
-                <th onClick={() => handleSort('weight')} className="py-3.5 px-4 cursor-pointer hover:text-[#0F172A]">
+                <th onClick={() => handleSort('weight')} className="touch-manipulation py-3.5 px-4 cursor-pointer hover:text-[#0F172A]">
                   <div className="flex items-center gap-1"><span>Activo</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('open_qty')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                <th onClick={() => handleSort('open_qty')} className="touch-manipulation py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
                   <div className="flex items-center justify-end gap-1"><span>Cantidad</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('ppc')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                <th onClick={() => handleSort('ppc')} className="touch-manipulation py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
                   <div className="flex items-center justify-end gap-1"><span>PPC</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('current_price')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                <th onClick={() => handleSort('current_price')} className="touch-manipulation py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
                   <div className="flex items-center justify-end gap-1"><span>Hoy</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('pnl_pct')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                <th onClick={() => handleSort('pnl_pct')} className="touch-manipulation py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
                   <div className="flex items-center justify-end gap-1"><span>Ganancia / Pérdida %</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('unrealized_pnl')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                <th onClick={() => handleSort('unrealized_pnl')} className="touch-manipulation py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
                   <div className="flex items-center justify-end gap-1"><span>Ganancia / Pérdida $</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
-                <th onClick={() => handleSort('current_value')} className="py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
+                <th onClick={() => handleSort('current_value')} className="touch-manipulation py-3.5 px-4 text-right cursor-pointer hover:text-[#0F172A]">
                   <div className="flex items-center justify-end gap-1"><span>Total</span><ArrowUpDown className="h-3.5 w-3.5" /></div>
                 </th>
               </tr>
@@ -1404,12 +1526,19 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                 const pnlVal = currency === 'ARS' ? (pos.unrealized_pnl_ars ?? 0) : (pos.unrealized_pnl_usd_ccl ?? pos.unrealized_pnl_usd ?? 0);
                 const pnlPct = currency === 'ARS' ? (pos.unrealized_pct_ars ?? 0) : (pos.unrealized_pct_usd_ccl ?? pos.unrealized_pct_usd ?? 0);
                 const posWeight = currentVal > 0 ? (posVal / currentVal) * 100 : 0;
+                const flash = priceFlashes[pos.symbol_ba];
+                const flashCls =
+                  flash === 'up'
+                    ? 'bg-emerald-500/15 text-emerald-600'
+                    : flash === 'down'
+                    ? 'bg-rose-500/15 text-rose-600'
+                    : '';
 
                 return (
                   <tr 
                     key={pos.symbol_ba}
                     onClick={() => onSelectAsset(cleanTicker)}
-                    className="hover:bg-[#EDEFF4] transition-colors cursor-pointer"
+                    className="touch-manipulation hover:bg-[#EDEFF4] transition-colors cursor-pointer"
                   >
                     {/* 1. ACTIVO */}
                     <td className="py-3.5 px-4">
@@ -1431,30 +1560,32 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     </td>
                     {/* 4. HOY */}
                     <td className="py-3.5 px-4 text-right">
-                      <div className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px] tabular-nums">
-                        {maskMoney(currPrice)}
-                      </div>
-                      <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                        <span className={`text-[13px] md:text-[14px] font-bold tabular-nums ${dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
-                          {formatPct(dayPct, true, 2)}
-                        </span>
-                        {pos.market_session && pos.market_session !== 'REGULAR' && pos.extended_change_pct !== null && pos.extended_change_pct !== undefined && (
-                          <span
-                            className={`inline-flex items-center gap-1 text-[11px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md ${
-                              pos.market_session === 'PRE' ? 'bg-[#F59E0B]/10 text-[#D97706]' : 'bg-[#3B82F6]/10 text-[#2563EB]'
-                            }`}
-                            title={pos.market_session === 'PRE' ? 'Pre-Market' : 'Post-Market'}
-                          >
-                            {pos.market_session === 'PRE' ? (
-                              <Sun className="w-3 h-3 text-[#F59E0B] fill-[#F59E0B]/20" />
-                            ) : (
-                              <Moon className="w-3 h-3 text-[#3B82F6] fill-[#3B82F6]/20" />
-                            )}
-                            <span className={pos.extended_change_pct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
-                              {formatPct(pos.extended_change_pct, true, 2)}
-                            </span>
+                      <div className={`inline-flex flex-col items-end rounded-lg px-2 py-0.5 transition-colors duration-150 ${flashCls}`}>
+                        <div className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px] tabular-nums">
+                          {maskMoney(currPrice)}
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          <span className={`text-[13px] sm:text-[14px] font-bold tabular-nums ${flash ? '' : dayPct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}`}>
+                            {formatPct(dayPct, true, 2)}
                           </span>
-                        )}
+                          {pos.market_session && pos.market_session !== 'REGULAR' && pos.extended_change_pct !== null && pos.extended_change_pct !== undefined && (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[13px] sm:text-[14px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${
+                                pos.market_session === 'PRE' ? 'bg-[#F59E0B]/10 text-[#D97706]' : 'bg-[#3B82F6]/10 text-[#2563EB]'
+                              }`}
+                              title={pos.market_session === 'PRE' ? 'Pre-Market' : 'Post-Market'}
+                            >
+                              {pos.market_session === 'PRE' ? (
+                                <Sun className="w-3.5 h-3.5 text-[#F59E0B] fill-[#F59E0B]/20" />
+                              ) : (
+                                <Moon className="w-3.5 h-3.5 text-[#3B82F6] fill-[#3B82F6]/20" />
+                              )}
+                              <span className={pos.extended_change_pct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
+                                {formatPct(pos.extended_change_pct, true, 2)}
+                              </span>
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </td>
                     {/* 5. GANANCIA / PÉRDIDA % */}
@@ -1619,16 +1750,16 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             )}
 
             <form onSubmit={handleSaveTransaction} className="space-y-4 text-xs font-bold">
-              {/* Buscador Predictivo de Ticker (NO autocompleta precio ni muestra CCL) */}
+              {/* Buscador Predictivo restringido al universo oficial de CEDEARs (BYMA / Comafi) */}
               <div ref={tickerDropdownRef} className="relative">
-                <label className="text-[#64748B] block mb-1">Ticker</label>
+                <label className="text-[#64748B] block mb-1">CEDEAR (BYMA / Comafi)</label>
                 <div className="relative">
                   <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#94A3B8] pointer-events-none" />
                   <input
                     type="text"
                     required
                     autoComplete="off"
-                    placeholder="Buscar acción (ej. NVDA, MELI, BABA)..."
+                    placeholder="Buscar CEDEAR autorizado (ej. NVDA, AAPL, IREN, NBIS)..."
                     value={formData.symbol}
                     onFocus={() => setIsTickerDropdownOpen(true)}
                     onChange={(e) => {
@@ -1694,8 +1825,11 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                           <span className="font-extrabold text-xs text-[#0F172A] shrink-0">
                             {item.ticker_usd}
                           </span>
-                          <span className="text-xs font-medium text-[#64748B] truncate">
+                          <span className="text-xs font-medium text-[#64748B] truncate flex-1">
                             {item.name}
+                          </span>
+                          <span className="rounded bg-[#EDEFF4] px-1.5 py-0.5 text-[10px] font-bold text-[#64748B] shrink-0">
+                            CEDEAR {item.ratio}:1
                           </span>
                         </div>
                       );

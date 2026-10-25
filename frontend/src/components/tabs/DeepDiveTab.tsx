@@ -1,5 +1,5 @@
 // src/components/tabs/DeepDiveTab.tsx
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { 
   Search, 
   Building2, 
@@ -12,22 +12,18 @@ import {
   BarChart2,
   Target
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  Tooltip,
-} from 'recharts';
 import { Asset360Response } from '../../types';
 import { fetchAsset360, fetchCedearCatalog } from '../../services/api';
-import { TradingViewChart } from '../common/TradingViewChart';
 import { FundamentalChartSection } from '../common/FundamentalChartSection';
 import { StockLogo } from '../common/StockLogo';
-import { LoadingSpinner } from '../common/LoadingSpinner';
+import { DeepDiveSkeleton, Skeleton } from '../common/SkeletonLoaders';
 import { formatMoney, formatPct } from '../../utils/formatters';
 import { CEDEAR_UNIVERSE, CedearCatalogItem } from '../../utils/cedearUniverse';
+
+// Lazy Loading del Widget pesado de TradingView (se descarga y ejecuta solo al visitar 360°)
+const LazyTradingViewChart = React.lazy(() =>
+  import('../common/TradingViewChart').then((m) => ({ default: m.TradingViewChart }))
+);
 
 interface DeepDiveTabProps {
   initialTicker: string;
@@ -96,17 +92,28 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
     };
   }, []);
 
-  // Universo global unificado de CEDEARs (EE.UU., Asia, Europa, LatAm, ETFs)
+  // Universo global unificado de CEDEARs (EE.UU., Asia, Europa, LatAm, ETFs + ampliaciones Comafi)
   const fullCedearUniverse = useMemo(() => {
     const map = new Map<string, { ticker_usd: string; ticker_ba: string; name: string; region: string }>();
-    const base = remoteCatalog.length > 0 ? remoteCatalog : CEDEAR_UNIVERSE;
-    for (const item of base) {
-      map.set(item.ticker_usd.toUpperCase(), {
-        ticker_usd: item.ticker_usd.toUpperCase(),
-        ticker_ba: item.ticker_ba.toUpperCase(),
-        name: item.name,
-        region: item.region || 'USA',
-      });
+    for (const item of CEDEAR_UNIVERSE) {
+      if (item.ticker_usd) {
+        map.set(item.ticker_usd.toUpperCase(), {
+          ticker_usd: item.ticker_usd.toUpperCase(),
+          ticker_ba: item.ticker_ba.toUpperCase(),
+          name: item.name,
+          region: item.region || 'USA',
+        });
+      }
+    }
+    for (const item of remoteCatalog) {
+      if (item.ticker_usd) {
+        map.set(item.ticker_usd.toUpperCase(), {
+          ticker_usd: item.ticker_usd.toUpperCase(),
+          ticker_ba: item.ticker_ba.toUpperCase(),
+          name: item.name,
+          region: item.region || 'USA',
+        });
+      }
     }
     for (const t of availableTickers || []) {
       const key = t.ticker_usd.toUpperCase();
@@ -226,7 +233,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   };
 
   if (loading) {
-    return <LoadingSpinner />;
+    return <DeepDiveSkeleton />;
   }
 
   if (error || !data) {
@@ -621,13 +628,15 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         </div>
       </div>
 
-      {/* ── 3. GRÁFICO OFICIAL TRADINGVIEW (NYSE/NASDAQ SIN VOLUMEN CON EMAS 21-52-200) ── */}
-      <TradingViewChart
-        candles={chart_candles}
-        ticker={cleanTicker}
-        exchange={exchange}
-        height={500}
-      />
+      {/* ── 3. GRÁFICO OFICIAL TRADINGVIEW (LAZY-LOADED • ACCIÓN SUBYACENTE NYSE/NASDAQ EN USD) ── */}
+      <Suspense fallback={<Skeleton className="h-[500px] w-full rounded-2xl" />}>
+        <LazyTradingViewChart
+          candles={chart_candles}
+          ticker={cleanTicker}
+          exchange={exchange}
+          height={500}
+        />
+      </Suspense>
 
       {/* ── 4. PREVISIÓN DE ANALISTAS (12 MESES) ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">

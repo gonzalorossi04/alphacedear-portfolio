@@ -3951,5 +3951,131 @@ export const CEDEAR_UNIVERSE: CedearCatalogItem[] = [
     "sector": "Oil & Gas Colombia",
     "region": "Brasil y LatAm",
     "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "IREN.BA",
+    "ticker_usd": "IREN",
+    "name": "IREN Ltd. (Iris Energy)",
+    "ratio": 12.0,
+    "sector": "Data Centers IA & Mining",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "NBIS.BA",
+    "ticker_usd": "NBIS",
+    "name": "Nebius Group N.V.",
+    "ratio": 27.0,
+    "sector": "AI Cloud Infrastructure",
+    "region": "Europa y Reino Unido",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "CRWV.BA",
+    "ticker_usd": "CRWV",
+    "name": "CoreWeave Inc.",
+    "ratio": 27.0,
+    "sector": "AI Cloud & GPU Data Centers",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "ALAB.BA",
+    "ticker_usd": "ALAB",
+    "name": "Astera Labs Inc.",
+    "ratio": 44.0,
+    "sector": "Semis / AI Connectivity",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "ASTS.BA",
+    "ticker_usd": "ASTS",
+    "name": "AST SpaceMobile Inc.",
+    "ratio": 15.0,
+    "sector": "Satellite Broadband",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "RKLB.BA",
+    "ticker_usd": "RKLB",
+    "name": "Rocket Lab USA Inc.",
+    "ratio": 12.0,
+    "sector": "Aerospace & Space Launch",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "OKLO.BA",
+    "ticker_usd": "OKLO",
+    "name": "Oklo Inc.",
+    "ratio": 28.0,
+    "sector": "Clean Energy / Nuclear",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "TEM.BA",
+    "ticker_usd": "TEM",
+    "name": "Tempus AI Inc.",
+    "ratio": 12.0,
+    "sector": "AI Healthcare & Diagnostics",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "HIMS.BA",
+    "ticker_usd": "HIMS",
+    "name": "Hims & Hers Health Inc.",
+    "ratio": 4.0,
+    "sector": "Digital Health",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "TLN.BA",
+    "ticker_usd": "TLN",
+    "name": "Talen Energy Corp.",
+    "ratio": 63.0,
+    "sector": "Utilities / Energy AI",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "IBKR.BA",
+    "ticker_usd": "IBKR",
+    "name": "Interactive Brokers Group",
+    "ratio": 17.0,
+    "sector": "Brokerage",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "NTRA.BA",
+    "ticker_usd": "NTRA",
+    "name": "Natera Inc.",
+    "ratio": 51.0,
+    "sector": "Diagnostics & Biotech",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "WELL.BA",
+    "ticker_usd": "WELL",
+    "name": "Welltower Inc.",
+    "ratio": 48.0,
+    "sector": "Healthcare REIT",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
+  },
+  {
+    "ticker_ba": "BMNR.BA",
+    "ticker_usd": "BMNR",
+    "name": "Bitmine Immersion Technologies",
+    "ratio": 8.0,
+    "sector": "Crypto Infrastructure",
+    "region": "EE.UU.",
+    "type": "CEDEAR"
   }
 ];

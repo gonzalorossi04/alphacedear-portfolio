@@ -2,7 +2,7 @@
 import React from 'react';
 import { ScreenerResponse } from '../../types';
 import { StockLogo } from '../common/StockLogo';
-import { LoadingSpinner } from '../common/LoadingSpinner';
+import { ScreenerSkeleton } from '../common/SkeletonLoaders';
 import { formatMoney, formatPct } from '../../utils/formatters';
 
 interface ScreenerTabProps {
@@ -17,23 +17,22 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
   onSelectAsset,
 }) => {
   if (loading || !data) {
-    return <LoadingSpinner />;
+    return <ScreenerSkeleton />;
   }
 
-  // Strictly Top 10 Opportunities
+  // Strictly Top 10 Opportunities (acciones subyacentes NYSE / Nasdaq en USD)
   const top10 = (data.top_10 && data.top_10.length > 0)
     ? data.top_10.slice(0, 10)
     : data.assets.slice(0, 10);
 
   return (
     <div className="pt-5 mt-2 md:pt-7 space-y-5 font-sans">
-      {/* ── HEADER MINIMALISTA ── */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-xl font-extrabold tracking-tight text-[#0F172A]">
-          10 Oportunidades
-        </h2>
-        <span className="inline-flex items-center rounded-full bg-[#0052FF]/10 px-2.5 py-0.5 text-xs font-extrabold text-[#0052FF] tabular-nums">
-          Top 10
+      {/* ── HEADER: PÍLDORA AZUL "Top 10" EN EL EXTREMO IZQUIERDO ── */}
+      <div className="flex items-center justify-start">
+        <span className="inline-flex items-center rounded-full bg-[#0052FF]/10 border border-[#0052FF]/20 px-4 py-1">
+          <span className="text-xl font-bold tracking-tight text-[#0F172A]">
+            Top 10
+          </span>
         </span>
       </div>
 
@@ -66,7 +65,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                   <tr
                     key={cleanTicker}
                     onClick={() => onSelectAsset(cleanTicker)}
-                    className="hover:bg-[#EDEFF4] transition-colors cursor-pointer group"
+                    className="touch-manipulation hover:bg-[#EDEFF4] transition-colors cursor-pointer group"
                   >
                     {/* 1. Rank */}
                     <td className="py-3.5 px-4 text-center">

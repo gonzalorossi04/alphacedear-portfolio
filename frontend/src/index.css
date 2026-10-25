@@ -18,6 +18,13 @@
   table {
     font-variant-numeric: tabular-nums;
   }
+
+  button,
+  a,
+  select,
+  [role="button"] {
+    touch-action: manipulation;
+  }
 }
 
 /* Animación de Marquee Continuo y Fluido */

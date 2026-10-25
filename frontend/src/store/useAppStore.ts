@@ -8,6 +8,8 @@ export type Timeframe = 'YTD' | 'ALL';
 export type RendimientoView = string;
 export type CompareMode = 'todos' | 'spy' | 'qqq';
 
+let _toastTimer: ReturnType<typeof setTimeout> | null = null;
+
 interface AppState {
   // Pestaña y Navegación
   activeTab: TabType;
@@ -35,6 +37,10 @@ interface AppState {
   // Activo Seleccionado para Análisis Deep Dive 360°
   selectedTicker: string;
   setSelectedTicker: (ticker: string) => void;
+
+  // Sistema de Toasts Minimalistas (2,5 segundos, no persistido)
+  toastMessage: string | null;
+  showToast: (message: string) => void;
 }
 
 export const useAppStore = create<AppState>()(
@@ -63,9 +69,29 @@ export const useAppStore = create<AppState>()(
 
       selectedTicker: 'NVDA',
       setSelectedTicker: (selectedTicker) => set({ selectedTicker }),
+
+      toastMessage: null,
+      showToast: (message: string) => {
+        if (_toastTimer) clearTimeout(_toastTimer);
+        set({ toastMessage: message });
+        _toastTimer = setTimeout(() => {
+          set({ toastMessage: null });
+          _toastTimer = null;
+        }, 2500);
+      },
     }),
     {
       name: 'alphacedear_app_store_v4',
+      partialize: (state) => ({
+        activeTab: state.activeTab,
+        selectedPortfolioId: state.selectedPortfolioId,
+        currency: state.currency,
+        isPrivateMode: state.isPrivateMode,
+        timeframe: state.timeframe,
+        rendimientoView: state.rendimientoView,
+        compareMode: state.compareMode,
+        selectedTicker: state.selectedTicker,
+      }),
     }
   )
 );

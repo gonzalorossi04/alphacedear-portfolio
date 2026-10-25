@@ -496,6 +496,24 @@ CEDEAR_CATALOG: Dict[str, Dict[str, Any]] = {
     "BCH.BA":   {"underlying": "BCH",   "ratio": 1.0,  "type": "CEDEAR", "region": "Brasil y LatAm", "sector": "Banking Chile", "name": "Banco de Chile"},
     "EC.BA":    {"underlying": "EC",    "ratio": 1.0,  "type": "CEDEAR", "region": "Brasil y LatAm", "sector": "Oil & Gas Colombia", "name": "Ecopetrol S.A."},
 
+    # ══════════════════════════════════════════════════════════════════════════
+    # 12. AMPLIACIONES RECIENTES AUTORIZADAS POR COMAFI / BYMA (IA, ESPACIO & TECH)
+    # ══════════════════════════════════════════════════════════════════════════
+    "IREN.BA":  {"underlying": "IREN",  "ratio": 12.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Data Centers IA & Mining", "name": "IREN Ltd. (Iris Energy)"},
+    "NBIS.BA":  {"underlying": "NBIS",  "ratio": 27.0, "type": "CEDEAR", "region": "Europa y Reino Unido", "sector": "AI Cloud Infrastructure", "name": "Nebius Group N.V."},
+    "CRWV.BA":  {"underlying": "CRWV",  "ratio": 27.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "AI Cloud & GPU Data Centers", "name": "CoreWeave Inc."},
+    "ALAB.BA":  {"underlying": "ALAB",  "ratio": 44.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Semis / AI Connectivity", "name": "Astera Labs Inc."},
+    "ASTS.BA":  {"underlying": "ASTS",  "ratio": 15.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Satellite Broadband", "name": "AST SpaceMobile Inc."},
+    "RKLB.BA":  {"underlying": "RKLB",  "ratio": 12.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Aerospace & Space Launch", "name": "Rocket Lab USA Inc."},
+    "OKLO.BA":  {"underlying": "OKLO",  "ratio": 28.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Clean Energy / Nuclear", "name": "Oklo Inc."},
+    "TEM.BA":   {"underlying": "TEM",   "ratio": 12.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "AI Healthcare & Diagnostics", "name": "Tempus AI Inc."},
+    "HIMS.BA":  {"underlying": "HIMS",  "ratio": 4.0,  "type": "CEDEAR", "region": "EE.UU.", "sector": "Digital Health", "name": "Hims & Hers Health Inc."},
+    "TLN.BA":   {"underlying": "TLN",   "ratio": 63.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Utilities / Energy AI", "name": "Talen Energy Corp."},
+    "IBKR.BA":  {"underlying": "IBKR",  "ratio": 17.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Brokerage", "name": "Interactive Brokers Group"},
+    "NTRA.BA":  {"underlying": "NTRA",  "ratio": 51.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Diagnostics & Biotech", "name": "Natera Inc."},
+    "WELL.BA":  {"underlying": "WELL",  "ratio": 48.0, "type": "CEDEAR", "region": "EE.UU.", "sector": "Healthcare REIT", "name": "Welltower Inc."},
+    "BMNR.BA":  {"underlying": "BMNR",  "ratio": 8.0,  "type": "CEDEAR", "region": "EE.UU.", "sector": "Crypto Infrastructure", "name": "Bitmine Immersion Technologies"},
+
     # ── Instrumentos Locales Históricos (para compatibilidad de carteras locales)
     "BYMA.BA":  {"underlying": None,    "ratio": 1.0,  "type": "LOCAL",   "region": "Argentina", "sector": "Argentina Mkt", "name": "Bolsas y Mercados Argentinos"},
     "GD35X.BA": {"underlying": None,    "ratio": 1.0,  "type": "BOND",    "region": "Argentina", "sector": "Sovereign Bond", "name": "Bono Global 2035"},
@@ -546,7 +564,7 @@ VALID_UNDERLYING_SET = {
 } | set(_TICKER_ALIASES.keys())
 
 VALID_BA_TICKERS_SET = {
-    k.upper() for k in CEDEAR_CATALOG.keys()
+    k.upper() for k, v in CEDEAR_CATALOG.items() if v.get("underlying")
 }
 
 

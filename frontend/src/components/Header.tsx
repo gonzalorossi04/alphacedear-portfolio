@@ -1,12 +1,13 @@
 // src/components/Header.tsx
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { 
-  Briefcase, 
-  BarChart2, 
-  Cpu, 
+import {
+  Briefcase,
+  BarChart2,
+  Cpu,
   Bot,
-  Wallet
+  Wallet,
+  Search,
 } from 'lucide-react';
 import { fetchMarketSummary } from '../services/api';
 import { AppLogo } from './common/AppLogo';
@@ -21,12 +22,14 @@ interface HeaderProps {
   backendOnline: boolean;
   isRefreshing?: boolean;
   onRefresh?: () => void;
+  onOpenGlobalSearch?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
   backendOnline,
+  onOpenGlobalSearch,
 }) => {
   const tabs = [
     { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
@@ -53,7 +56,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const formatChange = (chg: string | undefined | null, isPos: boolean) => {
     if (!chg) return '+0,00%';
-    let clean = String(chg).trim().replace('.', ',');
+    const clean = String(chg).trim().replace('.', ',');
     if (clean.startsWith('+') || clean.startsWith('-')) return clean;
     return isPos ? `+${clean}` : `-${clean}`;
   };
@@ -106,8 +109,19 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Control de Estado Backend (Sin botón actualizar) */}
+        {/* Buscador Rápido Ctrl+K + Control de Estado Backend */}
         <div className="flex items-center gap-2 shrink-0">
+          {onOpenGlobalSearch && (
+            <button
+              type="button"
+              onClick={onOpenGlobalSearch}
+              title="Buscador rápido de CEDEARs (Ctrl + K)"
+              className="touch-manipulation flex items-center gap-1.5 rounded-full border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-2.5 py-1 text-xs text-[#64748B] hover:text-[#0F172A] transition-colors"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline text-[10px] font-bold tracking-tight">Ctrl K</span>
+            </button>
+          )}
           <div className="flex items-center gap-1.5 rounded-full border border-[#D8DEE6] bg-[#EDEFF4] px-2.5 py-1 text-xs">
             {backendOnline ? (
               <>
@@ -137,7 +151,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-all ${
+                className={`touch-manipulation flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-all ${
                   isActive
                     ? 'bg-[#0052FF] text-white shadow-sm'
                     : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#EDEFF4]'

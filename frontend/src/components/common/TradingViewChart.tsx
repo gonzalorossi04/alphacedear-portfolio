@@ -29,13 +29,20 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
   const lightweightContainerRef = useRef<HTMLDivElement>(null);
   const chartInstanceRef = useRef<IChartApi | null>(null);
 
-  const cleanSymbol = ticker.replace('.BA', '').toUpperCase();
+  const cleanSymbol = ticker.replace(/\.BA$/i, '').trim().toUpperCase();
 
-  // 1. Cargar script oficial de TradingView tv.js
+  // 1. Cargar script oficial de TradingView tv.js de forma perezosa solo al montar este componente (pestaña 360°)
   useEffect(() => {
     if (window.TradingView) {
       setTvLoaded(true);
       return;
+    }
+
+    const existingScript = document.querySelector<HTMLScriptElement>('script[src="https://s3.tradingview.com/tv.js"]');
+    if (existingScript) {
+      const handleLoad = () => setTvLoaded(true);
+      existingScript.addEventListener('load', handleLoad);
+      return () => existingScript.removeEventListener('load', handleLoad);
     }
 
     const script = document.createElement('script');

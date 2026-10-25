@@ -1,5 +1,5 @@
 // src/App.tsx
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Header } from './components/Header';
 import { PortfolioTab } from './components/tabs/PortfolioTab';
@@ -7,21 +7,25 @@ import { ScreenerTab } from './components/tabs/ScreenerTab';
 import { DeepDiveTab } from './components/tabs/DeepDiveTab';
 import { SwingTab } from './components/tabs/SwingTab';
 import { FinanceTab } from './components/tabs/FinanceTab';
-import { 
-  fetchPortfolio, 
-  fetchScreener, 
-  fetchSwing, 
-  uploadPortfolioCsv, 
-  checkHealth 
+import {
+  fetchPortfolio,
+  fetchScreener,
+  fetchSwing,
+  fetchMarketSummary,
+  fetchCedearCatalog,
+  uploadPortfolioCsv,
+  checkHealth,
 } from './services/api';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { PortfolioResponse, ScreenerResponse, SwingResponse } from './types';
 import { useAppStore } from './store/useAppStore';
 import { usePageVisibility } from './utils/usePageVisibility';
-import { CEDEAR_UNIVERSE } from './utils/cedearUniverse';
+import { CEDEAR_UNIVERSE, CedearCatalogItem } from './utils/cedearUniverse';
+import { evaluateMarketHoliday } from './utils/marketHolidays';
+import { StockLogo } from './components/common/StockLogo';
 
 import { PinGate } from './components/PinGate';
-import { Briefcase, BarChart2, Cpu, Bot, Wallet } from 'lucide-react';
+import { Briefcase, BarChart2, Cpu, Bot, Wallet, Search, X, CornerDownLeft } from 'lucide-react';
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
@@ -51,14 +55,44 @@ export const App: React.FC = () => {
   const setSelectedTicker = useAppStore((s) => s.setSelectedTicker);
   const selectedPortfolioId = useAppStore((s) => s.selectedPortfolioId);
   const setSelectedPortfolioId = useAppStore((s) => s.setSelectedPortfolioId);
+  const toastMessage = useAppStore((s) => s.toastMessage);
+  const showToast = useAppStore((s) => s.showToast);
 
-  // Estados de notificación
-  const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  // Buscador Global con Atajo Ctrl + K / Cmd + K
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const globalInputRef = useRef<HTMLInputElement>(null);
 
-  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
-    setNotification({ message, type });
-    setTimeout(() => setNotification(null), 4000);
-  };
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsGlobalSearchOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            setGlobalSearchQuery('');
+            setHighlightedIndex(0);
+          }
+          return next;
+        });
+      } else if (e.key === 'Escape' && isGlobalSearchOpen) {
+        e.preventDefault();
+        setIsGlobalSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isGlobalSearchOpen]);
+
+  useEffect(() => {
+    if (isGlobalSearchOpen) {
+      const id = requestAnimationFrame(() => {
+        globalInputRef.current?.focus();
+      });
+      return () => cancelAnimationFrame(id);
+    }
+  }, [isGlobalSearchOpen]);
 
   // 1. Health Check
   const { data: healthData } = useQuery({
@@ -67,6 +101,36 @@ export const App: React.FC = () => {
     refetchInterval: isPageVisible ? 15000 : false,
   });
   const backendOnline = healthData?.status === 'online';
+
+  // 1.1 Market Summary (incluye detección de feriados bursátiles en vivo)
+  const { data: marketSummary } = useQuery({
+    queryKey: ['market-summary'],
+    queryFn: fetchMarketSummary,
+    refetchInterval: isPageVisible ? 8000 : false,
+  });
+
+  // Evaluación instantánea de Feriado Local (BYMA) o Wall Street (NYSE / Nasdaq)
+  const holidayStatus = useMemo(() => {
+    const localEval = evaluateMarketHoliday();
+    if (marketSummary?.holiday) {
+      return {
+        is_arg_holiday: Boolean(marketSummary.holiday.is_arg_holiday || localEval.is_arg_holiday),
+        is_us_holiday: Boolean(marketSummary.holiday.is_us_holiday || localEval.is_us_holiday),
+      };
+    }
+    return {
+      is_arg_holiday: localEval.is_arg_holiday,
+      is_us_holiday: localEval.is_us_holiday,
+    };
+  }, [marketSummary?.holiday]);
+
+  // Catálogo remoto de CEDEARs autorizados por BYMA / Comafi
+  const { data: catalogResponse } = useQuery({
+    queryKey: ['cedear-catalog'],
+    queryFn: fetchCedearCatalog,
+    staleTime: 1000 * 60 * 60 * 12,
+  });
+  const remoteCatalog: CedearCatalogItem[] = catalogResponse?.items || [];
 
   // 2. Portafolio en Vivo (Smart Polling: pausa si la pestaña está oculta)
   const {
@@ -108,9 +172,9 @@ export const App: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['portfolio'] });
       queryClient.invalidateQueries({ queryKey: ['performance'] });
       queryClient.invalidateQueries({ queryKey: ['screener'] });
-      showToast(`${file.name} procesado`);
+      showToast(`${file.name} procesado con éxito`);
     } catch (err: any) {
-      showToast(err.message || 'Error subiendo CSV', 'error');
+      showToast(err.message || 'Error subiendo CSV');
     }
   };
 
@@ -121,19 +185,40 @@ export const App: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['portfolio', selectedPortfolioId] });
       queryClient.invalidateQueries({ queryKey: ['performance', selectedPortfolioId] });
       showToast('Portafolio actualizado');
-    } catch (err: any) {
-      showToast('Error al recargar', 'error');
+    } catch {
+      showToast('Error al recargar portafolio');
     }
   };
 
-  const handleSelectAsset = (ticker: string) => {
-    setSelectedTicker(ticker);
-    setActiveTab('deepdive');
-  };
+  const handleSelectAsset = useCallback(
+    (ticker: string) => {
+      const cleanUsd = ticker.trim().toUpperCase().replace(/\.BA$/i, '');
+      if (!cleanUsd) return;
+      setSelectedTicker(cleanUsd);
+      setActiveTab('deepdive');
+    },
+    [setSelectedTicker, setActiveTab]
+  );
+
+  // Universo consolidado de CEDEARs autorizados (BYMA / Comafi) con subyacente en NYSE / Nasdaq
+  const authorizedCedears = useMemo(() => {
+    const map = new Map<string, CedearCatalogItem>();
+    for (const c of CEDEAR_UNIVERSE) {
+      if (c.ticker_usd && c.ticker_ba) {
+        map.set(c.ticker_usd.toUpperCase(), c);
+      }
+    }
+    for (const r of remoteCatalog) {
+      if (r.ticker_usd && r.ticker_ba) {
+        map.set(r.ticker_usd.toUpperCase(), r);
+      }
+    }
+    return Array.from(map.values());
+  }, [remoteCatalog]);
 
   const availableTickers = useMemo(() => {
     const map = new Map<string, { ticker_ba: string; ticker_usd: string; name: string }>();
-    for (const c of CEDEAR_UNIVERSE) {
+    for (const c of authorizedCedears) {
       map.set(c.ticker_usd, {
         ticker_ba: c.ticker_ba,
         ticker_usd: c.ticker_usd,
@@ -150,7 +235,37 @@ export const App: React.FC = () => {
       }
     }
     return Array.from(map.values());
-  }, [screener?.assets]);
+  }, [authorizedCedears, screener?.assets]);
+
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearchQuery.trim().toUpperCase().replace(/\.BA$/i, '');
+    if (!q) {
+      return authorizedCedears.slice(0, 8);
+    }
+    const exact: CedearCatalogItem[] = [];
+    const starts: CedearCatalogItem[] = [];
+    const contains: CedearCatalogItem[] = [];
+
+    for (const item of authorizedCedears) {
+      const usd = item.ticker_usd.toUpperCase();
+      const ba = item.ticker_ba.toUpperCase().replace(/\.BA$/i, '');
+      const name = item.name.toUpperCase();
+      if (usd === q || ba === q) {
+        exact.push(item);
+      } else if (usd.startsWith(q) || ba.startsWith(q)) {
+        starts.push(item);
+      } else if (usd.includes(q) || name.includes(q)) {
+        contains.push(item);
+      }
+    }
+    return [...exact, ...starts, ...contains].slice(0, 8);
+  }, [globalSearchQuery, authorizedCedears]);
+
+  const handleGlobalSelect = (item: CedearCatalogItem) => {
+    setIsGlobalSearchOpen(false);
+    setGlobalSearchQuery('');
+    handleSelectAsset(item.ticker_usd);
+  };
 
   const medianCcl = portfolio?.kpi?.median_ccl || screener?.median_ccl || 1615.0;
   const dolarOficial = portfolio?.kpi?.dolar_oficial_bna || portfolio?.kpi?.dolar_oficial || 1535.0;
@@ -163,21 +278,145 @@ export const App: React.FC = () => {
     { id: 'finance', label: 'Finanzas', icon: Wallet },
   ] as const;
 
+  const showHolidayBanner = holidayStatus.is_arg_holiday || holidayStatus.is_us_holiday;
+
   return (
     <ErrorBoundary>
       <PinGate>
         <ErrorBoundary>
           <div className="min-h-screen bg-[#E6E9EF] text-[#0F172A] flex flex-col font-sans overflow-x-hidden">
-            {/* Toast Notification */}
-            {notification && (
+            {/* Banner Ultra Sutil de Feriado Bursátil (Argentina / Wall Street) */}
+            {showHolidayBanner && (
+              <div className="bg-[#F7F8FA]/70 backdrop-blur-md border border-[#D8DEE6]/60 text-xs text-[#64748B] py-1 px-4 text-center tracking-tight flex items-center justify-center gap-2 mb-2 flex-wrap">
+                {holidayStatus.is_arg_holiday && (
+                  <span>🏛️ Feriado local en Argentina • Mercado BYMA sin operaciones</span>
+                )}
+                {holidayStatus.is_arg_holiday && holidayStatus.is_us_holiday && (
+                  <span className="text-[#CBD5E1]">•</span>
+                )}
+                {holidayStatus.is_us_holiday && (
+                  <span>🗽 Feriado en Wall Street • Mercados de EE.UU. cerrados</span>
+                )}
+              </div>
+            )}
+
+            {/* Sistema de Toasts Minimalistas (2,5s abajo al centro) */}
+            {toastMessage && (
+              <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[80] bg-[#0F172A] text-white text-xs font-semibold px-4 py-2 rounded-full shadow-lg pointer-events-none whitespace-nowrap">
+                {toastMessage}
+              </div>
+            )}
+
+            {/* Modal Buscador Global de CEDEARs (Ctrl + K / Cmd + K) */}
+            {isGlobalSearchOpen && (
               <div
-                className={`fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 rounded-2xl px-4 py-3 font-sans text-xs font-bold shadow-xl transition-all border ${
-                  notification.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-rose-50 border-rose-200 text-rose-800'
-                }`}
+                className="fixed inset-0 z-[75] flex items-start sm:items-center justify-center bg-[#0F172A]/35 backdrop-blur-sm p-4 pt-16 sm:pt-4"
+                onClick={() => setIsGlobalSearchOpen(false)}
               >
-                {notification.message}
+                <div
+                  className="w-full max-w-lg rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA]/95 backdrop-blur-md shadow-2xl overflow-hidden"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center gap-3 border-b border-[#D8DEE6] px-4 py-3.5 bg-white/80">
+                    <Search className="w-4 h-4 text-[#0052FF] shrink-0" />
+                    <input
+                      ref={globalInputRef}
+                      type="text"
+                      value={globalSearchQuery}
+                      onChange={(e) => {
+                        setGlobalSearchQuery(e.target.value);
+                        setHighlightedIndex(0);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setHighlightedIndex((prev) =>
+                            globalSearchResults.length > 0 ? (prev + 1) % globalSearchResults.length : 0
+                          );
+                        } else if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setHighlightedIndex((prev) =>
+                            globalSearchResults.length > 0
+                              ? (prev - 1 + globalSearchResults.length) % globalSearchResults.length
+                              : 0
+                          );
+                        } else if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const chosen = globalSearchResults[highlightedIndex] || globalSearchResults[0];
+                          if (chosen) {
+                            handleGlobalSelect(chosen);
+                          } else if (globalSearchQuery.trim()) {
+                            setIsGlobalSearchOpen(false);
+                            const raw = globalSearchQuery.trim();
+                            setGlobalSearchQuery('');
+                            handleSelectAsset(raw);
+                          }
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setIsGlobalSearchOpen(false);
+                        }
+                      }}
+                      placeholder="Buscar CEDEAR o activo para abrir en 360° (ej. NVDA, IREN, NBIS, MELI)..."
+                      className="flex-1 bg-transparent text-sm font-semibold text-[#0F172A] placeholder-[#94A3B8] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsGlobalSearchOpen(false)}
+                      className="touch-manipulation rounded-lg p-1 text-[#64748B] hover:bg-[#EDEFF4] hover:text-[#0F172A] transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-[#E6E9EF]">
+                    {globalSearchResults.length > 0 ? (
+                      globalSearchResults.map((item, idx) => {
+                        const isSelected = idx === highlightedIndex;
+                        return (
+                          <button
+                            key={item.ticker_ba}
+                            type="button"
+                            onMouseEnter={() => setHighlightedIndex(idx)}
+                            onClick={() => handleGlobalSelect(item)}
+                            className={`touch-manipulation w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors ${
+                              isSelected ? 'bg-[#0052FF]/10' : 'hover:bg-[#EDEFF4]/70'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <StockLogo ticker={item.ticker_usd} size="sm" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-extrabold text-[#0F172A]">
+                                    {item.ticker_usd}
+                                  </span>
+                                  <span className="rounded-md bg-[#EDEFF4] px-1.5 py-0.5 text-[10px] font-bold text-[#64748B]">
+                                    Ratio {item.ratio}:1
+                                  </span>
+                                </div>
+                                <p className="truncate text-xs font-medium text-[#64748B]">
+                                  {item.name}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-bold text-[#0052FF]">
+                              <span>360°</span>
+                              <CornerDownLeft className="w-3.5 h-3.5" />
+                            </div>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <div className="px-4 py-6 text-center text-xs font-semibold text-[#64748B]">
+                        Sin coincidencias en el universo de CEDEARs autorizados.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between bg-[#EDEFF4]/70 px-4 py-2 text-[11px] font-semibold text-[#64748B] border-t border-[#D8DEE6]">
+                    <span>↑↓ Navegar • Enter abrir en 360° (NYSE / Nasdaq USD)</span>
+                    <span>Esc cerrar</span>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -188,6 +427,11 @@ export const App: React.FC = () => {
               medianCcl={medianCcl}
               dolarOficial={dolarOficial}
               backendOnline={backendOnline}
+              onOpenGlobalSearch={() => {
+                setGlobalSearchQuery('');
+                setHighlightedIndex(0);
+                setIsGlobalSearchOpen(true);
+              }}
             />
 
             {/* Contenido Principal por Pestañas */}
