@@ -1,5 +1,5 @@
 // src/App.tsx
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useEffect, useCallback, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Header } from './components/Header';
 import { PortfolioTab } from './components/tabs/PortfolioTab';
@@ -22,10 +22,9 @@ import { useAppStore } from './store/useAppStore';
 import { usePageVisibility } from './utils/usePageVisibility';
 import { CEDEAR_UNIVERSE, CedearCatalogItem } from './utils/cedearUniverse';
 import { evaluateMarketHoliday } from './utils/marketHolidays';
-import { StockLogo } from './components/common/StockLogo';
 
 import { PinGate } from './components/PinGate';
-import { Briefcase, BarChart2, Cpu, Bot, Wallet, Search, X, CornerDownLeft } from 'lucide-react';
+import { Briefcase, BarChart2, Cpu, Bot, Wallet } from 'lucide-react';
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
@@ -57,42 +56,6 @@ export const App: React.FC = () => {
   const setSelectedPortfolioId = useAppStore((s) => s.setSelectedPortfolioId);
   const toastMessage = useAppStore((s) => s.toastMessage);
   const showToast = useAppStore((s) => s.showToast);
-
-  // Buscador Global con Atajo Ctrl + K / Cmd + K
-  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
-  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
-  const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const globalInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setIsGlobalSearchOpen((prev) => {
-          const next = !prev;
-          if (next) {
-            setGlobalSearchQuery('');
-            setHighlightedIndex(0);
-          }
-          return next;
-        });
-      } else if (e.key === 'Escape' && isGlobalSearchOpen) {
-        e.preventDefault();
-        setIsGlobalSearchOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isGlobalSearchOpen]);
-
-  useEffect(() => {
-    if (isGlobalSearchOpen) {
-      const id = requestAnimationFrame(() => {
-        globalInputRef.current?.focus();
-      });
-      return () => cancelAnimationFrame(id);
-    }
-  }, [isGlobalSearchOpen]);
 
   // 1. Health Check
   const { data: healthData } = useQuery({
@@ -237,36 +200,6 @@ export const App: React.FC = () => {
     return Array.from(map.values());
   }, [authorizedCedears, screener?.assets]);
 
-  const globalSearchResults = useMemo(() => {
-    const q = globalSearchQuery.trim().toUpperCase().replace(/\.BA$/i, '');
-    if (!q) {
-      return authorizedCedears.slice(0, 8);
-    }
-    const exact: CedearCatalogItem[] = [];
-    const starts: CedearCatalogItem[] = [];
-    const contains: CedearCatalogItem[] = [];
-
-    for (const item of authorizedCedears) {
-      const usd = item.ticker_usd.toUpperCase();
-      const ba = item.ticker_ba.toUpperCase().replace(/\.BA$/i, '');
-      const name = item.name.toUpperCase();
-      if (usd === q || ba === q) {
-        exact.push(item);
-      } else if (usd.startsWith(q) || ba.startsWith(q)) {
-        starts.push(item);
-      } else if (usd.includes(q) || name.includes(q)) {
-        contains.push(item);
-      }
-    }
-    return [...exact, ...starts, ...contains].slice(0, 8);
-  }, [globalSearchQuery, authorizedCedears]);
-
-  const handleGlobalSelect = (item: CedearCatalogItem) => {
-    setIsGlobalSearchOpen(false);
-    setGlobalSearchQuery('');
-    handleSelectAsset(item.ticker_usd);
-  };
-
   const medianCcl = portfolio?.kpi?.median_ccl || screener?.median_ccl || 1615.0;
   const dolarOficial = portfolio?.kpi?.dolar_oficial_bna || portfolio?.kpi?.dolar_oficial || 1535.0;
 
@@ -307,119 +240,6 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            {/* Modal Buscador Global de CEDEARs (Ctrl + K / Cmd + K) */}
-            {isGlobalSearchOpen && (
-              <div
-                className="fixed inset-0 z-[75] flex items-start sm:items-center justify-center bg-[#0F172A]/35 backdrop-blur-sm p-4 pt-16 sm:pt-4"
-                onClick={() => setIsGlobalSearchOpen(false)}
-              >
-                <div
-                  className="w-full max-w-lg rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA]/95 backdrop-blur-md shadow-2xl overflow-hidden"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className="flex items-center gap-3 border-b border-[#D8DEE6] px-4 py-3.5 bg-white/80">
-                    <Search className="w-4 h-4 text-[#0052FF] shrink-0" />
-                    <input
-                      ref={globalInputRef}
-                      type="text"
-                      value={globalSearchQuery}
-                      onChange={(e) => {
-                        setGlobalSearchQuery(e.target.value);
-                        setHighlightedIndex(0);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'ArrowDown') {
-                          e.preventDefault();
-                          setHighlightedIndex((prev) =>
-                            globalSearchResults.length > 0 ? (prev + 1) % globalSearchResults.length : 0
-                          );
-                        } else if (e.key === 'ArrowUp') {
-                          e.preventDefault();
-                          setHighlightedIndex((prev) =>
-                            globalSearchResults.length > 0
-                              ? (prev - 1 + globalSearchResults.length) % globalSearchResults.length
-                              : 0
-                          );
-                        } else if (e.key === 'Enter') {
-                          e.preventDefault();
-                          const chosen = globalSearchResults[highlightedIndex] || globalSearchResults[0];
-                          if (chosen) {
-                            handleGlobalSelect(chosen);
-                          } else if (globalSearchQuery.trim()) {
-                            setIsGlobalSearchOpen(false);
-                            const raw = globalSearchQuery.trim();
-                            setGlobalSearchQuery('');
-                            handleSelectAsset(raw);
-                          }
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault();
-                          setIsGlobalSearchOpen(false);
-                        }
-                      }}
-                      placeholder="Buscar CEDEAR o activo para abrir en 360° (ej. NVDA, IREN, NBIS, MELI)..."
-                      className="flex-1 bg-transparent text-sm font-semibold text-[#0F172A] placeholder-[#94A3B8] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setIsGlobalSearchOpen(false)}
-                      className="touch-manipulation rounded-lg p-1 text-[#64748B] hover:bg-[#EDEFF4] hover:text-[#0F172A] transition-colors"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="max-h-80 overflow-y-auto divide-y divide-[#E6E9EF]">
-                    {globalSearchResults.length > 0 ? (
-                      globalSearchResults.map((item, idx) => {
-                        const isSelected = idx === highlightedIndex;
-                        return (
-                          <button
-                            key={item.ticker_ba}
-                            type="button"
-                            onMouseEnter={() => setHighlightedIndex(idx)}
-                            onClick={() => handleGlobalSelect(item)}
-                            className={`touch-manipulation w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors ${
-                              isSelected ? 'bg-[#0052FF]/10' : 'hover:bg-[#EDEFF4]/70'
-                            }`}
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <StockLogo ticker={item.ticker_usd} size="sm" />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-sm font-extrabold text-[#0F172A]">
-                                    {item.ticker_usd}
-                                  </span>
-                                  <span className="rounded-md bg-[#EDEFF4] px-1.5 py-0.5 text-[10px] font-bold text-[#64748B]">
-                                    Ratio {item.ratio}:1
-                                  </span>
-                                </div>
-                                <p className="truncate text-xs font-medium text-[#64748B]">
-                                  {item.name}
-                                </p>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-bold text-[#0052FF]">
-                              <span>360°</span>
-                              <CornerDownLeft className="w-3.5 h-3.5" />
-                            </div>
-                          </button>
-                        );
-                      })
-                    ) : (
-                      <div className="px-4 py-6 text-center text-xs font-semibold text-[#64748B]">
-                        Sin coincidencias en el universo de CEDEARs autorizados.
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between bg-[#EDEFF4]/70 px-4 py-2 text-[11px] font-semibold text-[#64748B] border-t border-[#D8DEE6]">
-                    <span>↑↓ Navegar • Enter abrir en 360° (NYSE / Nasdaq USD)</span>
-                    <span>Esc cerrar</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Header Sticky */}
             <Header
               activeTab={activeTab}
@@ -427,11 +247,6 @@ export const App: React.FC = () => {
               medianCcl={medianCcl}
               dolarOficial={dolarOficial}
               backendOnline={backendOnline}
-              onOpenGlobalSearch={() => {
-                setGlobalSearchQuery('');
-                setHighlightedIndex(0);
-                setIsGlobalSearchOpen(true);
-              }}
             />
 
             {/* Contenido Principal por Pestañas */}

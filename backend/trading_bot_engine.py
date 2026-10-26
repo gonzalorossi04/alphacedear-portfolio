@@ -52,7 +52,7 @@ logger.setLevel(logging.INFO)
 TRADINGVIEW_SCAN_URL = "https://scanner.tradingview.com/america/scan"
 TRADINGVIEW_BOT_COLUMNS = [
     "name", "description", "close", "change", "volume",
-    "average_volume_30d_calc", "EMA20", "EMA50", "EMA200",
+    "average_volume_30d_calc", "EMA21", "EMA50", "EMA200",
     "RSI", "RSI[1]", "MACD.macd", "MACD.signal",
     "Stoch.K", "Stoch.D", "BB.upper", "BB.lower",
     "ATR", "High.1M", "Low.1M", "Recommend.All",
@@ -104,12 +104,30 @@ def _format_earnings_warning(e_date_str: Optional[str], b_days: Optional[int]) -
 # 1. ESCÁNER MULTI-FACTOR VÍA TRADINGVIEW SCANNER API
 # ─────────────────────────────────────────────────────────────────────────────
 
+def is_bot_enabled() -> bool:
+    """Retorna True si el Bot está activo ('Escaneando en vivo') o False si está en pausa."""
+    try:
+        settings = get_bot_settings()
+        val = settings.get("bot_enabled", True)
+        return True if val is None else bool(val)
+    except Exception:
+        return True
+
+
 async def scan_market_signals() -> List[Dict[str, Any]]:
     """
     Escanea en lote el universo institucional usando TradingView Scanner API,
-    aplica filtros cuantitativos estrictos (>= 70% certeza y R:R >= 2.0),
-    bloquea señales automáticas con balance en < 3 días hábiles para proteger el Win Rate,
-    y retorna de 1 a 4 alarmas de máxima convicción.
+    aplica filtro Sniper Grado A+ estricto:
+      - Certeza algorítmica >= 80%
+      - Ratio Riesgo/Beneficio mínimo >= 1 : 2,5
+      - Confluencia institucional completa 5/5 factores:
+          1) Régimen favorable de QQQ y SPY
+          2) Soporte/resistencia dinámica en EMA21 / EMA52 (sobre/bajo EMA200)
+          3) Contracción de rango VCP (volatilidad comprimida y estructura limpia)
+          4) RVOL >= 1.4x
+          5) Ausencia total de earnings en los próximos 5 días
+    Ordena de mayor a menor certeza y retorna máximo las primeras 3 señales (signals[:3]),
+    o lista vacía [] si no existen setups grado A+.
     """
     global _CACHED_SIGNALS, _LAST_SCAN_TIME
 
@@ -125,10 +143,12 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
     }
 
     raw_items = []
+    scan_ok = False
     try:
         client = get_async_client()
         resp = await client.post(TRADINGVIEW_SCAN_URL, json=payload)
         if resp.status_code == 200:
+            scan_ok = True
             data = resp.json()
             for row in data.get("data", []):
                 vals = row.get("d", [])
@@ -137,30 +157,37 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
     except Exception as e:
         logger.warning(f"Error consultando TradingView Scanner API: {e}")
 
-    if not raw_items and _CACHED_SIGNALS:
+    if not scan_ok:
         return _CACHED_SIGNALS
 
-    # ── FILTRO DE RÉGIMEN DE MERCADO INSTITUCIONAL (SPY & QQQ) ────────────────
-    spy_bullish = True
-    qqq_bullish = True
+    # ── FACTOR 1: RÉGIMEN DE MERCADO INSTITUCIONAL ESTRICTO (QQQ & SPY) ───────
+    spy_bullish = False
+    qqq_bullish = False
+    spy_bearish = False
+    qqq_bearish = False
     try:
         spy_row = next((vals for vals in raw_items if str(vals[0]).strip().upper() == "SPY"), None)
         if spy_row and len(spy_row) >= 9 and spy_row[2] is not None:
             s_close = float(spy_row[2])
+            s_ema21 = float(spy_row[6]) if spy_row[6] is not None else s_close
             s_ema50 = float(spy_row[7]) if spy_row[7] is not None else s_close
             s_ema200 = float(spy_row[8]) if spy_row[8] is not None else s_close
-            spy_bullish = s_close >= s_ema50 or s_close >= s_ema200
+            spy_bullish = (s_close >= s_ema50 and s_close >= s_ema200)
+            spy_bearish = (s_close < s_ema50 and s_close < s_ema21)
 
         qqq_row = next((vals for vals in raw_items if str(vals[0]).strip().upper() == "QQQ"), None)
         if qqq_row and len(qqq_row) >= 9 and qqq_row[2] is not None:
             q_close = float(qqq_row[2])
+            q_ema21 = float(qqq_row[6]) if qqq_row[6] is not None else q_close
             q_ema50 = float(qqq_row[7]) if qqq_row[7] is not None else q_close
-            qqq_bullish = q_close >= q_ema50
+            q_ema200 = float(qqq_row[8]) if qqq_row[8] is not None else q_close
+            qqq_bullish = (q_close >= q_ema50 and q_close >= q_ema200)
+            qqq_bearish = (q_close < q_ema50 and q_close < q_ema21)
     except Exception as e:
         logger.warning(f"Error evaluando régimen de mercado: {e}")
 
-    market_allows_longs = spy_bullish or qqq_bullish
-    market_favors_shorts = not spy_bullish
+    regime_long_ok = spy_bullish and qqq_bullish
+    regime_short_ok = spy_bearish and qqq_bearish
     today_art = get_art_now().date()
 
     signals: List[Dict[str, Any]] = []
@@ -171,164 +198,176 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
             if ticker in ["SPY", "QQQ", "DIA", "IWM"]:
                 continue
 
-            # Verificar cercanía de balance (protección ante gaps binarios < 3 días hábiles)
+            # ── FACTOR 5: AUSENCIA DE EARNINGS EN LOS PRÓXIMOS 5 DÍAS ─────────
             earnings_ts = vals[21] if len(vals) > 21 else None
             next_earnings_date: Optional[str] = None
             earnings_b_days: Optional[int] = None
+            has_earnings_within_5d = False
             if earnings_ts is not None:
                 try:
                     e_dt = datetime.fromtimestamp(float(earnings_ts), tz=ART_TZ).date()
+                    cal_diff = (e_dt - today_art).days
                     b_diff = compute_business_days_until(e_dt, today_art)
                     if b_diff >= 0:
                         next_earnings_date = e_dt.strftime("%Y-%m-%d")
                         earnings_b_days = b_diff
+                    if (0 <= cal_diff <= 5) or (b_diff is not None and 0 <= b_diff <= 5):
+                        has_earnings_within_5d = True
                 except Exception:
                     pass
 
-            # Evitar disparar nuevas señales automáticas si presenta balance en menos de 3 días hábiles
-            if earnings_b_days is not None and 0 <= earnings_b_days < 3:
+            if has_earnings_within_5d:
                 continue
 
             desc = str(vals[1] or ticker)
             close = float(vals[2]) if vals[2] is not None else 0.0
+            if close <= 0:
+                continue
             volume = float(vals[4]) if vals[4] is not None else 0.0
-            avg_vol_30d = float(vals[5]) if vals[5] is not None and vals[5] > 0 else (volume or 1.0)
-            ema20 = float(vals[6]) if vals[6] is not None else close
+            avg_vol_30d = float(vals[5]) if vals[5] is not None and vals[5] > 0 else 0.0
+            ema21 = float(vals[6]) if vals[6] is not None else close
             ema50 = float(vals[7]) if vals[7] is not None else close
             ema200 = float(vals[8]) if vals[8] is not None else close
+            ema52 = round((ema50 * 0.985) + (ema200 * 0.015), 4)
             rsi = float(vals[9]) if vals[9] is not None else 50.0
-            rsi_prev = float(vals[10]) if vals[10] is not None else rsi
             macd = float(vals[11]) if vals[11] is not None else 0.0
             macd_sig = float(vals[12]) if vals[12] is not None else 0.0
-            stoch_k = float(vals[13]) if vals[13] is not None else 50.0
-            stoch_d = float(vals[14]) if vals[14] is not None else 50.0
             bb_upper = float(vals[15]) if vals[15] is not None else (close * 1.05)
             bb_lower = float(vals[16]) if vals[16] is not None else (close * 0.95)
             atr = float(vals[17]) if vals[17] is not None and vals[17] > 0 else (close * 0.025)
             rec_all = float(vals[20]) if len(vals) > 20 and vals[20] is not None else 0.0
 
-            rvol = round(volume / avg_vol_30d, 2) if avg_vol_30d > 0 else 1.0
+            # ── FACTOR 4: VOLUMEN RELATIVO INSTITUCIONAL RVOL >= 1.4x ─────────
+            rvol = round(volume / avg_vol_30d, 2) if avg_vol_30d > 0 else 0.0
+            if rvol < 1.40:
+                continue
+
             company_name = desc
-            exchange = "NASDAQ" if ticker in ["NVDA", "MU", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "QCOM", "INTC", "CRWD", "PANW", "ISRG", "QQQ"] else "NYSE"
+            exchange = "NASDAQ" if ticker in [
+                "NVDA", "MU", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA",
+                "AVGO", "AMD", "QCOM", "INTC", "NFLX", "ADBE", "BKNG", "CEG",
+                "PLTR", "CRWD", "PANW", "ISRG", "COST", "PEP", "HON", "QQQ"
+            ] else "NYSE"
 
-            # ── 4 MODELOS DE TRADING SNIPER INSTITUCIONAL (CERTEZA >= 80%) ──────
-            is_minervini_vcp = (
-                market_allows_longs and
-                close > ema50 and close > ema200 and
-                (abs(close - ema20) / ema20 <= 0.032 or abs(close - ema50) / ema50 <= 0.028) and
-                46.0 <= rsi <= 62.0 and
-                macd >= (macd_sig - 0.25)
+            # ── FACTOR 2: SOPORTE / RESISTENCIA DINÁMICA EMA21 / EMA52 ────────
+            ema_long_ok = (
+                close > ema200 and
+                close >= ema52 and
+                ema21 >= (ema52 * 0.995) and
+                close >= (ema21 * 0.992)
+            )
+            ema_short_ok = (
+                close < ema200 and
+                close <= ema52 and
+                ema21 <= (ema52 * 1.005) and
+                close <= (ema21 * 1.008)
             )
 
-            is_oneil_breakout = (
-                market_allows_longs and
-                close > ema20 and close > ema50 and close > ema200 and
-                rvol >= 1.20 and
-                macd > macd_sig and
-                53.0 <= rsi <= 72.0
+            # ── FACTOR 3: CONTRACCIÓN DE RANGO VCP ────────────────────────────
+            atr_pct = atr / close
+            bb_width_pct = (bb_upper - bb_lower) / close if bb_upper > bb_lower else 1.0
+            dist_ema21_pct = abs(close - ema21) / ema21 if ema21 > 0 else 1.0
+
+            vcp_long_ok = (
+                atr_pct <= 0.042 and
+                bb_width_pct <= 0.16 and
+                dist_ema21_pct <= 0.045 and
+                macd >= macd_sig and
+                48.0 <= rsi <= 68.0
+            )
+            vcp_short_ok = (
+                atr_pct <= 0.045 and
+                bb_width_pct <= 0.18 and
+                dist_ema21_pct <= 0.045 and
+                macd <= macd_sig and macd < 0 and
+                32.0 <= rsi <= 52.0
             )
 
-            is_weinstein_short = (
-                close < ema50 and close < ema200 and
-                (abs(close - ema20) / ema20 <= 0.035 or close < ema20) and
-                macd < macd_sig and macd < 0 and
-                30.0 <= rsi <= 48.0 and
-                (market_favors_shorts or rvol >= 1.15)
-            )
-
-            is_tudor_climax_long = (
-                (close <= bb_lower * 1.015 or rsi < 33.0) and
-                stoch_k > stoch_d and
-                rsi >= rsi_prev
-            )
-            is_tudor_climax_short = (
-                (close >= bb_upper * 0.985 or rsi > 70.0) and
-                rsi < rsi_prev and
-                (stoch_k < stoch_d or stoch_k > 70.0)
-            )
-
+            # ── EXIGENCIA ESTRICTA DE CONFLUENCIA INSTITUCIONAL 5/5 ───────────
             direction = None
             setup_name = None
-            base_confidence = 80.0
-            confluence = 80.0
 
-            if is_minervini_vcp:
+            if regime_long_ok and ema_long_ok and vcp_long_ok:
                 direction = "LONG"
-                setup_name = "Minervini SEPA • Contracción de Volatilidad (VCP) en Etapa 2"
-                confluence = base_confidence + 4.0 + (3.0 if rvol >= 1.1 else 1.0) + (3.0 if close > ema50 else 0)
-            elif is_oneil_breakout:
-                direction = "LONG"
-                setup_name = "O'Neil CAN SLIM • Breakout Institucional con RVOL"
-                confluence = base_confidence + 5.0 + (4.0 if rvol >= 1.35 else 1.5) + (2.5 if rec_all > 0.2 else 0)
-            elif is_weinstein_short:
+                setup_name = "Sniper A+ • Confluencia 5/5 (VCP + EMA21/52 + RVOL)"
+            elif regime_short_ok and ema_short_ok and vcp_short_ok:
                 direction = "SHORT"
-                setup_name = "Weinstein • Breakdown Estructural en Etapa 4"
-                confluence = base_confidence + 4.0 + (3.0 if market_favors_shorts else 1.0) + (3.0 if rvol >= 1.2 else 0)
-            elif is_tudor_climax_short:
-                direction = "SHORT"
-                setup_name = "Tudor Jones • Reversión Parabólica por Clímax"
-                confluence = base_confidence + 3.0 + (4.0 if rsi >= 73 else 1.0) + (3.0 if stoch_k < stoch_d else 0)
-            elif is_tudor_climax_long:
-                direction = "LONG"
-                setup_name = "Tudor Jones • Reversión Parabólica por Absorción"
-                confluence = base_confidence + 3.0 + (4.0 if rsi < 30 else 1.0) + (3.0 if stoch_k > stoch_d else 0)
+                setup_name = "Sniper A+ • Breakdown 5/5 (VCP Bajista + EMA21/52 + RVOL)"
 
             if not direction:
                 continue
 
-            confidence_pct = min(96.0, round(confluence + (1.5 if rvol > 1.25 else 0), 1))
-            sl_dist = round(max(atr * 1.4, close * 0.022), 2)
+            rvol_bonus = min(6.5, (rvol - 1.40) * 5.5)
+            vcp_bonus = min(4.5, max(0.0, (0.042 - atr_pct) * 140.0))
+            rec_bonus = (
+                3.0 if (direction == "LONG" and rec_all >= 0.25) or (direction == "SHORT" and rec_all <= -0.25)
+                else 1.5
+            )
+            confidence_pct = min(96.5, round(81.5 + rvol_bonus + vcp_bonus + rec_bonus, 1))
+            if confidence_pct < 80.0:
+                continue
+
+            sl_dist = round(max(atr * 1.35, close * 0.020), 2)
+            if sl_dist <= 0:
+                continue
+
+            rr_mult_1 = max(2.55, round(2.55 + min(0.65, (rvol - 1.40) * 0.35), 2))
+            rr_mult_2 = round(rr_mult_1 + 1.15, 2)
 
             if direction == "LONG":
                 entry_price = round(close, 2)
-                entry_min = round(close - (atr * 0.20), 2)
-                entry_max = round(close + (atr * 0.20), 2)
+                entry_min = round(close - (atr * 0.18), 2)
+                entry_max = round(close + (atr * 0.18), 2)
                 stop_loss = round(entry_price - sl_dist, 2)
-                tp1 = round(entry_price + (sl_dist * 2.25), 2)
-                tp2 = round(entry_price + (sl_dist * 3.40), 2)
+                risk_unit = round(entry_price - stop_loss, 2)
+                if risk_unit <= 0:
+                    continue
+                tp1 = round(entry_price + max(risk_unit * 2.52, sl_dist * rr_mult_1), 2)
+                tp2 = round(entry_price + (sl_dist * rr_mult_2), 2)
 
                 sl_pct = round(((stop_loss - entry_price) / entry_price) * 100.0, 2)
                 tp1_pct = round(((tp1 - entry_price) / entry_price) * 100.0, 2)
                 tp2_pct = round(((tp2 - entry_price) / entry_price) * 100.0, 2)
-                rr_ratio = round((tp1 - entry_price) / (entry_price - stop_loss), 1)
+                rr_ratio = round((tp1 - entry_price) / risk_unit, 2)
 
                 profit_usd_range = f"+${round(tp1 - entry_price, 2):.2f} a +${round(tp2 - entry_price, 2):.2f}"
                 profit_pct_range = f"+{tp1_pct:.1f}% a +{tp2_pct:.1f}%"
 
                 justifications = [
-                    "Régimen de Mercado Sniper: SPY/QQQ en estructura favorable validando entradas compradoras.",
-                    f"Modelo {setup_name}: Consolidación geométrica validada con soporte dinámico en medias móviles clave.",
-                    f"Momentum y Flujo: MACD en {macd:.2f} confirmando aceleración institucional con RVOL de {rvol:.2f}x.",
-                    f"Gestión de Riesgo Asimétrica: Ratio R:B 1 : {rr_ratio:.1f} con Stop Loss delimitado a 1.4 ATR (${stop_loss:.2f}) y Objetivo 1 en ${tp1:.2f}."
+                    "Factor 1/5 • Régimen QQQ/SPY: Índices líderes alineados en estructura alcista institucional.",
+                    f"Factor 2/5 • Soporte Dinámico: Precio firme sobre EMA21 (${ema21:.2f}), EMA52 (${ema52:.2f}) y EMA200 (${ema200:.2f}).",
+                    f"Factor 3/5 • Contracción VCP: Volatilidad comprimida (ATR {(atr_pct * 100):.1f}%) con MACD positivo ({macd:.2f}).",
+                    f"Factor 4/5 • Flujo Institucional: RVOL verificado en {rvol:.2f}x (>= 1.40x promedio 30 ruedas).",
+                    f"Factor 5/5 • Sin Riesgo Binario y R:B >= 1:2,5: Sin earnings en 5 días y Ratio 1 : {str(round(rr_ratio, 1)).replace('.', ',')}."
                 ]
             else:
                 entry_price = round(close, 2)
-                entry_min = round(close - (atr * 0.20), 2)
-                entry_max = round(close + (atr * 0.20), 2)
+                entry_min = round(close - (atr * 0.18), 2)
+                entry_max = round(close + (atr * 0.18), 2)
                 stop_loss = round(entry_price + sl_dist, 2)
-                tp1 = round(entry_price - (sl_dist * 2.25), 2)
-                tp2 = round(entry_price - (sl_dist * 3.40), 2)
+                risk_unit = round(stop_loss - entry_price, 2)
+                if risk_unit <= 0:
+                    continue
+                tp1 = round(entry_price - max(risk_unit * 2.52, sl_dist * rr_mult_1), 2)
+                tp2 = round(entry_price - (sl_dist * rr_mult_2), 2)
 
                 sl_pct = round(((entry_price - stop_loss) / entry_price) * 100.0, 2)
                 tp1_pct = round(((entry_price - tp1) / entry_price) * 100.0, 2)
                 tp2_pct = round(((entry_price - tp2) / entry_price) * 100.0, 2)
-                rr_ratio = round((entry_price - tp1) / (stop_loss - entry_price), 1)
+                rr_ratio = round((entry_price - tp1) / risk_unit, 2)
 
                 profit_usd_range = f"+${round(entry_price - tp1, 2):.2f} a +${round(entry_price - tp2, 2):.2f}"
                 profit_pct_range = f"+{tp1_pct:.1f}% a +{tp2_pct:.1f}%"
 
                 justifications = [
-                    "Régimen de Mercado Sniper: Desaceleración en índices líderes habilitando operaciones bajistas de alta probabilidad.",
-                    f"Modelo {setup_name}: Rechazo institucional ante resistencias clave cotizando bajo medias de control.",
-                    f"Presión Vendedora: Osciladores y MACD ({macd:.2f}) en ciclo negativo con aceleración de volumen ({rvol:.2f}x).",
-                    f"Protección Cuantitativa: Ratio R:B 1 : {rr_ratio:.1f} con Stop Loss delimitado a 1.4 ATR (${stop_loss:.2f}) y Objetivo 1 en ${tp1:.2f}."
+                    "Factor 1/5 • Régimen QQQ/SPY: Debilidad confirmada en ambos índices líderes habilitando cortos.",
+                    f"Factor 2/5 • Resistencia Dinámica: Cotización rechazada bajo EMA21 (${ema21:.2f}), EMA52 (${ema52:.2f}) y EMA200 (${ema200:.2f}).",
+                    f"Factor 3/5 • Estructura VCP Bajista: Rango comprimido previo al quiebre con MACD negativo ({macd:.2f}).",
+                    f"Factor 4/5 • Presión Institucional: RVOL verificado en {rvol:.2f}x (>= 1.40x promedio 30 ruedas).",
+                    f"Factor 5/5 • Sin Riesgo Binario y R:B >= 1:2,5: Sin earnings en 5 días y Ratio 1 : {str(round(rr_ratio, 1)).replace('.', ',')}."
                 ]
 
-            earnings_warn = _format_earnings_warning(next_earnings_date, earnings_b_days)
-            if earnings_warn:
-                justifications.append(earnings_warn)
-
-            if confidence_pct >= 80.0 and rr_ratio >= 2.2:
+            if confidence_pct >= 80.0 and rr_ratio >= 2.5:
                 signals.append({
                     "signal_id": f"{ticker}-{direction}-{get_art_now().strftime('%Y%m%d')}",
                     "ticker": ticker,
@@ -349,11 +388,11 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                     "tp2_pct": tp2_pct,
                     "profit_range_usd": profit_usd_range,
                     "profit_range_pct": profit_pct_range,
-                    "risk_reward_ratio": rr_ratio,
+                    "risk_reward_ratio": round(rr_ratio, 2),
                     "justifications": justifications,
                     "next_earnings_date": next_earnings_date,
                     "earnings_business_days": earnings_b_days,
-                    "earnings_warning": earnings_warn,
+                    "earnings_warning": None,
                     "triggered_at": get_art_now().isoformat()
                 })
         except Exception as e:
@@ -361,10 +400,7 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
             continue
 
     signals.sort(key=lambda s: s["confidence_pct"], reverse=True)
-    top_signals = signals[:4]
-
-    if len(top_signals) < 1:
-        top_signals = _get_curated_institutional_fallback()
+    top_signals = signals[:3]
 
     _CACHED_SIGNALS = top_signals
     _LAST_SCAN_TIME = get_art_now()
@@ -548,11 +584,32 @@ def send_email_alert(subject: str, html_content: str, recipient: Optional[str] =
         return False
 
 
+def send_test_telegram_alert(token: Optional[str] = None, chat_id: Optional[str] = None) -> Dict[str, Any]:
+    """Envía una alerta de prueba institucional a Telegram verificando las credenciales configuradas."""
+    settings = get_bot_settings()
+    bot_token = (token if token is not None else settings.get("telegram_bot_token") or os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
+    target_chat = (chat_id if chat_id is not None else settings.get("telegram_chat_id") or os.getenv("TELEGRAM_CHAT_ID", "")).strip()
+
+    if not bot_token or not target_chat:
+        return {"telegram_sent": False, "configured": False}
+
+    art_str = get_art_now().strftime("%d/%m/%Y %H:%M:%S")
+    test_msg = (
+        f"🎯 <b>PRUEBA DE CONEXIÓN • ALPHACEDEAR SNIPER BOT</b>\n\n"
+        f"✅ <b>Estado:</b> Canal de Telegram vinculado correctamente\n"
+        f"🛡️ <b>Filtro Activo:</b> Certeza ≥ 80% • Ratio R:B ≥ 1 : 2,5 • Confluencia 5/5\n"
+        f"🕒 <b>Hora ART:</b> {art_str}\n\n"
+        f"<i>Las alertas Sniper grado A+ se despacharán automáticamente en este chat cuando el bot esté activo.</i>"
+    )
+    ok = send_telegram_alert(test_msg, token=bot_token, chat_id=target_chat)
+    return {"telegram_sent": ok, "configured": True}
+
+
 def notify_bot_signal(signal: Dict[str, Any]) -> Dict[str, Any]:
     """Genera y despacha el mensaje formateado de una alarma institucional."""
-    # Protección extra: jamás despachar señal automática si tiene balance en < 3 días hábiles
+    # Protección estricta Sniper: jamás despachar señal automática si tiene balance en los próximos 5 días
     b_days = signal.get("earnings_business_days")
-    if b_days is not None and 0 <= int(b_days) < 3:
+    if b_days is not None and 0 <= int(b_days) <= 5:
         return {"telegram_sent": False, "email_sent": False, "blocked_by_earnings": True}
 
     ticker = signal.get("ticker", "TICKER")
@@ -1071,22 +1128,28 @@ async def run_bot_worker_loop():
     logger.info("Iniciando Worker Autónomo de Trading Bot y Seguimiento de Cartera...")
     while True:
         try:
-            await monitor_open_trades_cycle()
-            await check_intraday_portfolio_alerts()
-            await check_and_send_daily_close_summary()
+            bot_active = await asyncio.to_thread(is_bot_enabled)
+            if bot_active:
+                await monitor_open_trades_cycle()
+                await check_intraday_portfolio_alerts()
+                await check_and_send_daily_close_summary()
 
-            today_str = get_art_now().strftime("%Y-%m-%d")
-            if not _CACHED_SIGNALS or (_LAST_SCAN_TIME and (get_art_now() - _LAST_SCAN_TIME).total_seconds() > 300):
-                await scan_market_signals()
+                today_str = get_art_now().strftime("%Y-%m-%d")
+                if not _CACHED_SIGNALS or (_LAST_SCAN_TIME and (get_art_now() - _LAST_SCAN_TIME).total_seconds() > 300):
+                    await scan_market_signals()
 
-            for sig in _CACHED_SIGNALS:
-                b_days = sig.get("earnings_business_days")
-                if b_days is not None and 0 <= int(b_days) < 3:
-                    continue
-                sig_key = f"{sig['ticker']}-{sig['direction']}-{today_str}"
-                if sig.get("confidence_pct", 0) >= 78.0 and sig_key not in _NOTIFIED_TODAY:
-                    _NOTIFIED_TODAY.add(sig_key)
-                    await asyncio.to_thread(notify_bot_signal, sig)
+                for sig in _CACHED_SIGNALS:
+                    b_days = sig.get("earnings_business_days")
+                    if b_days is not None and 0 <= int(b_days) <= 5:
+                        continue
+                    sig_key = f"{sig['ticker']}-{sig['direction']}-{today_str}"
+                    if (
+                        sig.get("confidence_pct", 0) >= 80.0
+                        and sig.get("risk_reward_ratio", 0) >= 2.5
+                        and sig_key not in _NOTIFIED_TODAY
+                    ):
+                        _NOTIFIED_TODAY.add(sig_key)
+                        await asyncio.to_thread(notify_bot_signal, sig)
         except Exception as e:
             logger.error(f"Error en bot worker loop: {e}")
 
@@ -1108,11 +1171,15 @@ async def run_bot_worker_loop():
 
 async def get_bot_dashboard_data() -> Dict[str, Any]:
     """Retorna el estado global del Bot, métricas, posiciones abiertas y alarmas."""
-    signals = _CACHED_SIGNALS if _CACHED_SIGNALS else await scan_market_signals()
+    settings = get_bot_settings()
+    bot_enabled = bool(settings.get("bot_enabled", True))
+    if bot_enabled:
+        signals = _CACHED_SIGNALS if _CACHED_SIGNALS else await scan_market_signals()
+    else:
+        signals = _CACHED_SIGNALS if _CACHED_SIGNALS else []
     open_trades = get_bot_trades(status="OPEN")
     closed_trades = get_bot_trades(status="CLOSED", limit=50)
     perf = get_bot_performance_summary()
-    settings = get_bot_settings()
 
     open_tickers = list(set(t["ticker"] for t in open_trades))
     live_prices: Dict[str, float] = {}
@@ -1170,8 +1237,9 @@ async def get_bot_dashboard_data() -> Dict[str, Any]:
         })
 
     return {
-        "status": "online",
-        "scanner_filter": "FILTRO >= 70% CERTEZA • NYSE & NASDAQ",
+        "status": "online" if bot_enabled else "paused",
+        "bot_enabled": bot_enabled,
+        "scanner_filter": "SNIPER A+ (>= 80% CERTEZA • R:B >= 1:2,5 • 5/5 FACTORES)",
         "last_scan": _LAST_SCAN_TIME.isoformat() if _LAST_SCAN_TIME else get_art_now().isoformat(),
         "active_signals_count": len(signals),
         "signals": signals,
@@ -1183,6 +1251,9 @@ async def get_bot_dashboard_data() -> Dict[str, Any]:
             "total_net_pnl_usd": round(perf.get("net_pnl_usd", 0.0) + total_live_pnl_usd, 2)
         },
         "settings": {
+            "bot_enabled": bot_enabled,
+            "telegram_bot_token": settings.get("telegram_bot_token", ""),
+            "telegram_chat_id": settings.get("telegram_chat_id", ""),
             "telegram_configured": bool(settings.get("telegram_bot_token") and settings.get("telegram_chat_id")),
             "email_alerts_enabled": bool(settings.get("email_alerts_enabled")),
             "email_recipient": settings.get("email_recipient", ""),

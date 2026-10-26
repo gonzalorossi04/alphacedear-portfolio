@@ -132,6 +132,7 @@ class BotSetting(Base):
     __tablename__ = "bot_settings"
 
     id                   = Column(Integer, primary_key=True, autoincrement=True)
+    bot_enabled          = Column(Boolean, default=True)
     telegram_bot_token   = Column(String(128), nullable=True, default="")
     telegram_chat_id     = Column(String(64), nullable=True, default="")
     email_alerts_enabled = Column(Boolean, default=False)
@@ -220,8 +221,27 @@ def ensure_finance_schema():
         logger.warning(f"Error en ensure_finance_schema: {e}")
 
 
+def ensure_bot_settings_schema():
+    """Garantiza defensivamente la columna bot_enabled en bot_settings (PostgreSQL y SQLite)."""
+    try:
+        dialect_name = engine.dialect.name
+        if dialect_name == "postgresql":
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE bot_settings ADD COLUMN IF NOT EXISTS bot_enabled BOOLEAN DEFAULT TRUE;"))
+        else:
+            with engine.connect() as conn:
+                res = conn.execute(text("PRAGMA table_info(bot_settings)"))
+                cols = [row[1] for row in res.fetchall()]
+                if cols and "bot_enabled" not in cols:
+                    conn.execute(text("ALTER TABLE bot_settings ADD COLUMN bot_enabled BOOLEAN DEFAULT 1"))
+                    conn.commit()
+    except Exception as e:
+        logger.warning(f"Error en ensure_bot_settings_schema: {e}")
+
+
 ensure_daily_fx_schema()
 ensure_finance_schema()
+ensure_bot_settings_schema()
 
 
 # ── Seeder: portfolio.csv → portfolio_1 / portfolio_2.csv → portfolio_2 ─────────
@@ -763,11 +783,13 @@ normalize_gd35x_quantities()
 # ── Funciones CRUD para Bot de Trading Algorítmico ────────────────────────────
 
 def get_bot_settings() -> Dict[str, Any]:
+    ensure_bot_settings_schema()
     db = SessionLocal()
     try:
         setting = db.query(BotSetting).first()
         if not setting:
             return {
+                "bot_enabled": True,
                 "telegram_bot_token": os.getenv("TELEGRAM_BOT_TOKEN", ""),
                 "telegram_chat_id": os.getenv("TELEGRAM_CHAT_ID", ""),
                 "email_alerts_enabled": bool(os.getenv("EMAIL_ALERTS_ENABLED", "false").lower() in ("true", "1")),
@@ -776,7 +798,9 @@ def get_bot_settings() -> Dict[str, Any]:
                 "alpaca_secret_key": os.getenv("ALPACA_SECRET_KEY", ""),
                 "alpaca_paper_mode": True,
             }
+        raw_enabled = getattr(setting, "bot_enabled", True)
         return {
+            "bot_enabled": True if raw_enabled is None else bool(raw_enabled),
             "telegram_bot_token": setting.telegram_bot_token or "",
             "telegram_chat_id": setting.telegram_chat_id or "",
             "email_alerts_enabled": bool(setting.email_alerts_enabled),
@@ -788,6 +812,7 @@ def get_bot_settings() -> Dict[str, Any]:
     except Exception as e:
         print(f"[WARN] get_bot_settings error: {e}")
         return {
+            "bot_enabled": True,
             "telegram_bot_token": "",
             "telegram_chat_id": "",
             "email_alerts_enabled": False,
@@ -801,39 +826,44 @@ def get_bot_settings() -> Dict[str, Any]:
 
 
 def save_bot_settings(data: Dict[str, Any]) -> Dict[str, Any]:
+    ensure_bot_settings_schema()
     db = SessionLocal()
     try:
         setting = db.query(BotSetting).first()
         if not setting:
-            setting = BotSetting()
+            setting = BotSetting(bot_enabled=True)
             db.add(setting)
 
-        if "telegram_bot_token" in data:
+        if "bot_enabled" in data and data["bot_enabled"] is not None:
+            setting.bot_enabled = bool(data["bot_enabled"])
+        if "telegram_bot_token" in data and data["telegram_bot_token"] is not None:
             setting.telegram_bot_token = str(data["telegram_bot_token"]).strip()
-        if "telegram_chat_id" in data:
+        if "telegram_chat_id" in data and data["telegram_chat_id"] is not None:
             setting.telegram_chat_id = str(data["telegram_chat_id"]).strip()
-        if "email_alerts_enabled" in data:
+        if "email_alerts_enabled" in data and data["email_alerts_enabled"] is not None:
             setting.email_alerts_enabled = bool(data["email_alerts_enabled"])
-        if "email_recipient" in data:
+        if "email_recipient" in data and data["email_recipient"] is not None:
             setting.email_recipient = str(data["email_recipient"]).strip()
-        if "alpaca_api_key" in data:
+        if "alpaca_api_key" in data and data["alpaca_api_key"] is not None:
             setting.alpaca_api_key = str(data["alpaca_api_key"]).strip()
-        if "alpaca_secret_key" in data:
+        if "alpaca_secret_key" in data and data["alpaca_secret_key"] is not None:
             setting.alpaca_secret_key = str(data["alpaca_secret_key"]).strip()
-        if "alpaca_paper_mode" in data:
+        if "alpaca_paper_mode" in data and data["alpaca_paper_mode"] is not None:
             setting.alpaca_paper_mode = bool(data["alpaca_paper_mode"])
 
         setting.updated_at = datetime.utcnow()
         db.commit()
         db.refresh(setting)
+        raw_enabled = getattr(setting, "bot_enabled", True)
         return {
-            "telegram_bot_token": setting.telegram_bot_token,
-            "telegram_chat_id": setting.telegram_chat_id,
-            "email_alerts_enabled": setting.email_alerts_enabled,
-            "email_recipient": setting.email_recipient,
-            "alpaca_api_key": setting.alpaca_api_key,
-            "alpaca_secret_key": setting.alpaca_secret_key,
-            "alpaca_paper_mode": setting.alpaca_paper_mode,
+            "bot_enabled": True if raw_enabled is None else bool(raw_enabled),
+            "telegram_bot_token": setting.telegram_bot_token or "",
+            "telegram_chat_id": setting.telegram_chat_id or "",
+            "email_alerts_enabled": bool(setting.email_alerts_enabled),
+            "email_recipient": setting.email_recipient or "",
+            "alpaca_api_key": setting.alpaca_api_key or "",
+            "alpaca_secret_key": setting.alpaca_secret_key or "",
+            "alpaca_paper_mode": bool(setting.alpaca_paper_mode),
         }
     except Exception as e:
         db.rollback()

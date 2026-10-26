@@ -7,7 +7,6 @@ import {
   Cpu,
   Bot,
   Wallet,
-  Search,
 } from 'lucide-react';
 import { fetchMarketSummary } from '../services/api';
 import { AppLogo } from './common/AppLogo';
@@ -22,14 +21,12 @@ interface HeaderProps {
   backendOnline: boolean;
   isRefreshing?: boolean;
   onRefresh?: () => void;
-  onOpenGlobalSearch?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
   backendOnline,
-  onOpenGlobalSearch,
 }) => {
   const tabs = [
     { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
@@ -109,19 +106,8 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Buscador Rápido Ctrl+K + Control de Estado Backend */}
+        {/* Control de Estado Backend */}
         <div className="flex items-center gap-2 shrink-0">
-          {onOpenGlobalSearch && (
-            <button
-              type="button"
-              onClick={onOpenGlobalSearch}
-              title="Buscador rápido de CEDEARs (Ctrl + K)"
-              className="touch-manipulation flex items-center gap-1.5 rounded-full border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-2.5 py-1 text-xs text-[#64748B] hover:text-[#0F172A] transition-colors"
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline text-[10px] font-bold tracking-tight">Ctrl K</span>
-            </button>
-          )}
           <div className="flex items-center gap-1.5 rounded-full border border-[#D8DEE6] bg-[#EDEFF4] px-2.5 py-1 text-xs">
             {backendOnline ? (
               <>

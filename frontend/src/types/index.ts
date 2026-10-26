@@ -431,6 +431,23 @@ export interface Asset360Response {
       revenue_growth_yoy?: number;
       earnings_growth_yoy?: number;
     };
+    hist_avg_10y?: {
+      pe_ttm?: number;
+      forward_pe?: number;
+      peg_ratio?: number;
+      ev_ebitda?: number;
+      ps_ratio?: number;
+      pb_ratio?: number;
+      pfcf?: number;
+      gross_margin?: number;
+      operating_margin?: number;
+      net_margin?: number;
+      roe?: number;
+      roic?: number;
+      debt_to_equity?: number;
+      revenue_growth_yoy?: number;
+      earnings_growth_yoy?: number;
+    };
     analyst_forecast?: {
       target_high: number;
       target_mean: number;
@@ -570,6 +587,7 @@ export interface BotTradeItem {
 }
 
 export interface BotSettings {
+  bot_enabled?: boolean;
   telegram_bot_token?: string;
   telegram_chat_id?: string;
   telegram_configured?: boolean;
@@ -583,6 +601,7 @@ export interface BotSettings {
 
 export interface BotDashboardResponse {
   status: string;
+  bot_enabled?: boolean;
   scanner_filter: string;
   last_scan: string;
   active_signals_count: number;

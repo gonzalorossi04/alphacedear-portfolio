@@ -64,6 +64,15 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   const [isExecuting, setIsExecuting] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isTestingNotification, setIsTestingNotification] = useState(false);
+  const [isTogglingBot, setIsTogglingBot] = useState(false);
+  const [botEnabled, setBotEnabled] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem('alphacedear_bot_enabled');
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    }
+    return true;
+  });
   const globalShowToast = useAppStore((s) => s.showToast);
 
   // Estados para configuración de notificaciones
@@ -77,7 +86,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
 
   const isPageVisible = usePageVisibility();
 
-  // 1. React Query para Dashboard del Bot (Smart Polling cada 15s solo en pestaña visible)
+  // 1. React Query para Dashboard del Bot (Smart Polling cada 15s solo en pestaña visible y con Bot Activo)
   const {
     data: botData,
     isLoading: loadingBot,
@@ -85,7 +94,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   } = useQuery<BotDashboardResponse>({
     queryKey: ['bot-dashboard'],
     queryFn: () => fetchBotDashboard(false),
-    refetchInterval: isPageVisible ? 15000 : false,
+    refetchInterval: isPageVisible && botEnabled ? 15000 : false,
   });
 
   // 2. React Query para Configuración del Bot
@@ -98,6 +107,12 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   // Sincronizar inputs cuando llegan los settings del backend
   React.useEffect(() => {
     if (serverSettings) {
+      if (typeof serverSettings.bot_enabled === 'boolean') {
+        setBotEnabled(serverSettings.bot_enabled);
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem('alphacedear_bot_enabled', String(serverSettings.bot_enabled));
+        }
+      }
       setTgToken(serverSettings.telegram_bot_token || '');
       setTgChatId(serverSettings.telegram_chat_id || '');
       setEmailAlerts(!!serverSettings.email_alerts_enabled);
@@ -110,6 +125,40 @@ export const SwingTab: React.FC<SwingTabProps> = ({
 
   const showToast = (text: string, _type: 'success' | 'error' = 'success') => {
     globalShowToast(text);
+  };
+
+  // Control Play / Pausa del Bot con persistencia en LocalStorage + Base de Datos
+  const handleToggleBotState = async () => {
+    if (isTogglingBot) return;
+    const nextState = !botEnabled;
+    setBotEnabled(nextState);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('alphacedear_bot_enabled', String(nextState));
+    }
+    setIsTogglingBot(true);
+    try {
+      await saveBotSettings({
+        bot_enabled: nextState,
+        telegram_bot_token: tgToken,
+        telegram_chat_id: tgChatId,
+        email_alerts_enabled: emailAlerts,
+        email_recipient: emailRecipient,
+        alpaca_api_key: alpacaKey,
+        alpaca_secret_key: alpacaSecret,
+        alpaca_paper_mode: alpacaPaper,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['bot-settings'] });
+      await queryClient.invalidateQueries({ queryKey: ['bot-dashboard'] });
+      showToast(nextState ? 'Bot reanudado: escaneando en vivo' : 'Bot en pausa: notificaciones y escaneo suspendidos');
+    } catch (e: any) {
+      setBotEnabled(!nextState);
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('alphacedear_bot_enabled', String(!nextState));
+      }
+      showToast(e.message || 'Error cambiando estado del bot', 'error');
+    } finally {
+      setIsTogglingBot(false);
+    }
   };
 
   // Manejo de Escaneo Forzado
@@ -170,12 +219,13 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   const handleSaveSettings = async () => {
     try {
       await saveBotSettings({
-        telegram_bot_token: tgToken,
-        telegram_chat_id: tgChatId,
+        bot_enabled: botEnabled,
+        telegram_bot_token: tgToken.trim(),
+        telegram_chat_id: tgChatId.trim(),
         email_alerts_enabled: emailAlerts,
-        email_recipient: emailRecipient,
-        alpaca_api_key: alpacaKey,
-        alpaca_secret_key: alpacaSecret,
+        email_recipient: emailRecipient.trim(),
+        alpaca_api_key: alpacaKey.trim(),
+        alpaca_secret_key: alpacaSecret.trim(),
         alpaca_paper_mode: alpacaPaper,
       });
       await queryClient.invalidateQueries({ queryKey: ['bot-settings'] });
@@ -187,27 +237,19 @@ export const SwingTab: React.FC<SwingTabProps> = ({
     }
   };
 
-  // Probar notificación en celular
+  // Probar notificación en Telegram / Celular (persiste credenciales actuales)
   const handleTestNotification = async () => {
     setIsTestingNotification(true);
     try {
-      // 1. Probar notificación nativa del navegador / celular
-      if (typeof window !== 'undefined' && 'Notification' in window) {
-        if (Notification.permission === 'granted') {
-          new Notification('🤖 Alerta de Trading Algorítmico', {
-            body: '¡Conexión exitosa! AlphaCEDEAR Terminal está monitoreando tus operaciones.',
-            icon: '/favicon.ico'
-          });
-        } else if (Notification.permission !== 'denied') {
-          await Notification.requestPermission();
-        }
-      }
-
-      // 2. Probar Telegram / Email en backend
-      const res = await testBotNotification();
-      showToast(res.message || 'Alarma de prueba enviada');
+      const res = await testBotNotification({
+        telegram_bot_token: tgToken.trim(),
+        telegram_chat_id: tgChatId.trim(),
+      });
+      await queryClient.invalidateQueries({ queryKey: ['bot-settings'] });
+      await queryClient.invalidateQueries({ queryKey: ['bot-dashboard'] });
+      showToast(res.message || 'Alerta de prueba enviada a Telegram');
     } catch (e: any) {
-      showToast(e.message || 'Error enviando alarma de prueba', 'error');
+      showToast(e.message || 'Error enviando alerta de prueba', 'error');
     } finally {
       setIsTestingNotification(false);
     }
@@ -253,13 +295,45 @@ export const SwingTab: React.FC<SwingTabProps> = ({
             </div>
           </div>
 
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] shrink-0">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#059669] opacity-75"></span>
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#059669]"></span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={botEnabled}
+            onClick={handleToggleBotState}
+            disabled={isTogglingBot}
+            title={botEnabled ? 'Pausar escaneo y alertas del Bot' : 'Reanudar escaneo en vivo del Bot'}
+            className={`touch-manipulation inline-flex items-center gap-2.5 pl-3 pr-2 py-1 rounded-full text-[11px] font-extrabold border transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+              botEnabled
+                ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0] hover:bg-[#D1FAE5]'
+                : 'bg-[#FFFBEB] text-[#D97706] border-[#FDE68A] hover:bg-[#FEF3C7]'
+            }`}
+          >
+            {botEnabled ? (
+              <>
+                <span className="relative flex h-2 w-2 shrink-0">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#059669] opacity-75"></span>
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#059669]"></span>
+                </span>
+                <span>Escaneando en vivo</span>
+              </>
+            ) : (
+              <>
+                <span className="inline-flex h-2 w-2 rounded-full bg-[#D97706] shrink-0"></span>
+                <span>Bot en Pausa</span>
+              </>
+            )}
+            <span
+              className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                botEnabled ? 'bg-[#059669]' : 'bg-[#D97706]/40'
+              }`}
+            >
+              <span
+                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                  botEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
             </span>
-            <span>Escaneando en vivo</span>
-          </div>
+          </button>
         </div>
 
         {/* 2. Métricas: Grid equilibrado para las 3 tarjetas de indicadores */}
@@ -571,7 +645,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
                     <div className="sm:col-span-2">
                       <span className="text-[10px] text-[#64748B] font-bold block">Rango Beneficio & Ratio</span>
                       <span className="text-xs font-black text-[#0F172A] tabular-nums">
-                        {sig.profit_range_pct} ({sig.profit_range_usd}) • <span className="text-[#0052FF]">Ratio R:B 1 : {sig.risk_reward_ratio}</span>
+                        {sig.profit_range_pct} ({sig.profit_range_usd}) • <span className="text-[#0052FF]">Ratio R:B 1 : {String(sig.risk_reward_ratio).replace('.', ',')}</span>
                       </span>
                     </div>
                   </div>
@@ -807,7 +881,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-[#64748B] leading-relaxed">
-                Recibe alarmas cuando se active un setup &ge; 78% y avisos inmediatos cuando se alcance un Take Profit o Stop Loss.
+                Recibe alarmas Sniper grado A+ cuando se active un setup con certeza &ge; 80%, Ratio R:B &ge; 1 : 2,5 y confluencia institucional 5/5.
               </p>
               <div className="space-y-2">
                 <div>
@@ -830,6 +904,15 @@ export const SwingTab: React.FC<SwingTabProps> = ({
                     className="w-full rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] px-3 py-1.5 text-xs text-[#0F172A] font-medium focus:border-[#0052FF] focus:outline-none"
                   />
                 </div>
+                <button
+                  type="button"
+                  onClick={handleTestNotification}
+                  disabled={isTestingNotification}
+                  className="w-full mt-1 flex items-center justify-center gap-2 rounded-xl border border-[#0088CC]/40 bg-[#0088CC]/10 hover:bg-[#0088CC]/20 py-2 text-xs font-extrabold text-[#0088CC] transition-all active:scale-95 disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{isTestingNotification ? 'Enviando alerta de prueba...' : 'Enviar alerta de prueba'}</span>
+                </button>
               </div>
             </div>
 
@@ -893,30 +976,20 @@ export const SwingTab: React.FC<SwingTabProps> = ({
               </label>
             </div>
 
-            {/* Botón de Prueba en el Celular y Guardado */}
-            <div className="space-y-2 pt-2">
+            {/* Guardado de Configuración */}
+            <div className="flex items-center gap-3 pt-2">
               <button
-                onClick={handleTestNotification}
-                disabled={isTestingNotification}
-                className="w-full flex items-center justify-center gap-2 rounded-xl border border-[#0052FF] bg-[#0052FF]/10 hover:bg-[#0052FF]/20 py-2.5 text-xs font-black text-[#0052FF] transition-all shadow-sm active:scale-95 disabled:opacity-50"
+                onClick={() => setIsSettingsModalOpen(false)}
+                className="flex-1 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] py-2.5 text-xs font-extrabold text-[#64748B]"
               >
-                <span>📲 Probar Alarma en mi Celular</span>
+                Cerrar
               </button>
-
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => setIsSettingsModalOpen(false)}
-                  className="flex-1 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] py-2.5 text-xs font-extrabold text-[#64748B]"
-                >
-                  Cerrar
-                </button>
-                <button
-                  onClick={handleSaveSettings}
-                  className="flex-1 rounded-xl bg-[#0052FF] hover:bg-[#0040D0] py-2.5 text-xs font-black text-white shadow-md active:scale-95"
-                >
-                  Guardar Configuración
-                </button>
-              </div>
+              <button
+                onClick={handleSaveSettings}
+                className="flex-1 rounded-xl bg-[#0052FF] hover:bg-[#0040D0] py-2.5 text-xs font-black text-white shadow-md active:scale-95"
+              >
+                Guardar Configuración
+              </button>
             </div>
           </div>
         </div>

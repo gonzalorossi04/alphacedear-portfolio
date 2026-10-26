@@ -27,12 +27,10 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
 
   return (
     <div className="pt-5 mt-2 md:pt-7 space-y-5 font-sans">
-      {/* ── HEADER: PÍLDORA AZUL "Top 10" EN EL EXTREMO IZQUIERDO ── */}
+      {/* ── HEADER: PÍLDORA "Top 10" CON FORMATO DE CATEGORÍA ── */}
       <div className="flex items-center justify-start">
-        <span className="inline-flex items-center rounded-full bg-[#0052FF]/10 border border-[#0052FF]/20 px-4 py-1">
-          <span className="text-xl font-bold tracking-tight text-[#0F172A]">
-            Top 10
-          </span>
+        <span className="inline-flex items-center rounded-lg bg-blue-500/10 px-2.5 py-1 text-xs sm:text-sm font-bold text-blue-600">
+          Top 10
         </span>
       </div>
 

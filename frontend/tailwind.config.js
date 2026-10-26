@@ -11,6 +11,9 @@ export default {
         sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"Trebuchet MS"', 'Roboto', 'sans-serif'],
         mono: ['"JetBrains Mono"', '"Fira Code"', 'ui-monospace', 'monospace'],
       },
+      transitionDuration: {
+        400: '400ms',
+      },
       colors: {
         tv: {
           bg: '#0F141C',

@@ -257,9 +257,22 @@ export async function saveBotSettings(settings: BotSettings): Promise<any> {
   return res.json();
 }
 
-export async function testBotNotification(): Promise<any> {
-  const res = await fetch(`${API_BASE}/bot/test-notification`, { method: 'POST' });
-  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+export async function testBotNotification(payload?: Partial<BotSettings>): Promise<any> {
+  const res = await fetch(`${API_BASE}/bot/test-notification`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  });
+  if (!res.ok) {
+    let errText = await res.text();
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed?.detail) errText = parsed.detail;
+    } catch {
+      // keep raw text
+    }
+    throw new Error(errText || `Error ${res.status}`);
+  }
   return res.json();
 }
 
