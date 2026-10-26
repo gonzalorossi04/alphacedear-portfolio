@@ -719,6 +719,13 @@ def get_portfolio(
             if p_post is not None and float(p_post) > 0 and c_post is not None:
                 ext_price = p_post
                 ext_chg = c_post
+            else:
+                # Fallback para sesiones overnight (domingos por la noche) si TradingView reporta en premarket
+                p_pre = info.get("premarket_close")
+                c_pre = info.get("premarket_change")
+                if p_pre is not None and float(p_pre) > 0 and c_pre is not None:
+                    ext_price = p_pre
+                    ext_chg = c_pre
 
         item = {
             **pos,

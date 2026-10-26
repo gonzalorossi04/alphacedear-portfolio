@@ -442,9 +442,9 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
       return xTicks.filter((_, idx) => idx % step === 0);
     }
 
-    // Desktop YTD o series medianas: si hay muchos meses, paso de 2 meses
-    if (!isMobile && xTicks.length > 8) {
-      return xTicks.filter((_, idx) => idx % 2 === 0);
+    // Desktop YTD (sin años intermedios): mostrar todos los meses para sincronizarse con las columnas mensuales del gráfico derecho
+    if (!isMobile && !isMultiYearAll) {
+      return xTicks;
     }
 
     return xTicks;
@@ -469,10 +469,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return groups;
   }, [effectiveXTicks]);
 
-  // Dominio del Eje Y derecho: 0% obligatorio y saltos enteros simétricos (5 o 6 marcas totales)
+  // Dominio del Eje Y derecho: escala asimétrica (piso ceñido al mínimo real y distribución positiva limpia desde 0%)
   const yAxisConfig = useMemo(() => {
     if (!performanceData?.series || performanceData.series.length === 0) {
-      return { domain: [-8, 8] as [number, number], ticks: [-8, -4, 0, 4, 8] };
+      return { domain: [-5, 5] as [number, number], ticks: [-5, 0, 5] };
     }
 
     let minVal = 0;
@@ -494,51 +494,72 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     }
 
     if (!isFinite(minVal) || !isFinite(maxVal)) {
-      return { domain: [-8, 8] as [number, number], ticks: [-8, -4, 0, 4, 8] };
+      return { domain: [-5, 5] as [number, number], ticks: [-5, 0, 5] };
     }
 
-    const needDown = minVal < 0 ? Math.abs(minVal) * 1.05 : 0;
-    const needUp = maxVal > 0 ? maxVal * 1.05 : 0;
-    const maxBound = Math.max(4, Math.ceil(Math.max(needDown, needUp)));
+    // 1. Cuadrante positivo: distribución regular desde 0% hacia maxVal
+    const candidateSteps = [1, 2, 3, 4, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200];
+    let posStep = 10;
+    let topVal = 0;
+    const posTicks: number[] = [];
 
-    let chosenStep = 1;
-    let kDown = 2;
-    let kUp = 2;
-
-    for (let s = 1; s <= maxBound; s++) {
-      const kd = Math.max(1, Math.ceil(needDown / s));
-      const ku = Math.max(1, Math.ceil(needUp / s));
-      if (kd + ku + 1 <= 6) {
-        chosenStep = s;
-        kDown = kd;
-        kUp = ku;
-        while (kDown + kUp + 1 < 5) {
-          if (kUp <= kDown) kUp++;
-          else kDown++;
+    if (maxVal <= 0) {
+      topVal = 0;
+    } else {
+      const targetMax = maxVal * 1.04;
+      for (const step of candidateSteps) {
+        const count = Math.ceil(targetMax / step);
+        if (count >= 2 && count <= 5) {
+          posStep = step;
+          break;
         }
-        break;
+      }
+      topVal = Math.ceil(targetMax / posStep) * posStep;
+      for (let v = posStep; v <= topVal; v += posStep) {
+        posTicks.push(v);
       }
     }
 
-    const ticks: number[] = [];
-    for (let k = -kDown; k <= kUp; k++) {
-      ticks.push(k * chosenStep);
+    // 2. Cuadrante negativo asimétrico: piso estrictamente ceñido al mínimo real
+    let bottomVal = 0;
+    const negTicks: number[] = [];
+
+    if (minVal < 0) {
+      const absMin = Math.abs(minVal);
+      if (absMin <= 6) {
+        // e.g. -4.2% -> -5% o -6%
+        bottomVal = -Math.max(1, Math.ceil(absMin * 1.15));
+        negTicks.push(bottomVal);
+      } else if (absMin <= 15) {
+        const stepNeg = 5;
+        bottomVal = -Math.ceil((absMin * 1.05) / stepNeg) * stepNeg;
+        if (bottomVal < -5) negTicks.push(bottomVal, -5);
+        else negTicks.push(bottomVal);
+      } else {
+        const stepNeg = posStep <= 10 ? posStep : (posStep % 2 === 0 ? posStep / 2 : posStep);
+        bottomVal = -Math.ceil((absMin * 1.05) / stepNeg) * stepNeg;
+        for (let v = bottomVal; v < 0; v += stepNeg) {
+          negTicks.push(v);
+        }
+      }
     }
 
+    const ticks = [...negTicks, 0, ...posTicks];
+
     return {
-      domain: [ticks[0], ticks[ticks.length - 1]] as [number, number],
+      domain: [bottomVal, topVal] as [number, number],
       ticks,
     };
   }, [performanceData?.series, compareMode]);
 
-  // Custom tick para Eje Y derecho: alineación derecha estricta sobre el signo '%'
+  // Custom tick para Eje Y derecho: sin signo '+' en positivos, alineación derecha estricta sobre el signo '%'
   const renderCustomYAxisTick = useCallback((props: any) => {
     const { x, y, payload } = props;
     const raw = Number(payload?.value ?? 0);
-    const label = raw > 0 ? `+${raw}%` : `${raw}%`;
+    const label = `${raw}%`;
     return (
       <text
-        x={x + 40}
+        x={x + 44}
         y={y}
         dy={4}
         textAnchor="end"
@@ -1115,7 +1136,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <ChartSkeleton heightClass="h-full" />
             ) : performanceData && performanceData.series && performanceData.series.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={performanceData.series} margin={{ top: 8, right: 4, left: 8, bottom: (isMultiYearAll && !isMobile) ? 12 : 2 }}>
+                <LineChart data={performanceData.series} margin={{ top: 8, right: 0, left: 0, bottom: (isMultiYearAll && !isMobile) ? 12 : 2 }}>
                   <XAxis 
                     dataKey="date" 
                     ticks={effectiveXTicks}
@@ -1125,7 +1146,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     interval={0}
                     tickLine={false}
                     axisLine={{ stroke: '#D8DEE6' }}
-                    padding={{ left: 20, right: 12 }}
+                    padding={{ left: 16, right: 16 }}
                   />
                   <YAxis 
                     stroke="#94A3B8" 
@@ -1135,7 +1156,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     domain={yAxisConfig.domain}
                     ticks={yAxisConfig.ticks}
                     orientation="right"
-                    width={52}
+                    width={48}
                     mirror={false}
                   />
                   <Tooltip 
@@ -1288,7 +1309,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           </div>
 
           {/* ── GRÁFICO DE PISTAS VERTICALES CON BARRAS ESTILO eTORO ── */}
-          <div className="h-56 w-full flex items-stretch pt-1">
+          <div className="h-60 w-full flex items-stretch pt-1">
             {/* Contenedor de Columnas con Pistas Verticales */}
             <div className="flex-1 h-full flex items-stretch gap-1.5 z-10 pb-6 relative">
               {/* Línea horizontal central 0% */}
@@ -1436,19 +1457,20 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       {formatPct(dayPct, true, 2)}
                     </span>
                   </div>
-                  {/* Renglón 3: Pre-Market (Sol) / Post-Market (Luna) con idéntica tipografía */}
-                  <div className="min-h-[20px] flex items-center justify-end gap-1 text-[13px] sm:text-[14px] font-bold tabular-nums leading-5 whitespace-nowrap">
+                  {/* Renglón 3: Pre-Market (Sol) / Post-Market (Luna) con cápsula translúcida idéntica a desktop */}
+                  <div className="min-h-[20px] flex items-center justify-end text-right">
                     {pos.market_session && pos.market_session !== 'REGULAR' && pos.extended_change_pct !== null && pos.extended_change_pct !== undefined ? (
-                      <>
-                        {pos.market_session === 'PRE' ? (
-                          <Sun className="w-3.5 h-3.5 text-[#F59E0B] fill-[#F59E0B]/20 shrink-0" />
-                        ) : (
-                          <Moon className="w-3.5 h-3.5 text-[#3B82F6] fill-[#3B82F6]/20 shrink-0" />
-                        )}
-                        <span className={pos.extended_change_pct >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'}>
-                          {formatPct(pos.extended_change_pct, true, 2)}
+                      pos.market_session === 'PRE' ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-600 text-[11px] font-bold tabular-nums">
+                          <Sun className="w-3.5 h-3.5 text-amber-500 fill-amber-500/20 shrink-0" />
+                          <span>{formatPct(pos.extended_change_pct, true, 2)}</span>
                         </span>
-                      </>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-600 text-[11px] font-bold tabular-nums">
+                          <Moon className="w-3.5 h-3.5 text-blue-500 fill-blue-500/20 shrink-0" />
+                          <span>{formatPct(pos.extended_change_pct, true, 2)}</span>
+                        </span>
+                      )
                     ) : (
                       <span className="inline-block h-5" />
                     )}
@@ -1752,14 +1774,14 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             <form onSubmit={handleSaveTransaction} className="space-y-4 text-xs font-bold">
               {/* Buscador Predictivo restringido al universo oficial de CEDEARs (BYMA / Comafi) */}
               <div ref={tickerDropdownRef} className="relative">
-                <label className="text-[#64748B] block mb-1">CEDEAR (BYMA / Comafi)</label>
+                <label className="text-[#64748B] block mb-1">Ticket</label>
                 <div className="relative">
                   <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#94A3B8] pointer-events-none" />
                   <input
                     type="text"
                     required
                     autoComplete="off"
-                    placeholder="Buscar CEDEAR autorizado (ej. NVDA, AAPL, IREN, NBIS)..."
+                    placeholder="Buscar"
                     value={formData.symbol}
                     onFocus={() => setIsTickerDropdownOpen(true)}
                     onChange={(e) => {
@@ -1894,13 +1916,13 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="text-[#64748B] block mb-1">Precio Unitario ARS</label>
+                  <label className="text-[#64748B] block mb-1">Precio (ARS)</label>
                   <input
                     type="number"
                     step="any"
                     min="0.01"
                     required
-                    placeholder="Precio manual ARS"
+                    placeholder="-"
                     value={formData.purchase_price}
                     onChange={(e) => setFormData({ ...formData, purchase_price: e.target.value })}
                     className="w-full rounded-xl border border-[#D8DEE6] bg-white px-3 py-2 text-sm text-[#0F172A] font-bold placeholder-[#94A3B8] focus:border-[#0052FF] focus:outline-none tabular-nums"

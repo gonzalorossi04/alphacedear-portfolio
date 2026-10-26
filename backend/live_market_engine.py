@@ -247,13 +247,32 @@ def get_market_holiday_status(target_date: Optional[dt_date] = None) -> Dict[str
     }
 
 
+def is_sunday_overnight(art_dt: Optional[datetime] = None) -> bool:
+    """
+    Detecta si es domingo a la noche (a partir de las 20:00:00 hs ART / 18:00 hs ET),
+    momento en que abre la sesión overnight / extended en Wall Street y TradingView Scanner.
+    """
+    if art_dt is None:
+        art_dt = get_art_now()
+    elif art_dt.tzinfo is None:
+        art_dt = art_dt.replace(tzinfo=ART_TZ)
+    else:
+        art_dt = art_dt.astimezone(ART_TZ)
+    if art_dt.weekday() == 6:
+        sec = art_dt.hour * 3600 + art_dt.minute * 60 + art_dt.second
+        if sec >= 72000:  # 20:00:00 ART
+            return True
+    return False
+
+
 def get_market_session(art_dt: Optional[datetime] = None) -> str:
     """
     Detecta la sesión actual según la hora de Argentina (America/Argentina/Buenos_Aires):
       - 'PRE': lunes a viernes hábiles en EE.UU. de 05:00:00 a 10:29:59 hs ART.
       - 'REGULAR': lunes a viernes hábiles en EE.UU. de 10:30:00 a 16:59:59 hs ART.
       - 'POST': a partir de las 17:00:00 hs ART (After-Hours consolidado hasta la sesión siguiente),
-        madrugada previa a pre-market, fines de semana y feriados de Wall Street.
+        domingos a la noche desde las 20:00:00 ART (Overnight trading de TradingView),
+        madrugadas previas a pre-market, fines de semana y feriados de Wall Street.
     """
     if art_dt is None:
         art_dt = get_art_now()
@@ -524,7 +543,17 @@ async def fetch_tradingview_batch(
                 # Ciclo de sesiones horarias:
                 # - PRE (hasta 10:29:59 ART): mostrar Pre-market solo si existe precio operado (pre_close > 0)
                 # - REGULAR (10:30:00 a 16:59:59 ART): purgar Pre/Post market y mostrar solo cambio intradiario
-                # - POST (desde 17:00:00 ART): mostrar After-Hours consolidado si existe precio operado
+                # - POST (desde 17:00:00 ART y Domingos noche desde 20:00 ART): mostrar After-Hours / Overnight consolidado si existe precio operado
+                is_sun_night = (today_art.weekday() == 6 and get_art_now().hour >= 20)
+                if is_sun_night:
+                    # Overnight trading domingo noche: actualizar precio efectivo y variación si hay precio operado
+                    overnight_p = post_close if (post_close is not None and post_close > 0) else pre_close
+                    overnight_c = post_change if (post_close is not None and post_close > 0 and post_change is not None) else pre_change
+                    if overnight_p is not None and overnight_p > 0:
+                        eff_close = overnight_p
+                        if overnight_c is not None:
+                            eff_change_pct = overnight_c
+
                 out_pre_close: Optional[float] = None
                 out_pre_change: Optional[float] = None
                 out_post_close: Optional[float] = None
@@ -537,6 +566,11 @@ async def fetch_tradingview_batch(
                     if post_close is not None and post_close > 0 and post_change is not None:
                         out_post_close = round(post_close, 2)
                         out_post_change = round(post_change, 2)
+                    elif is_sun_night:
+                        # En domingo a la noche (overnight), si TradingView entrega la variación en pre_change:
+                        if pre_close is not None and pre_close > 0 and pre_change is not None:
+                            out_post_close = round(pre_close, 2)
+                            out_post_change = round(pre_change, 2)
 
                 quote_obj = {
                     "ticker": canonical_name,
@@ -1234,7 +1268,11 @@ async def background_market_worker(cedear_catalog: Dict[str, Any], get_tx_symbol
         # Calcular espera dinámica con disparo exacto a las 10:30:00.0 hs ART
         art_after = get_art_now()
         session_after = get_market_session(art_after)
+        is_sun_night_after = (art_after.weekday() == 6 and (art_after.hour * 3600 + art_after.minute * 60 + art_after.second) >= 72000)
         if session_after == "REGULAR":
+            sleep_secs = 15.0
+        elif is_sun_night_after:
+            # Domingos desde las 20:00 hs ART: reactivar worker en vivo contra TradingView Scanner API cada 15 segundos
             sleep_secs = 15.0
         elif session_after == "PRE":
             open_target = art_after.replace(hour=10, minute=30, second=0, microsecond=50000)
