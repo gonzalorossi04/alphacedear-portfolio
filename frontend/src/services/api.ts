@@ -10,6 +10,7 @@ import {
   BotDashboardResponse,
   BotSignal,
   BotSettings,
+  AlpacaAccountInfo,
   FinanceTransaction,
   FinanceSummaryResponse,
   NewFinanceTransaction
@@ -216,6 +217,12 @@ export async function triggerBotScan(): Promise<{ status: string; active_signals
   return res.json();
 }
 
+export async function fetchAlpacaAccount(): Promise<AlpacaAccountInfo> {
+  const res = await fetch(`${API_BASE}/trading/alpaca/account`);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
 export async function executeBotTrade(payload: {
   ticker: string;
   direction: 'LONG' | 'SHORT';
@@ -224,7 +231,10 @@ export async function executeBotTrade(payload: {
   entry_price: number;
   stop_loss: number;
   take_profit: number;
-  capital_usd: number;
+  capital_usd?: number;
+  quantity?: number;
+  risk_r?: number;
+  risk_usd?: number;
 }): Promise<any> {
   const res = await fetch(`${API_BASE}/bot/execute`, {
     method: 'POST',

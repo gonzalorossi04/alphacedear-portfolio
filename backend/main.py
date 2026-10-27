@@ -108,6 +108,7 @@ from trading_bot_engine import (
     send_test_telegram_alert,
     is_bot_enabled,
     run_bot_worker_loop,
+    get_alpaca_account_info,
 )
 from database import (
     get_bot_settings,
@@ -1610,12 +1611,24 @@ async def trigger_bot_scan_endpoint():
         raise HTTPException(500, f"Error escaneando mercado: {e}")
 
 
+@app.get("/api/trading/alpaca/account")
+def get_alpaca_account_endpoint():
+    """Retorna estado y balances de la cuenta Alpaca Markets (equity, cash, buying power, FINRA Reg T)."""
+    try:
+        data = get_alpaca_account_info()
+        return sanitize_for_json(data)
+    except Exception as e:
+        raise HTTPException(500, f"Error obteniendo cuenta Alpaca: {e}")
+
+
 @app.post("/api/bot/execute")
 async def execute_bot_trade_endpoint(payload: Dict[str, Any] = Body(...)):
     """Abre y ejecuta una operación LONG / SHORT bajo monitoreo autónomo del bot."""
     try:
         res = execute_trade_action(payload)
         return sanitize_for_json(res)
+    except ValueError as ve:
+        raise HTTPException(400, str(ve))
     except Exception as e:
         raise HTTPException(500, f"Error ejecutando trade del bot: {e}")
 

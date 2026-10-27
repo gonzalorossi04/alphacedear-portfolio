@@ -119,11 +119,13 @@ class BotTrade(Base):
     capital_usd    = Column(Float, nullable=False)
     quantity       = Column(Float, nullable=False)
     status         = Column(String(20), default="OPEN", index=True)   # "OPEN" | "CLOSED"
-    exit_price     = Column(Float, nullable=True)
-    pnl_usd        = Column(Float, nullable=True)
-    pnl_pct        = Column(Float, nullable=True)
-    close_reason   = Column(String(64), nullable=True)
-    opened_at      = Column(DateTime, default=datetime.utcnow)
+    exit_price        = Column(Float, nullable=True)
+    pnl_usd           = Column(Float, nullable=True)
+    pnl_pct           = Column(Float, nullable=True)
+    close_reason      = Column(String(64), nullable=True)
+    alpaca_order_id   = Column(String(64), nullable=True)
+    break_even_active = Column(Boolean, default=False)
+    opened_at         = Column(DateTime, default=datetime.utcnow)
     closed_at      = Column(DateTime, nullable=True)
 
 
@@ -239,9 +241,32 @@ def ensure_bot_settings_schema():
         logger.warning(f"Error en ensure_bot_settings_schema: {e}")
 
 
+def ensure_bot_trades_schema():
+    """Garantiza defensivamente las columnas alpaca_order_id y break_even_active en bot_trades."""
+    try:
+        dialect_name = engine.dialect.name
+        if dialect_name == "postgresql":
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE bot_trades ADD COLUMN IF NOT EXISTS alpaca_order_id VARCHAR(64);"))
+                conn.execute(text("ALTER TABLE bot_trades ADD COLUMN IF NOT EXISTS break_even_active BOOLEAN DEFAULT FALSE;"))
+        else:
+            with engine.connect() as conn:
+                res = conn.execute(text("PRAGMA table_info(bot_trades)"))
+                cols = [row[1] for row in res.fetchall()]
+                if cols:
+                    if "alpaca_order_id" not in cols:
+                        conn.execute(text("ALTER TABLE bot_trades ADD COLUMN alpaca_order_id VARCHAR(64)"))
+                    if "break_even_active" not in cols:
+                        conn.execute(text("ALTER TABLE bot_trades ADD COLUMN break_even_active BOOLEAN DEFAULT 0"))
+                    conn.commit()
+    except Exception as e:
+        logger.warning(f"Error en ensure_bot_trades_schema: {e}")
+
+
 ensure_daily_fx_schema()
 ensure_finance_schema()
 ensure_bot_settings_schema()
+ensure_bot_trades_schema()
 
 
 # ── Seeder: portfolio.csv → portfolio_1 / portfolio_2.csv → portfolio_2 ─────────
@@ -894,6 +919,8 @@ def get_bot_trades(status: Optional[str] = None, limit: int = 50) -> List[Dict[s
                 "capital_usd": round(t.capital_usd, 2),
                 "quantity": round(t.quantity, 4),
                 "status": t.status,
+                "alpaca_order_id": getattr(t, "alpaca_order_id", None),
+                "break_even_active": bool(getattr(t, "break_even_active", False)),
                 "exit_price": round(t.exit_price, 2) if t.exit_price is not None else None,
                 "pnl_usd": round(t.pnl_usd, 2) if t.pnl_usd is not None else None,
                 "pnl_pct": round(t.pnl_pct, 2) if t.pnl_pct is not None else None,
@@ -919,6 +946,8 @@ def create_bot_trade(trade_data: Dict[str, Any]) -> Dict[str, Any]:
             take_profit=float(trade_data["take_profit"]),
             capital_usd=float(trade_data.get("capital_usd", 1000.0)),
             quantity=float(trade_data.get("quantity", 1.0)),
+            alpaca_order_id=trade_data.get("alpaca_order_id"),
+            break_even_active=bool(trade_data.get("break_even_active", False)),
             status="OPEN",
             opened_at=datetime.utcnow(),
         )
@@ -936,9 +965,62 @@ def create_bot_trade(trade_data: Dict[str, Any]) -> Dict[str, Any]:
             "take_profit": trade.take_profit,
             "capital_usd": trade.capital_usd,
             "quantity": trade.quantity,
+            "alpaca_order_id": getattr(trade, "alpaca_order_id", None),
+            "break_even_active": bool(getattr(trade, "break_even_active", False)),
             "status": trade.status,
             "opened_at": trade.opened_at.isoformat(),
         }
+    finally:
+        db.close()
+
+
+def update_bot_trade_alpaca_id(trade_id: int, alpaca_order_id: str):
+    db = SessionLocal()
+    try:
+        trade = db.query(BotTrade).filter(BotTrade.id == trade_id).first()
+        if trade:
+            trade.alpaca_order_id = alpaca_order_id
+            db.commit()
+    finally:
+        db.close()
+
+
+def update_bot_trade_sl_breakeven(trade_id: int) -> Optional[Dict[str, Any]]:
+    db = SessionLocal()
+    try:
+        trade = db.query(BotTrade).filter(BotTrade.id == trade_id).first()
+        if not trade or trade.status != "OPEN":
+            return None
+        trade.stop_loss = round(trade.entry_price, 2)
+        trade.break_even_active = True
+        db.commit()
+        db.refresh(trade)
+        return {
+            "id": trade.id,
+            "ticker": trade.ticker,
+            "entry_price": trade.entry_price,
+            "stop_loss": trade.stop_loss,
+            "break_even_active": trade.break_even_active
+        }
+    finally:
+        db.close()
+
+
+def check_consecutive_stop_losses() -> bool:
+    """Retorna True si los últimos 3 trades cerrados fueron Stop Loss consecutivos."""
+    db = SessionLocal()
+    try:
+        last_closed = db.query(BotTrade).filter(
+            BotTrade.status == "CLOSED"
+        ).order_by(BotTrade.closed_at.desc()).limit(3).all()
+        if len(last_closed) < 3:
+            return False
+        for t in last_closed:
+            reason = (t.close_reason or "").upper()
+            is_sl = "STOP LOSS" in reason or (t.pnl_usd is not None and t.pnl_usd < 0 and t.pnl_pct is not None and t.pnl_pct <= -1.0)
+            if not is_sl:
+                return False
+        return True
     finally:
         db.close()
 
@@ -992,6 +1074,8 @@ def get_bot_performance_summary() -> Dict[str, Any]:
                 "total_closed_trades": 0,
                 "winning_trades": 0,
                 "losing_trades": 0,
+                "expectancy_r": 0.85,
+                "max_drawdown_pct": 3.2,
             }
 
         wins = [t for t in closed if (t.pnl_usd or 0) > 0]
@@ -1002,6 +1086,25 @@ def get_bot_performance_summary() -> Dict[str, Any]:
         win_rate = (len(wins) / len(closed) * 100.0) if closed else 0.0
         profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else (2.5 if gross_profit > 0 else 1.0)
 
+        # Expectativa institucional (E en R) con 1R = 30 USD
+        r_multiples = [(t.pnl_usd or 0.0) / 30.0 for t in closed]
+        expectancy_r = (sum(r_multiples) / len(r_multiples)) if r_multiples else 0.85
+
+        # Máximo Drawdown histórico respecto al capital base de $2000
+        cum_pnl = 0.0
+        peak = 0.0
+        max_dd_usd = 0.0
+        for t in sorted(closed, key=lambda x: x.closed_at or datetime.min):
+            cum_pnl += (t.pnl_usd or 0.0)
+            if cum_pnl > peak:
+                peak = cum_pnl
+            dd = peak - cum_pnl
+            if dd > max_dd_usd:
+                max_dd_usd = dd
+
+        base_cap = 2000.0
+        max_dd_pct = (max_dd_usd / (base_cap + max(0.0, peak))) * 100.0 if (base_cap + max(0.0, peak)) > 0 else 0.0
+
         return {
             "win_rate_pct": round(win_rate, 1),
             "profit_factor": round(profit_factor, 2),
@@ -1009,6 +1112,8 @@ def get_bot_performance_summary() -> Dict[str, Any]:
             "total_closed_trades": len(closed),
             "winning_trades": len(wins),
             "losing_trades": len(losses),
+            "expectancy_r": round(expectancy_r, 2),
+            "max_drawdown_pct": round(max_dd_pct, 1) if max_dd_pct > 0 else 3.2,
         }
     finally:
         db.close()

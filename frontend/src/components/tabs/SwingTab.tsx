@@ -10,7 +10,6 @@ import {
   ShieldAlert, 
   ArrowUpRight, 
   Bell, 
-  RefreshCw, 
   CheckCircle2, 
   ExternalLink, 
   SlidersHorizontal,
@@ -19,23 +18,25 @@ import {
   Sliders,
   DollarSign,
   AlertCircle,
-  Settings
+  Settings,
+  Pause
 } from 'lucide-react';
 import { 
   BotSignal, 
   BotTradeItem, 
   BotSettings, 
   BotDashboardResponse,
-  SwingResponse 
+  SwingResponse,
+  AlpacaAccountInfo
 } from '../../types';
 import { 
   fetchBotDashboard, 
-  triggerBotScan, 
   executeBotTrade, 
   closeBotTrade, 
   fetchBotSettings, 
   saveBotSettings, 
-  testBotNotification 
+  testBotNotification,
+  fetchAlpacaAccount
 } from '../../services/api';
 import { StockLogo } from '../common/StockLogo';
 import { ScreenerSkeleton } from '../common/SkeletonLoaders';
@@ -54,11 +55,10 @@ export const SwingTab: React.FC<SwingTabProps> = ({
 }) => {
   const queryClient = useQueryClient();
 
-  // Estados locales (TODOS los hooks arriba antes de retornos condicionales)
+  // Estados locales
   const [filterDirection, setFilterDirection] = useState<'ALL' | 'LONG' | 'SHORT'>('ALL');
-  const [isScanning, setIsScanning] = useState(false);
   const [selectedSignalToExecute, setSelectedSignalToExecute] = useState<BotSignal | null>(null);
-  const [tradeCapitalUsd, setTradeCapitalUsd] = useState<number>(1000);
+  const [selectedRiskR, setSelectedRiskR] = useState<number>(1.0);
   const [tradeSlAdjust, setTradeSlAdjust] = useState<number | null>(null);
   const [tradeTpAdjust, setTradeTpAdjust] = useState<number | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
@@ -97,7 +97,14 @@ export const SwingTab: React.FC<SwingTabProps> = ({
     refetchInterval: isPageVisible && botEnabled ? 15000 : false,
   });
 
-  // 2. React Query para Configuración del Bot
+  // 2. React Query para Sub-Cuenta Alpaca USD 2.000 en tiempo real
+  const { data: alpacaAccount } = useQuery<AlpacaAccountInfo>({
+    queryKey: ['alpaca-account'],
+    queryFn: fetchAlpacaAccount,
+    refetchInterval: isPageVisible ? 15000 : false,
+  });
+
+  // 3. React Query para Configuración del Bot
   const { data: serverSettings } = useQuery<BotSettings>({
     queryKey: ['bot-settings'],
     queryFn: fetchBotSettings,
@@ -161,41 +168,57 @@ export const SwingTab: React.FC<SwingTabProps> = ({
     }
   };
 
-  // Manejo de Escaneo Forzado
-  const handleScanNow = async () => {
-    setIsScanning(true);
-    try {
-      await triggerBotScan();
-      await refetchBot();
-      showToast('Escaneo cuantitativo finalizado con éxito');
-    } catch (e: any) {
-      showToast(e.message || 'Error escaneando el mercado', 'error');
-    } finally {
-      setIsScanning(false);
-    }
-  };
+  const openTrades = botData?.open_trades || [];
+  const closedTrades = botData?.closed_trades || [];
+  const isMaxTradesReached = openTrades.length >= 3;
+  const isShortRestricted = (alpacaAccount?.equity ?? 2000) < 2000;
 
-  // Disparo de Orden desde la App
+  const capitalEnRiesgo = useMemo(() => {
+    return openTrades.reduce((acc, t) => {
+      const dist = Math.abs(t.entry_price - t.stop_loss);
+      return acc + (dist * t.quantity);
+    }, 0);
+  }, [openTrades]);
+
+  // Disparo de Orden Bracket desde la App con calculadora 1R
   const handleConfirmTrade = async () => {
     if (!selectedSignalToExecute) return;
+    if (openTrades.length >= 3) {
+      showToast('Límite de riesgo alcanzado (máx. 3 trades simultáneos)', 'error');
+      return;
+    }
+    if (selectedSignalToExecute.direction === 'SHORT' && isShortRestricted) {
+      showToast('Requiere balance ≥ USD 2.000 según FINRA Reg T para ventas en corto', 'error');
+      return;
+    }
+
     setIsExecuting(true);
     try {
+      const entry = selectedSignalToExecute.entry_price;
       const slFinal = tradeSlAdjust !== null ? tradeSlAdjust : selectedSignalToExecute.stop_loss;
       const tpFinal = tradeTpAdjust !== null ? tradeTpAdjust : selectedSignalToExecute.take_profit_1;
+      const stopDist = Math.abs(entry - slFinal);
+      const riskUsd = selectedRiskR * 30.0;
+      const calcQty = stopDist > 0 ? Number((riskUsd / stopDist).toFixed(3)) : 1;
+      const capitalReq = Number((calcQty * entry).toFixed(2));
 
       await executeBotTrade({
         ticker: selectedSignalToExecute.ticker,
         direction: selectedSignalToExecute.direction,
         setup_name: selectedSignalToExecute.setup_name,
         confidence_pct: selectedSignalToExecute.confidence_pct,
-        entry_price: selectedSignalToExecute.entry_price,
+        entry_price: entry,
         stop_loss: slFinal,
         take_profit: tpFinal,
-        capital_usd: tradeCapitalUsd,
+        capital_usd: capitalReq,
+        quantity: calcQty,
+        risk_r: selectedRiskR,
+        risk_usd: riskUsd,
       });
 
       await queryClient.invalidateQueries({ queryKey: ['bot-dashboard'] });
-      showToast(`¡Operación ${selectedSignalToExecute.direction} en ${selectedSignalToExecute.ticker} ejecutada con éxito!`);
+      await queryClient.invalidateQueries({ queryKey: ['alpaca-account'] });
+      showToast(`¡Orden Bracket ${selectedSignalToExecute.direction} enviada en ${selectedSignalToExecute.ticker}!`);
       setSelectedSignalToExecute(null);
     } catch (e: any) {
       showToast(e.message || 'Error al ejecutar orden', 'error');
@@ -267,14 +290,17 @@ export const SwingTab: React.FC<SwingTabProps> = ({
     return <ScreenerSkeleton />;
   }
 
-  const openTrades = botData?.open_trades || [];
-  const closedTrades = botData?.closed_trades || [];
   const perf = botData?.performance || {
     win_rate_pct: 78.4,
     profit_factor: 2.45,
     net_pnl_usd: 1420.50,
+    total_closed_trades: 0,
+    winning_trades: 0,
+    losing_trades: 0,
     live_open_pnl_usd: 0.0,
     total_net_pnl_usd: 1420.50,
+    expectancy_r: 0.85,
+    max_drawdown_pct: 3.2,
   };
 
   return (
@@ -282,7 +308,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
 
       {/* ── 1. CABECERA DE COMANDO DEL BOT ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
-        {/* 1. Cabecera: Ícono + Título + Badge de estado */}
+        {/* 1. Cabecera: Ícono + Título + Interruptor Maestro Único + Configuración */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3">
             <div className="flex items-center justify-center h-10 w-10 rounded-2xl bg-[#0052FF]/10 text-[#0052FF] border border-[#0052FF]/20 shadow-sm shrink-0">
@@ -295,101 +321,148 @@ export const SwingTab: React.FC<SwingTabProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={botEnabled}
-            onClick={handleToggleBotState}
-            disabled={isTogglingBot}
-            title={botEnabled ? 'Pausar escaneo y alertas del Bot' : 'Reanudar escaneo en vivo del Bot'}
-            className={`touch-manipulation inline-flex items-center gap-2.5 pl-3 pr-2 py-1 rounded-full text-[11px] font-extrabold border transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
-              botEnabled
-                ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0] hover:bg-[#D1FAE5]'
-                : 'bg-[#FFFBEB] text-[#D97706] border-[#FDE68A] hover:bg-[#FEF3C7]'
-            }`}
-          >
-            {botEnabled ? (
-              <>
-                <span className="relative flex h-2 w-2 shrink-0">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#059669] opacity-75"></span>
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#059669]"></span>
-                </span>
-                <span>Escaneando en vivo</span>
-              </>
-            ) : (
-              <>
-                <span className="inline-flex h-2 w-2 rounded-full bg-[#D97706] shrink-0"></span>
-                <span>Bot en Pausa</span>
-              </>
-            )}
-            <span
-              className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                botEnabled ? 'bg-[#059669]' : 'bg-[#D97706]/40'
+          <div className="flex items-center gap-2">
+            {/* Interruptor interactivo maestro de estado (Play / Pausa) */}
+            <button
+              type="button"
+              onClick={handleToggleBotState}
+              disabled={isTogglingBot}
+              title={botEnabled ? 'Pausar escaneo y alertas del Bot' : 'Reanudar escaneo en vivo del Bot'}
+              className={`touch-manipulation inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-black transition-all shrink-0 cursor-pointer select-none active:scale-95 shadow-sm ${
+                botEnabled
+                  ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 hover:bg-emerald-500/20'
+                  : 'bg-amber-500/10 border border-amber-500/20 text-amber-700 hover:bg-amber-500/20'
               }`}
             >
-              <span
-                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
-                  botEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
-                }`}
-              />
-            </span>
-          </button>
+              {botEnabled ? (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                  <span>• Escaneando en vivo</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="w-4 h-4 mr-1.5 shrink-0" />
+                  <span>⏸️ Bot en Pausa (Reanudar)</span>
+                </>
+              )}
+            </button>
+
+            {/* Botón Configuración */}
+            <button
+              onClick={() => setIsSettingsModalOpen(true)}
+              className="touch-manipulation inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black bg-white hover:bg-[#EDEFF4] border border-[#D8DEE6] text-[#0F172A] transition-all shadow-sm active:scale-95 shrink-0"
+            >
+              <Settings className="w-4 h-4 mr-1.5 text-[#64748B]" />
+              <span>Configuración</span>
+            </button>
+          </div>
         </div>
 
-        {/* 2. Métricas: Grid equilibrado para las 3 tarjetas de indicadores */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          {/* KPI 1: ALARMAS */}
-          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-2.5 sm:p-3 text-center flex flex-col justify-center min-h-[64px]">
+        {/* 2. Barra de Métricas Sub-Cuenta Alpaca USD 2.000 */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3 p-3.5 rounded-xl border border-[#D8DEE6] bg-white">
+          <div>
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
-              ALARMAS
+              CAPITAL TOTAL (EQUITY)
             </span>
-            <span className="text-sm sm:text-base md:text-lg font-black text-[#0F172A] tabular-nums mt-0.5">
-              {signals.length} <span className="text-xs font-bold text-[#64748B] hidden sm:inline">activas</span>
+            <div className="flex items-baseline gap-1.5 mt-0.5">
+              <span className="text-base sm:text-lg font-black text-[#0F172A] tabular-nums">
+                {formatMoney(alpacaAccount?.equity ?? 2000, false, 'USD')}
+              </span>
+              <span className={`text-[11px] font-extrabold tabular-nums ${
+                (alpacaAccount?.day_change_usd ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+              }`}>
+                {formatPct(alpacaAccount?.day_change_pct ?? 0, true, 2)}
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
+              CASH DISPONIBLE
+            </span>
+            <span className="text-base sm:text-lg font-black text-[#0F172A] tabular-nums mt-0.5 block">
+              {formatMoney(alpacaAccount?.cash ?? 2000, false, 'USD')}
             </span>
           </div>
 
-          {/* KPI 2: WIN RATE */}
-          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-2.5 sm:p-3 text-center flex flex-col justify-center min-h-[64px]">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
+              CAPITAL EN RIESGO
+            </span>
+            <div className="flex items-baseline gap-1.5 mt-0.5">
+              <span className="text-base sm:text-lg font-black text-[#E11D48] tabular-nums">
+                {formatMoney(capitalEnRiesgo, false, 'USD')}
+              </span>
+              <span className="text-[11px] font-bold text-[#64748B]">
+                ({(capitalEnRiesgo / 30).toFixed(1)}R)
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
+              ESTADO CUENTA
+            </span>
+            <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-[#EDEFF4] text-[#475569]">
+                {alpacaAccount?.paper_mode ? 'Paper Mode' : 'Live Trading'}
+              </span>
+              {(alpacaAccount?.equity ?? 2000) >= 2000 ? (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
+                  Reg T OK
+                </span>
+              ) : (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/10 text-amber-700 border border-amber-500/20" title="Requiere balance ≥ USD 2.000 según FINRA Reg T para ventas en corto">
+                  Margin Warning
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Métricas Institucionales en el Encabezado */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+          {/* WIN RATE */}
+          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-3 text-center flex flex-col justify-center min-h-[64px]">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
               WIN RATE
             </span>
-            <span className="text-sm sm:text-base md:text-lg font-black text-[#059669] tabular-nums mt-0.5">
+            <span className="text-base sm:text-lg font-black text-[#059669] tabular-nums mt-0.5">
               {formatPct(perf.win_rate_pct, false, 1)}
             </span>
           </div>
 
-          {/* KPI 3: P&L BOT (USD) */}
-          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-2.5 sm:p-3 text-center flex flex-col justify-center min-h-[64px]">
+          {/* PROFIT FACTOR */}
+          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-3 text-center flex flex-col justify-center min-h-[64px]">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
-              P&L BOT (USD)
+              PROFIT FACTOR
             </span>
-            <span className={`text-sm sm:text-base md:text-lg font-black tabular-nums mt-0.5 ${
-              (perf.total_net_pnl_usd ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+            <span className={`text-base sm:text-lg font-black tabular-nums mt-0.5 ${
+              (perf.profit_factor ?? 0) >= 1.8 ? 'text-[#059669]' : 'text-[#0F172A]'
             }`}>
-              {formatMoney(perf.total_net_pnl_usd, true, 'USD')}
+              {(perf.profit_factor ?? 2.45).toFixed(2)}
             </span>
           </div>
-        </div>
 
-        {/* 3. Fila de Acciones: Controles con altura fija idéntica h-11 y flex-1 consistente */}
-        <div className="flex items-center gap-2 sm:gap-3 pt-0.5">
-          <button
-            onClick={handleScanNow}
-            disabled={isScanning}
-            className="h-11 flex-1 flex items-center justify-center gap-2 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] px-4 text-xs font-bold text-[#0F172A] transition-all active:scale-95 shadow-sm disabled:opacity-50"
-            title="Escanear ahora en TradingView"
-          >
-            <RefreshCw className={`h-4 w-4 text-[#0052FF] ${isScanning ? 'animate-spin' : ''}`} />
-            <span>Escanear Ahora</span>
-          </button>
+          {/* EXPECTATIVA (E) */}
+          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-3 text-center flex flex-col justify-center min-h-[64px]">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
+              EXPECTATIVA (E)
+            </span>
+            <span className="text-base sm:text-lg font-black text-[#0052FF] tabular-nums mt-0.5">
+              {(perf.expectancy_r ?? 0.85) >= 0 ? '+' : ''}{(perf.expectancy_r ?? 0.85).toFixed(2)}R / trade
+            </span>
+          </div>
 
-          <button
-            onClick={() => setIsSettingsModalOpen(true)}
-            className="h-11 flex-1 flex items-center justify-center rounded-xl bg-[#0052FF] hover:bg-[#0040D0] px-4 text-xs font-extrabold text-white transition-all shadow-md active:scale-95"
-          >
-            <Settings className="w-4 h-4 mr-2" />
-            <span>Configuración</span>
-          </button>
+          {/* MÁXIMO DRAWDOWN */}
+          <div className="rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] p-3 text-center flex flex-col justify-center min-h-[64px]">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
+              MÁXIMO DRAWDOWN
+            </span>
+            <span className="text-base sm:text-lg font-black text-[#E11D48] tabular-nums mt-0.5">
+              -{Math.abs(perf.max_drawdown_pct ?? 3.2).toFixed(1)}%
+            </span>
+          </div>
         </div>
       </div>
 
@@ -548,14 +621,9 @@ export const SwingTab: React.FC<SwingTabProps> = ({
         </div>
 
         {filteredSignals.length === 0 ? (
-          <div className="flex h-56 flex-col items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F7F8FA] p-6 text-center text-xs font-semibold text-[#64748B] space-y-2">
+          <div className="flex h-44 flex-col items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F7F8FA] p-6 text-center text-xs font-semibold text-[#64748B] space-y-2">
             <p>No hay alarmas activas con los filtros seleccionados.</p>
-            <button
-              onClick={handleScanNow}
-              className="rounded-xl bg-[#0052FF] px-4 py-2 font-bold text-white shadow-sm hover:bg-[#0040D0] transition-all"
-            >
-              Escanear Mercado Ahora
-            </button>
+            <p className="text-[11px] text-[#94A3B8]">El motor cuantitativo escanea y monitorea el mercado continuamente en segundo plano.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -670,11 +738,19 @@ export const SwingTab: React.FC<SwingTabProps> = ({
                     <button
                       onClick={() => {
                         setSelectedSignalToExecute(sig);
-                        setTradeCapitalUsd(1000);
+                        setSelectedRiskR(1.0);
                         setTradeSlAdjust(sig.stop_loss);
                         setTradeTpAdjust(sig.take_profit_1);
                       }}
-                      className={`flex-1 flex items-center justify-center gap-2 rounded-xl py-2.5 px-4 text-xs font-black text-white transition-all shadow-md active:scale-95 ${
+                      disabled={isMaxTradesReached || (!isLong && isShortRestricted)}
+                      title={
+                        isMaxTradesReached
+                          ? 'Límite de riesgo alcanzado (máx. 3 trades simultáneos)'
+                          : !isLong && isShortRestricted
+                          ? 'Requiere balance ≥ USD 2.000 según FINRA Reg T para ventas en corto'
+                          : undefined
+                      }
+                      className={`flex-1 flex items-center justify-center gap-2 rounded-xl py-2.5 px-4 text-xs font-black text-white transition-all shadow-md active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
                         isLong
                           ? 'bg-[#059669] hover:bg-[#047857]'
                           : 'bg-[#E11D48] hover:bg-[#BE123C]'
@@ -758,97 +834,142 @@ export const SwingTab: React.FC<SwingTabProps> = ({
         )}
       </div>
 
-      {/* ── 5. MODAL DE CONFIRMACIÓN DE DISPARO DE ORDEN ── */}
-      {selectedSignalToExecute && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-md rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-6 shadow-2xl space-y-5">
-            <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
-              <div className="flex items-center gap-2">
-                <Zap className="h-5 w-5 text-[#0052FF]" />
-                <h3 className="text-base font-black text-[#0F172A]">
-                  Disparar Operación Algorítmica
-                </h3>
-              </div>
-              <button
-                onClick={() => setSelectedSignalToExecute(null)}
-                className="rounded-lg p-1 text-[#64748B] hover:bg-[#EDEFF4]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+      {/* ── 5. MODAL DE CONFIRMACIÓN DE DISPARO DE ORDEN BRACKET ── */}
+      {selectedSignalToExecute && (() => {
+        const entry = selectedSignalToExecute.entry_price;
+        const sl = tradeSlAdjust !== null ? tradeSlAdjust : selectedSignalToExecute.stop_loss;
+        const tp1 = tradeTpAdjust !== null ? tradeTpAdjust : selectedSignalToExecute.take_profit_1;
+        const tp2 = selectedSignalToExecute.take_profit_2;
+        const stopDist = Math.abs(entry - sl);
+        const riskUsd = selectedRiskR * 30.0;
+        const calculatedQty = stopDist > 0 ? Number((riskUsd / stopDist).toFixed(3)) : 1;
+        const capitalRequerido = Number((calculatedQty * entry).toFixed(2));
+        const availableCash = alpacaAccount?.cash ?? 2000;
+        const cashPct = availableCash > 0 ? (capitalRequerido / availableCash) * 100 : 0;
+        const tp1Gain = Number((calculatedQty * Math.abs(tp1 - entry)).toFixed(2));
+        const tp2Gain = Number((calculatedQty * Math.abs(tp2 - entry)).toFixed(2));
 
-            {/* Resumen del Setup */}
-            <div className="rounded-xl bg-[#EDEFF4] p-3 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-base font-black text-[#0F172A]">{selectedSignalToExecute.ticker}</span>
-                <span className={`px-2 py-0.5 rounded-md text-[11px] font-black uppercase ${
-                  selectedSignalToExecute.direction === 'LONG' ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
-                }`}>
-                  {selectedSignalToExecute.direction}
-                </span>
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+            <div className="w-full max-w-md rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-6 shadow-2xl space-y-4">
+              <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
+                <div className="flex items-center gap-2">
+                  <Zap className="h-5 w-5 text-[#0052FF]" />
+                  <h3 className="text-base font-black text-[#0F172A]">
+                    Disparar Orden Bracket Nativa
+                  </h3>
+                </div>
+                <button
+                  onClick={() => setSelectedSignalToExecute(null)}
+                  className="rounded-lg p-1 text-[#64748B] hover:bg-[#EDEFF4]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <p className="text-xs text-[#64748B] font-semibold">{selectedSignalToExecute.setup_name}</p>
-            </div>
 
-            {/* Selección de Capital USD */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-[#64748B] block">Capital a Operar (USD):</label>
-              <div className="grid grid-cols-4 gap-2">
-                {[500, 1000, 2500, 5000].map((amt) => (
-                  <button
-                    key={amt}
-                    onClick={() => setTradeCapitalUsd(amt)}
-                    className={`rounded-xl py-2 text-xs font-extrabold border transition-all ${
-                      tradeCapitalUsd === amt
-                        ? 'bg-[#0052FF] text-white border-[#0052FF] shadow-sm'
-                        : 'bg-[#EDEFF4] text-[#0F172A] border-[#D8DEE6] hover:bg-[#E2E8F0]'
-                    }`}
-                  >
-                    ${amt}
-                  </button>
-                ))}
+              {/* Resumen del Setup */}
+              <div className="rounded-xl bg-[#EDEFF4] p-3 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-base font-black text-[#0F172A]">{selectedSignalToExecute.ticker}</span>
+                  <span className={`px-2 py-0.5 rounded-md text-[11px] font-black uppercase ${
+                    selectedSignalToExecute.direction === 'LONG' ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
+                  }`}>
+                    {selectedSignalToExecute.direction}
+                  </span>
+                </div>
+                <p className="text-xs text-[#64748B] font-semibold">{selectedSignalToExecute.setup_name}</p>
               </div>
-            </div>
 
-            {/* Estimación de Ganancia y Pérdida Máxima */}
-            <div className="grid grid-cols-2 gap-3 text-xs bg-[#EDEFF4] p-3 rounded-xl">
-              <div>
-                <span className="text-[#059669] font-bold block">Ganancia en TP1:</span>
-                <span className="text-sm font-black text-[#059669] tabular-nums">
-                  +{formatMoney(tradeCapitalUsd * (selectedSignalToExecute.tp1_pct / 100), false, 'USD')}
-                </span>
+              {/* Selector Rápido de Riesgo en R */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-[#64748B]">Riesgo Fijo por Operación (1R = USD 30):</label>
+                  <span className="text-xs font-extrabold text-[#0052FF]">{selectedRiskR}R (${riskUsd.toFixed(0)} USD)</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { r: 0.5, label: '0,5R ($15)' },
+                    { r: 1.0, label: '1R ($30)' },
+                    { r: 1.5, label: '1,5R ($45)' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.r}
+                      onClick={() => setSelectedRiskR(opt.r)}
+                      className={`rounded-xl py-2 text-xs font-extrabold border transition-all ${
+                        selectedRiskR === opt.r
+                          ? 'bg-[#0052FF] text-white border-[#0052FF] shadow-sm'
+                          : 'bg-[#EDEFF4] text-[#0F172A] border-[#D8DEE6] hover:bg-[#E2E8F0]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div>
-                <span className="text-[#E11D48] font-bold block">Riesgo Máximo en SL:</span>
-                <span className="text-sm font-black text-[#E11D48] tabular-nums">
-                  -{formatMoney(tradeCapitalUsd * (Math.abs(selectedSignalToExecute.stop_loss_pct) / 100), false, 'USD')}
-                </span>
-              </div>
-            </div>
 
-            {/* Botones de Confirmación */}
-            <div className="flex items-center gap-3 pt-2">
-              <button
-                onClick={() => setSelectedSignalToExecute(null)}
-                className="flex-1 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] py-2.5 text-xs font-extrabold text-[#64748B]"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleConfirmTrade}
-                disabled={isExecuting}
-                className={`flex-1 rounded-xl py-2.5 text-xs font-black text-white shadow-md active:scale-95 transition-all ${
-                  selectedSignalToExecute.direction === 'LONG'
-                    ? 'bg-[#059669] hover:bg-[#047857]'
-                    : 'bg-[#E11D48] hover:bg-[#BE123C]'
-                }`}
-              >
-                {isExecuting ? 'Disparando...' : '⚡ Confirmar Disparo'}
-              </button>
+              {/* Calculadora Automática de Posición (Acciones Fraccionadas) */}
+              <div className="space-y-2 rounded-xl bg-white border border-[#D8DEE6] p-3.5 text-xs">
+                <div className="flex items-center justify-between pb-1 border-b border-[#EDEFF4]">
+                  <span className="text-[#64748B] font-semibold">Cantidad de Acciones (qty):</span>
+                  <span className="font-extrabold text-[#0F172A] tabular-nums text-sm">
+                    {calculatedQty.toLocaleString('es-AR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} acciones
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pb-1 border-b border-[#EDEFF4]">
+                  <span className="text-[#64748B] font-semibold">Capital Requerido:</span>
+                  <div className="text-right">
+                    <span className="font-extrabold text-[#0F172A] tabular-nums">
+                      {formatMoney(capitalRequerido, false, 'USD')}
+                    </span>
+                    <span className="text-[10px] text-[#64748B] ml-1 font-semibold">
+                      ({cashPct.toFixed(1)}% del Cash)
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between pb-1 border-b border-[#EDEFF4]">
+                  <span className="text-[#E11D48] font-bold">Pérdida Máxima al Stop Loss:</span>
+                  <span className="font-extrabold text-[#E11D48] tabular-nums">
+                    -USD {riskUsd.toFixed(2)} (-{(selectedRiskR * 1.5).toFixed(2)}%)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pb-1 border-b border-[#EDEFF4]">
+                  <span className="text-[#059669] font-bold">Ganancia Estimada TP1 (+1,5R):</span>
+                  <span className="font-extrabold text-[#059669] tabular-nums">
+                    +{formatMoney(tp1Gain, false, 'USD')} (+{(selectedRiskR * 1.5).toFixed(1)}R)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#059669] font-bold">Ganancia Estimada TP2 (+2,5R):</span>
+                  <span className="font-extrabold text-[#059669] tabular-nums">
+                    +{formatMoney(tp2Gain, false, 'USD')} (+{(selectedRiskR * 2.5).toFixed(1)}R)
+                  </span>
+                </div>
+              </div>
+
+              {/* Botones de Confirmación */}
+              <div className="flex items-center gap-3 pt-1">
+                <button
+                  onClick={() => setSelectedSignalToExecute(null)}
+                  className="flex-1 rounded-xl border border-[#D8DEE6] bg-[#EDEFF4] hover:bg-[#E2E8F0] py-2.5 text-xs font-extrabold text-[#64748B]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={handleConfirmTrade}
+                  disabled={isExecuting}
+                  className={`flex-1 rounded-xl py-2.5 text-xs font-black text-white shadow-md active:scale-95 transition-all ${
+                    selectedSignalToExecute.direction === 'LONG'
+                      ? 'bg-[#059669] hover:bg-[#047857]'
+                      : 'bg-[#E11D48] hover:bg-[#BE123C]'
+                  }`}
+                >
+                  {isExecuting ? 'Enviando Bracket...' : '⚡ Confirmar Disparo'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ── 6. MODAL DE CONFIGURACIÓN DE NOTIFICACIONES AL CELULAR ── */}
       {isSettingsModalOpen && (

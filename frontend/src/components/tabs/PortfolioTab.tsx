@@ -470,10 +470,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return groups;
   }, [effectiveXTicks]);
 
-  // Dominio del Eje Y derecho: escala asimétrica (piso ceñido al mínimo real y distribución positiva limpia desde 0%)
+  // Dominio y Ticks del Eje Y derecho: Generador Adaptativo de Ticks (4%, 5% u 8%) anclado en 0%
   const yAxisConfig = useMemo(() => {
     if (!performanceData?.series || performanceData.series.length === 0) {
-      return { domain: [-5, 5] as [number, number], ticks: [-5, 0, 5] };
+      return { domain: [0, 4] as [number, number], ticks: [0, 4] };
     }
 
     let minVal = 0;
@@ -495,75 +495,70 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     }
 
     if (!isFinite(minVal) || !isFinite(maxVal)) {
-      return { domain: [-5, 5] as [number, number], ticks: [-5, 0, 5] };
+      return { domain: [0, 4] as [number, number], ticks: [0, 4] };
     }
 
-    // 1. Cuadrante positivo: distribución regular desde 0% hacia maxVal
-    const candidateSteps = [1, 2, 3, 4, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200];
-    let posStep = 10;
-    let topVal = 0;
-    const posTicks: number[] = [];
+    // 1. Amplitud total de la serie histórica visible: amplitud = máximo - mínimo
+    const amplitude = maxVal - minVal;
 
-    if (maxVal <= 0) {
-      topVal = 0;
+    // 2. Selección dinámica automática del paso (step):
+    //    Si amplitud <= 24%: step = 4
+    //    Si 24% < amplitud <= 40%: step = 5
+    //    Si amplitud > 40%: step = 8
+    let step = 4;
+    if (amplitude <= 24) {
+      step = 4;
+    } else if (amplitude <= 40) {
+      step = 5;
     } else {
-      const targetMax = maxVal * 1.04;
-      for (const step of candidateSteps) {
-        const count = Math.ceil(targetMax / step);
-        if (count >= 2 && count <= 5) {
-          posStep = step;
-          break;
-        }
-      }
-      topVal = Math.ceil(targetMax / posStep) * posStep;
-      for (let v = posStep; v <= topVal; v += posStep) {
-        posTicks.push(v);
+      step = 8;
+    }
+
+    // 3. Construcción simétrica anclada obligatoriamente en 0%:
+    //    - Múltiplos hacia arriba (+step) mientras el valor sea menor que el máximo, agregando un tick final que cubra el techo.
+    const posTicks: number[] = [];
+    if (maxVal > 0) {
+      let top = 0;
+      while (top < maxVal) {
+        top += step;
+        posTicks.push(top);
       }
     }
 
-    // 2. Cuadrante negativo asimétrico: piso ceñido al mínimo real con margen técnico (sin saltos simétricos artificiales)
-    let bottomVal = 0;
+    //    - Si el mínimo de la serie es negativo (< 0), generar múltiplos hacia abajo (-step) mientras el valor sea mayor que el mínimo, agregando tick inferior que cubra el piso.
+    //    - Si el mínimo es >= 0, no generar marcas negativas (el piso es 0%).
     const negTicks: number[] = [];
-
     if (minVal < 0) {
-      const absMin = Math.abs(minVal);
-      const rawTechMin = absMin * 1.12;
-      if (rawTechMin <= 10) {
-        bottomVal = -Math.max(1, Math.ceil(rawTechMin));
-      } else if (rawTechMin <= 30) {
-        bottomVal = -Math.ceil(rawTechMin / 2) * 2;
-      } else {
-        bottomVal = -Math.ceil(rawTechMin / 5) * 5;
-      }
-
-      // Evitar colisión vertical de etiqueta negativa con el '0%' cuando topVal es muy alto y el retroceso es mínimo
-      const minLabelGap = Math.max(2, Math.ceil((topVal || 10) * 0.085));
-      if (Math.abs(bottomVal) >= minLabelGap) {
-        if (Math.abs(bottomVal) >= minLabelGap * 2.3 && Math.abs(bottomVal) >= 12) {
-          const midNeg = -Math.round(Math.abs(bottomVal) / 2);
-          negTicks.push(bottomVal, midNeg);
-        } else {
-          negTicks.push(bottomVal);
-        }
+      let bottom = 0;
+      while (bottom > minVal) {
+        bottom -= step;
+        negTicks.push(bottom);
       }
     }
 
-    const ticks = [...negTicks, 0, ...posTicks];
+    //    - Ordenar el array resultante de menor a mayor
+    let calculatedTicks = [...negTicks, 0, ...posTicks].sort((a, b) => a - b);
+    if (calculatedTicks.length === 1) {
+      calculatedTicks = [0, step];
+    }
+
+    const domainMin = calculatedTicks[0];
+    const domainMax = calculatedTicks[calculatedTicks.length - 1];
 
     return {
-      domain: [bottomVal, topVal] as [number, number],
-      ticks,
+      domain: [domainMin, domainMax] as [number, number],
+      ticks: calculatedTicks,
     };
   }, [performanceData?.series, compareMode]);
 
-  // Custom tick para Eje Y derecho (width=50): positivos sin '+', '0%' visible y signos '%' alineados sobre la misma vertical
+  // Custom tick para Eje Y derecho (width=32): positivos sin '+', '0%' visible y signos '%' alineados sobre la misma vertical
   const renderCustomYAxisTick = useCallback((props: any) => {
     const { x, y, payload } = props;
     const raw = Math.round(Number(payload?.value ?? 0));
     const label = `${raw}%`;
     return (
       <text
-        x={x + 42}
+        x={x + 24}
         y={y}
         dy={4}
         textAnchor="end"
@@ -1157,11 +1152,11 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     stroke="#94A3B8" 
                     tick={renderCustomYAxisTick}
                     tickLine={false}
-                    axisLine={{ stroke: '#D8DEE6' }}
+                    axisLine={false}
                     domain={yAxisConfig.domain}
                     ticks={yAxisConfig.ticks}
                     orientation="right"
-                    width={50}
+                    width={32}
                     mirror={false}
                   />
                   <Tooltip 
@@ -1315,12 +1310,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
 
           {/* ── GRÁFICO DE PISTAS VERTICALES CON BARRAS ESTILO eTORO (SINCRONIZADO CON LINECHART) ── */}
           <div className="h-60 w-full flex items-stretch pt-[12px] pb-[32px] pl-2">
-            {/* Contenedor de Columnas con Pistas Verticales y Cuadrícula Sincronizada */}
-            <div className="flex-1 h-full flex items-stretch gap-1.5 z-10 relative border-b border-[#D8DEE6] border-r">
-              {/* Cuadrícula horizontal superior, media (0%) e inferior alineada con LineChart */}
-              <div className="absolute left-0 right-0 top-0 border-t border-dashed border-[#E2E8F0] pointer-events-none z-0" />
-              <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 border-b border-[#D8DEE6] pointer-events-none z-0" />
-
+            {/* Contenedor de Columnas con Pistas Verticales */}
+            <div className="flex-1 h-full flex items-stretch gap-1.5 z-10 relative border-b border-[#D8DEE6]">
               {barDataItems.map((bar, idx) => {
                 const retPort = bar.portfolio ?? bar.return_pct ?? 0;
                 const hPort = Math.min(100, (Math.abs(retPort) / maxBarAbs) * 100);
@@ -1365,8 +1356,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               })}
             </div>
 
-            {/* Eje Y derecho con ancho exacto 66px (50px + 16px margen) alineado con LineChart */}
-            <div className="w-[66px] pr-4 pl-1 shrink-0 text-right text-[11px] font-bold text-[#64748B] tabular-nums flex flex-col justify-between select-none pointer-events-none">
+            {/* Eje Y derecho con ancho exacto 48px alineado con LineChart */}
+            <div className="w-[48px] pr-4 pl-1 shrink-0 text-right text-[11px] font-bold text-[#64748B] tabular-nums flex flex-col justify-between select-none pointer-events-none">
               <span className="-mt-1.5">{maxBarAbs}%</span>
               <span>0%</span>
               <span className="-mb-1.5">-{maxBarAbs}%</span>

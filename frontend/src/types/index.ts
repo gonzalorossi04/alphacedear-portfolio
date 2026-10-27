@@ -562,6 +562,21 @@ export interface BotSignal {
   earnings_warning?: string | null;
 }
 
+export interface AlpacaAccountInfo {
+  equity: number;
+  cash: number;
+  buying_power: number;
+  portfolio_value: number;
+  daytrade_count: number;
+  multiplier: string;
+  shorting_enabled: boolean;
+  day_change_usd?: number;
+  day_change_pct?: number;
+  paper_mode?: boolean;
+  configured?: boolean;
+  reg_t_ok?: boolean;
+}
+
 export interface BotTradeItem {
   id: number;
   ticker: string;
@@ -574,6 +589,8 @@ export interface BotTradeItem {
   capital_usd: number;
   quantity: number;
   status: 'OPEN' | 'CLOSED';
+  alpaca_order_id?: string | null;
+  break_even_active?: boolean;
   current_price?: number;
   live_pnl_usd?: number;
   live_pnl_pct?: number;
@@ -617,6 +634,8 @@ export interface BotDashboardResponse {
     losing_trades: number;
     live_open_pnl_usd: number;
     total_net_pnl_usd: number;
+    expectancy_r?: number;
+    max_drawdown_pct?: number;
   };
   settings: BotSettings;
 }

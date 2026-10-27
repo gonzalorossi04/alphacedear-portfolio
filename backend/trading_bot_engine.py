@@ -28,6 +28,9 @@ from database import (
     save_bot_settings,
     get_bot_trades,
     create_bot_trade,
+    update_bot_trade_alpaca_id,
+    update_bot_trade_sl_breakeven,
+    check_consecutive_stop_losses,
     close_bot_trade_db,
     get_bot_performance_summary,
     get_transactions,
@@ -675,8 +678,101 @@ def notify_bot_signal(signal: Dict[str, Any]) -> Dict[str, Any]:
 # 3. DISPARO DIRECTO Y BROKER API (ALPACA OPTIONAL)
 # ─────────────────────────────────────────────────────────────────────────────
 
+_ALPACA_ACCOUNT_CACHE: Optional[Dict[str, Any]] = None
+_ALPACA_ACCOUNT_CACHE_TIME: Optional[datetime] = None
+
+
+def get_alpaca_account_info() -> Dict[str, Any]:
+    """
+    Consulta la sub-cuenta dedicada de Alpaca Markets API (/v2/account) con caché en RAM de 15 segundos.
+    Devuelve equity, cash, buying_power, portfolio_value, daytrade_count, multiplier y shorting_enabled.
+    """
+    global _ALPACA_ACCOUNT_CACHE, _ALPACA_ACCOUNT_CACHE_TIME
+
+    now = datetime.utcnow()
+    if _ALPACA_ACCOUNT_CACHE and _ALPACA_ACCOUNT_CACHE_TIME:
+        if (now - _ALPACA_ACCOUNT_CACHE_TIME).total_seconds() < 15:
+            return _ALPACA_ACCOUNT_CACHE
+
+    settings = get_bot_settings()
+    api_key = settings.get("alpaca_api_key") or os.getenv("ALPACA_API_KEY", "").strip()
+    secret_key = settings.get("alpaca_secret_key") or os.getenv("ALPACA_SECRET_KEY", "").strip()
+    is_paper = settings.get("alpaca_paper_mode", True)
+
+    default_res = {
+        "equity": 2000.0,
+        "cash": 2000.0,
+        "buying_power": 4000.0,
+        "portfolio_value": 2000.0,
+        "daytrade_count": 0,
+        "multiplier": "2",
+        "shorting_enabled": True,
+        "day_change_usd": 0.0,
+        "day_change_pct": 0.0,
+        "paper_mode": is_paper,
+        "configured": bool(api_key and secret_key),
+        "reg_t_ok": True,
+    }
+
+    if not api_key or not secret_key:
+        _ALPACA_ACCOUNT_CACHE = default_res
+        _ALPACA_ACCOUNT_CACHE_TIME = now
+        return default_res
+
+    base_url = "https://paper-api.alpaca.markets" if is_paper else "https://api.alpaca.markets"
+    url = f"{base_url}/v2/account"
+    headers = {
+        "APCA-API-KEY-ID": api_key,
+        "APCA-API-SECRET-KEY": secret_key,
+        "Content-Type": "application/json"
+    }
+
+    try:
+        with httpx.Client(verify=False, timeout=5.0) as client:
+            resp = client.get(url, headers=headers)
+            if resp.status_code == 200:
+                data = resp.json()
+                equity = float(data.get("equity", 2000.0))
+                cash = float(data.get("cash", 2000.0))
+                buying_power = float(data.get("buying_power", equity * 2))
+                portfolio_value = float(data.get("portfolio_value", equity))
+                last_equity = float(data.get("last_equity", equity))
+                day_change_usd = round(equity - last_equity, 2)
+                day_change_pct = round((day_change_usd / last_equity) * 100.0, 2) if last_equity > 0 else 0.0
+                multiplier = str(data.get("multiplier", "2"))
+                daytrade_count = int(data.get("daytrade_count", 0))
+                shorting_enabled = bool(data.get("shorting_enabled", True))
+                reg_t_ok = equity >= 2000.0
+
+                res = {
+                    "equity": round(equity, 2),
+                    "cash": round(cash, 2),
+                    "buying_power": round(buying_power, 2),
+                    "portfolio_value": round(portfolio_value, 2),
+                    "daytrade_count": daytrade_count,
+                    "multiplier": multiplier,
+                    "shorting_enabled": shorting_enabled,
+                    "day_change_usd": day_change_usd,
+                    "day_change_pct": day_change_pct,
+                    "paper_mode": is_paper,
+                    "configured": True,
+                    "reg_t_ok": reg_t_ok,
+                }
+                _ALPACA_ACCOUNT_CACHE = res
+                _ALPACA_ACCOUNT_CACHE_TIME = now
+                return res
+            else:
+                logger.warning(f"Error Alpaca Account: {resp.status_code} - {resp.text}")
+    except Exception as e:
+        logger.warning(f"Excepción Alpaca Account: {e}")
+
+    _ALPACA_ACCOUNT_CACHE = default_res
+    _ALPACA_ACCOUNT_CACHE_TIME = now
+    return default_res
+
+
 def execute_alpaca_order_if_configured(trade: Dict[str, Any]) -> Dict[str, Any]:
-    """Envía la orden bracket a Alpaca si las credenciales están presentes."""
+    """Envía la orden bracket nativa a Alpaca con soporte de acciones fraccionadas si las credenciales están presentes."""
     settings = get_bot_settings()
     api_key = settings.get("alpaca_api_key") or os.getenv("ALPACA_API_KEY", "").strip()
     secret_key = settings.get("alpaca_secret_key") or os.getenv("ALPACA_SECRET_KEY", "").strip()
@@ -691,7 +787,8 @@ def execute_alpaca_order_if_configured(trade: Dict[str, Any]) -> Dict[str, Any]:
     direction = trade.get("direction", "LONG").upper()
     side = "buy" if direction == "LONG" else "sell"
     ticker = trade.get("ticker", "").upper()
-    qty = max(1, int(trade.get("quantity", 1)))
+    qty = float(trade.get("quantity", 1.0))
+    qty_str = f"{qty:.3f}" if qty != int(qty) else str(int(qty))
     tp = float(trade.get("take_profit", 0.0))
     sl = float(trade.get("stop_loss", 0.0))
 
@@ -702,21 +799,24 @@ def execute_alpaca_order_if_configured(trade: Dict[str, Any]) -> Dict[str, Any]:
     }
     payload = {
         "symbol": ticker,
-        "qty": str(qty),
+        "qty": qty_str,
         "side": side,
         "type": "market",
         "time_in_force": "gtc",
         "order_class": "bracket",
-        "take_profit": {"limit_price": str(tp)},
-        "stop_loss": {"stop_price": str(sl)}
+        "take_profit": {"limit_price": str(round(tp, 2))},
+        "stop_loss": {"stop_price": str(round(sl, 2))}
     }
 
     try:
         with httpx.Client(verify=False, timeout=10.0) as client:
             resp = client.post(url, json=payload, headers=headers)
             if resp.status_code in (200, 201):
-                logger.info(f"Orden Alpaca ejecutada exitosamente para {ticker}.")
-                return {"broker_executed": True, "alpaca_order": resp.json()}
+                order_data = resp.json()
+                logger.info(f"Orden Bracket Alpaca ejecutada exitosamente para {ticker}: {order_data.get('id')}")
+                if "id" in trade and "id" in order_data:
+                    update_bot_trade_alpaca_id(trade["id"], str(order_data["id"]))
+                return {"broker_executed": True, "alpaca_order": order_data}
             else:
                 logger.warning(f"Error Alpaca: {resp.status_code} - {resp.text}")
                 return {"broker_executed": False, "error": resp.text}
@@ -728,18 +828,47 @@ def execute_alpaca_order_if_configured(trade: Dict[str, Any]) -> Dict[str, Any]:
 def execute_trade_action(payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     Abre una nueva operación en la base de datos bajo monitoreo autónomo del bot,
-    despacha confirmación a Telegram / Email y envía orden a Alpaca si está activo.
+    con cálculo de tamaño por riesgo fijo 1R (acciones fraccionadas), control de exposición (máx. 3 trades),
+    bloqueo preventivo FINRA Reg T (< USD 2.000 para SHORT) y circuit breaker.
     """
+    # 1. Circuit breaker: 3 stop losses consecutivos -> pausa obligatoria de 48 horas
+    if check_consecutive_stop_losses():
+        save_bot_settings({"bot_enabled": False})
+        raise ValueError("Circuit breaker activo: 3 Stop Losses seguidos detectados. Bot en pausa preventiva de 48 horas para proteger capital.")
+
+    # 2. Control de exposición máxima: tope de 3 trades simultáneos
+    open_trades = get_bot_trades(status="OPEN")
+    if len(open_trades) >= 3:
+        raise ValueError("Límite de riesgo alcanzado (máx. 3 trades simultáneos).")
+
     ticker = str(payload.get("ticker", "")).strip().upper()
     direction = str(payload.get("direction", "LONG")).strip().upper()
+
+    # 3. Blindaje FINRA Reg T: Prohibir SHORT si Equity < USD 2.000
+    account_info = get_alpaca_account_info()
+    if direction == "SHORT" and account_info.get("equity", 2000.0) < 2000.0:
+        raise ValueError("Requiere balance >= USD 2.000 según FINRA Reg T para ventas en corto.")
+
     setup_name = str(payload.get("setup_name", "Setup Cuantitativo Institucional"))
     conf = float(payload.get("confidence_pct", 75.0))
     entry = float(payload.get("entry_price", 100.0))
     sl = float(payload.get("stop_loss", 95.0))
     tp = float(payload.get("take_profit", 110.0))
-    capital = float(payload.get("capital_usd", 1000.0))
 
-    quantity = round(capital / entry, 4) if entry > 0 else 1.0
+    # 4. Calculadora dinámica de posición por riesgo fijo (1R = USD 30 por defecto, o payload.risk_usd)
+    risk_r = float(payload.get("risk_r", 1.0))
+    risk_usd = float(payload.get("risk_usd", 30.0 * risk_r))
+    stop_distance = abs(entry - sl)
+    if stop_distance > 0:
+        calc_qty = risk_usd / stop_distance
+    else:
+        calc_qty = 1.0
+
+    quantity = round(float(payload.get("quantity", calc_qty)), 3)
+    if quantity <= 0:
+        quantity = 0.001
+
+    capital = round(quantity * entry, 2)
 
     trade_record = {
         "ticker": ticker,
@@ -760,11 +889,12 @@ def execute_trade_action(payload: Dict[str, Any]) -> Dict[str, Any]:
         f"⚡ <b>OPERACIÓN EJECUTADA POR EL BOT</b>\n\n"
         f"<b>Activo:</b> {ticker}\n"
         f"<b>Dirección:</b> {'🟢 LONG' if direction == 'LONG' else '🔴 SHORT'}\n"
-        f"<b>Capital:</b> ${capital:,.2f} USD ({quantity} acciones)\n"
+        f"<b>Riesgo Asignado:</b> ${risk_usd:,.2f} USD ({risk_r:g}R)\n"
+        f"<b>Volumen:</b> {quantity:,.3f} acciones (${capital:,.2f} USD)\n"
         f"<b>Entrada:</b> ${entry:,.2f}\n"
         f"<b>Stop Loss:</b> ${sl:,.2f}\n"
         f"<b>Take Profit:</b> ${tp:,.2f}\n\n"
-        f"🛡️ <i>Bajo monitoreo autónomo en vivo. El bot cerrará la posición al tocar SL o TP.</i>"
+        f"🛡️ <i>Bajo monitoreo autónomo con Trailing a Break-Even al alcanzar TP1.</i>"
     )
     send_telegram_alert(tg_msg)
 
@@ -1087,6 +1217,29 @@ async def monitor_open_trades_cycle():
         if not curr_price:
             continue
 
+        # Trailing a Break-Even algorítmico (Free Trade) al alcanzar TP1 o +1.5R
+        is_be = bool(trade.get("break_even_active", False))
+        if not is_be:
+            stop_dist = abs(entry - sl)
+            reached_be = False
+            if direction == "LONG":
+                target_be = entry + (1.5 * stop_dist)
+                if curr_price >= target_be or (tp > entry and curr_price >= (entry + (tp - entry) * 0.5)):
+                    reached_be = True
+            else:
+                target_be = entry - (1.5 * stop_dist)
+                if curr_price <= target_be or (tp < entry and curr_price <= (entry - (entry - tp) * 0.5)):
+                    reached_be = True
+
+            if reached_be:
+                update_bot_trade_sl_breakeven(tid)
+                trade["break_even_active"] = True
+                trade["stop_loss"] = entry
+                sl = entry
+                be_msg = f"🛡️ Trade <b>{sym}</b> blindado a Break-Even (Free Trade). Riesgo: $0 USD"
+                send_telegram_alert(be_msg)
+                logger.info(f"Trade {sym} blindado a Break-Even a ${entry:.2f}")
+
         should_close = False
         reason = ""
 
@@ -1121,6 +1274,17 @@ async def monitor_open_trades_cycle():
                 )
                 send_telegram_alert(alert_text)
                 send_email_alert(f"Operación Cerrada: {sym} ({sign}${abs(pnl_usd):,.2f})", alert_text.replace("\n", "<br>"))
+
+                # Circuit breaker check: si se detectan 3 Stop Losses seguidos, pausar el bot
+                if "STOP LOSS" in reason and check_consecutive_stop_losses():
+                    save_bot_settings({"bot_enabled": False})
+                    cb_msg = (
+                        "⚡ <b>CIRCUIT BREAKER ACTIVADO</b>\n\n"
+                        "Detectados 3 Stop Losses consecutivos en operaciones del bot. "
+                        "Bot pausado preventivamente por 48 horas para prevenir overtrading y proteger capital."
+                    )
+                    send_telegram_alert(cb_msg)
+                    logger.warning("Circuit breaker activado: Bot pausado.")
 
 
 async def run_bot_worker_loop():
