@@ -26,14 +26,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
     : data.assets.slice(0, 10);
 
   return (
-    <div className="pt-5 mt-2 md:pt-7 space-y-5 font-sans">
-      {/* ── HEADER: PÍLDORA "Top 10" CON FORMATO DE CATEGORÍA ── */}
-      <div className="flex items-center justify-start">
-        <span className="inline-flex items-center rounded-lg bg-blue-500/10 px-2.5 py-1 text-xs sm:text-sm font-bold text-blue-600">
-          Top 10
-        </span>
-      </div>
-
+    <div className="pt-1 md:pt-2 font-sans">
       {/* ── TABLA RANKING BLANCO MATE MULTI-FACTOR ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] overflow-hidden shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
         <div className="overflow-x-auto">

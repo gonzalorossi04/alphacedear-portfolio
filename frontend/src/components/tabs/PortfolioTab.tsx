@@ -470,14 +470,14 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return groups;
   }, [effectiveXTicks]);
 
-  // Dominio y Ticks del Eje Y derecho: Generador Adaptativo de Ticks (4%, 5% u 8%) anclado en 0%
+  // Dominio y Ticks del Eje Y derecho: Adaptativo Automático (Sin forzar 0%)
   const yAxisConfig = useMemo(() => {
     if (!performanceData?.series || performanceData.series.length === 0) {
-      return { domain: [0, 4] as [number, number], ticks: [0, 4] };
+      return { domain: [-5, 5] as [number, number], ticks: [-5, 0, 5] };
     }
 
-    let minVal = 0;
-    let maxVal = 0;
+    let minVal = Infinity;
+    let maxVal = -Infinity;
 
     for (const pt of performanceData.series) {
       if (typeof pt.return_pct === 'number' && !isNaN(pt.return_pct)) {
@@ -494,60 +494,47 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
       }
     }
 
-    if (!isFinite(minVal) || !isFinite(maxVal)) {
-      return { domain: [0, 4] as [number, number], ticks: [0, 4] };
+    if (!isFinite(minVal) || !isFinite(maxVal) || minVal === maxVal) {
+      return { domain: [-5, 5] as [number, number], ticks: [-5, 0, 5] };
     }
 
-    // 1. Amplitud total de la serie histórica visible: amplitud = máximo - mínimo
-    const amplitude = maxVal - minVal;
+    // Amplitud real de la serie visible seleccionada (YTD o ALL)
+    const range = maxVal - minVal;
+    const candidateSteps = [2, 4, 5, 8, 10, 15, 20, 25];
 
-    // 2. Selección dinámica automática del paso (step):
-    //    Si amplitud <= 24%: step = 4
-    //    Si 24% < amplitud <= 40%: step = 5
-    //    Si amplitud > 40%: step = 8
-    let step = 4;
-    if (amplitude <= 24) {
-      step = 4;
-    } else if (amplitude <= 40) {
-      step = 5;
-    } else {
-      step = 8;
-    }
+    let bestFit: { step: number; floor: number; ceil: number; ticks: number[] } | null = null;
+    let closestFit: { step: number; floor: number; ceil: number; ticks: number[] } | null = null;
 
-    // 3. Construcción simétrica anclada obligatoriamente en 0%:
-    //    - Múltiplos hacia arriba (+step) mientras el valor sea menor que el máximo, agregando un tick final que cubra el techo.
-    const posTicks: number[] = [];
-    if (maxVal > 0) {
-      let top = 0;
-      while (top < maxVal) {
-        top += step;
-        posTicks.push(top);
+    for (const step of candidateSteps) {
+      const floorTick = Math.floor(minVal / step) * step;
+      const ceilTick = Math.ceil(maxVal / step) * step;
+      const count = Math.round((ceilTick - floorTick) / step) + 1;
+
+      const ticks: number[] = [];
+      for (let v = floorTick; v <= ceilTick + 0.001; v += step) {
+        ticks.push(Math.round(v));
+      }
+
+      if (count >= 4 && count <= 6) {
+        bestFit = { step, floor: floorTick, ceil: ceilTick, ticks };
+        break;
+      }
+
+      if (!closestFit || Math.abs(count - 5) < Math.abs(closestFit.ticks.length - 5)) {
+        closestFit = { step, floor: floorTick, ceil: ceilTick, ticks };
       }
     }
 
-    //    - Si el mínimo de la serie es negativo (< 0), generar múltiplos hacia abajo (-step) mientras el valor sea mayor que el mínimo, agregando tick inferior que cubra el piso.
-    //    - Si el mínimo es >= 0, no generar marcas negativas (el piso es 0%).
-    const negTicks: number[] = [];
-    if (minVal < 0) {
-      let bottom = 0;
-      while (bottom > minVal) {
-        bottom -= step;
-        negTicks.push(bottom);
+    const fit = bestFit || closestFit || { step: 5, floor: Math.floor(minVal / 5) * 5, ceil: Math.ceil(maxVal / 5) * 5, ticks: [] };
+    if (fit.ticks.length === 0) {
+      for (let v = fit.floor; v <= fit.ceil + 0.001; v += fit.step) {
+        fit.ticks.push(Math.round(v));
       }
     }
-
-    //    - Ordenar el array resultante de menor a mayor
-    let calculatedTicks = [...negTicks, 0, ...posTicks].sort((a, b) => a - b);
-    if (calculatedTicks.length === 1) {
-      calculatedTicks = [0, step];
-    }
-
-    const domainMin = calculatedTicks[0];
-    const domainMax = calculatedTicks[calculatedTicks.length - 1];
 
     return {
-      domain: [domainMin, domainMax] as [number, number],
-      ticks: calculatedTicks,
+      domain: [fit.floor, fit.ceil] as [number, number],
+      ticks: fit.ticks,
     };
   }, [performanceData?.series, compareMode]);
 
@@ -1135,7 +1122,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <ChartSkeleton heightClass="h-full" />
             ) : performanceData && performanceData.series && performanceData.series.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={performanceData.series} margin={{ right: 16, left: 8, top: 12, bottom: 8 }}>
+                <LineChart data={performanceData.series} margin={{ bottom: 16, right: 16, top: 12, left: 8 }}>
                   <CartesianGrid horizontal={true} vertical={false} stroke="#E2E8F0" strokeDasharray="3 3" />
                   <XAxis 
                     dataKey="date" 
@@ -1145,7 +1132,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                     tick={renderCustomXAxisTick}
                     interval={0}
                     tickLine={false}
-                    axisLine={{ stroke: '#D8DEE6' }}
+                    axisLine={false}
                     padding={{ left: 10, right: 14 }}
                   />
                   <YAxis 

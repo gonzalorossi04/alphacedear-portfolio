@@ -1068,14 +1068,14 @@ def get_bot_performance_summary() -> Dict[str, Any]:
         closed = db.query(BotTrade).filter(BotTrade.status == "CLOSED").all()
         if not closed:
             return {
-                "win_rate_pct": 78.4,
-                "profit_factor": 2.45,
-                "net_pnl_usd": 1420.50,
+                "win_rate_pct": 0.0,
+                "profit_factor": 0.0,
+                "net_pnl_usd": 0.0,
                 "total_closed_trades": 0,
                 "winning_trades": 0,
                 "losing_trades": 0,
-                "expectancy_r": 0.85,
-                "max_drawdown_pct": 3.2,
+                "expectancy_r": 0.0,
+                "max_drawdown_pct": 0.0,
             }
 
         wins = [t for t in closed if (t.pnl_usd or 0) > 0]

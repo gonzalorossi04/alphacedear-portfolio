@@ -291,16 +291,16 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   }
 
   const perf = botData?.performance || {
-    win_rate_pct: 78.4,
-    profit_factor: 2.45,
-    net_pnl_usd: 1420.50,
+    win_rate_pct: 0.0,
+    profit_factor: 0.0,
+    net_pnl_usd: 0.0,
     total_closed_trades: 0,
     winning_trades: 0,
     losing_trades: 0,
     live_open_pnl_usd: 0.0,
-    total_net_pnl_usd: 1420.50,
-    expectancy_r: 0.85,
-    max_drawdown_pct: 3.2,
+    total_net_pnl_usd: 0.0,
+    expectancy_r: 0.0,
+    max_drawdown_pct: 0.0,
   };
 
   return (
@@ -328,7 +328,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
               onClick={handleToggleBotState}
               disabled={isTogglingBot}
               title={botEnabled ? 'Pausar escaneo y alertas del Bot' : 'Reanudar escaneo en vivo del Bot'}
-              className={`touch-manipulation inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-black transition-all shrink-0 cursor-pointer select-none active:scale-95 shadow-sm ${
+              className={`touch-manipulation inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-black transition-all shrink-0 cursor-pointer select-none active:scale-95 shadow-sm ${
                 botEnabled
                   ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 hover:bg-emerald-500/20'
                   : 'bg-amber-500/10 border border-amber-500/20 text-amber-700 hover:bg-amber-500/20'
@@ -336,13 +336,13 @@ export const SwingTab: React.FC<SwingTabProps> = ({
             >
               {botEnabled ? (
                 <>
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                  <span>• Escaneando en vivo</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse mr-2" />
+                  <span>Escaneando en vivo</span>
                 </>
               ) : (
                 <>
-                  <Pause className="w-4 h-4 mr-1.5 shrink-0" />
-                  <span>⏸️ Bot en Pausa (Reanudar)</span>
+                  <Pause className="w-4 h-4 mr-1.5" />
+                  <span>En Pausa</span>
                 </>
               )}
             </button>
@@ -440,7 +440,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
             <span className={`text-base sm:text-lg font-black tabular-nums mt-0.5 ${
               (perf.profit_factor ?? 0) >= 1.8 ? 'text-[#059669]' : 'text-[#0F172A]'
             }`}>
-              {(perf.profit_factor ?? 2.45).toFixed(2)}
+              {(perf.profit_factor ?? 0).toFixed(2)}
             </span>
           </div>
 
@@ -450,7 +450,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
               EXPECTATIVA (E)
             </span>
             <span className="text-base sm:text-lg font-black text-[#0052FF] tabular-nums mt-0.5">
-              {(perf.expectancy_r ?? 0.85) >= 0 ? '+' : ''}{(perf.expectancy_r ?? 0.85).toFixed(2)}R / trade
+              {(perf.expectancy_r ?? 0) >= 0 ? '+' : ''}{(perf.expectancy_r ?? 0).toFixed(2)}R / trade
             </span>
           </div>
 
@@ -460,7 +460,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
               MÁXIMO DRAWDOWN
             </span>
             <span className="text-base sm:text-lg font-black text-[#E11D48] tabular-nums mt-0.5">
-              -{Math.abs(perf.max_drawdown_pct ?? 3.2).toFixed(1)}%
+              -{Math.abs(perf.max_drawdown_pct ?? 0).toFixed(1)}%
             </span>
           </div>
         </div>
