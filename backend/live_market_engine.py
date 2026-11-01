@@ -385,6 +385,8 @@ TRADINGVIEW_COLUMNS = [
     "postmarket_close",            # 21
     "postmarket_change",           # 22
     "earnings_release_next_date",  # 23
+    "beta_5_year",                 # 24
+    "beta_1_year",                 # 25
 ]
 
 # Mapeo de tickers con notación distinta entre Yahoo/Catálogo y TradingView Scanner
@@ -468,6 +470,13 @@ async def fetch_tradingview_batch(
                 post_close = float(vals[21]) if len(vals) > 21 and vals[21] is not None else None
                 post_change = float(vals[22]) if len(vals) > 22 and vals[22] is not None else None
                 earnings_ts = vals[23] if len(vals) > 23 else None
+                raw_beta_5y = float(vals[24]) if len(vals) > 24 and vals[24] is not None else None
+                raw_beta_1y = float(vals[25]) if len(vals) > 25 and vals[25] is not None else None
+                beta_val: Optional[float] = None
+                for _b_cand in (raw_beta_5y, raw_beta_1y):
+                    if _b_cand is not None and _b_cand == _b_cand and abs(_b_cand) != float("inf"):
+                        beta_val = float(_b_cand)
+                        break
 
                 # Determinar cierre oficial previo y precio/variación efectiva en apertura (10:30 hs ART)
                 if curr_session == "PRE":
@@ -599,6 +608,7 @@ async def fetch_tradingview_batch(
                     "postmarket_change": out_post_change,
                     "next_earnings_date": next_earnings_date,
                     "earnings_business_days": earnings_b_days,
+                    "beta": round(beta_val, 4) if beta_val is not None else None,
                     "updated_at": now_iso,
                 }
                 results[canonical_name] = quote_obj

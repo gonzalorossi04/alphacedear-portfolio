@@ -50,6 +50,12 @@ from live_market_engine import (
 
 logger = logging.getLogger("trading_bot_engine")
 logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _bot_stream_handler = logging.StreamHandler()
+    _bot_stream_handler.setLevel(logging.INFO)
+    _bot_stream_handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(message)s"))
+    logger.addHandler(_bot_stream_handler)
+    logger.propagate = False
 
 # URL y Columnas para escaneo multi-factor vía TradingView Scanner
 TRADINGVIEW_SCAN_URL = "https://scanner.tradingview.com/america/scan"
@@ -194,12 +200,23 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
     today_art = get_art_now().date()
 
     signals: List[Dict[str, Any]] = []
+    evaluated_count = 0
+    excluded_earnings = 0
+    excluded_rvol = 0
+    excluded_low_conf = 0
 
     for vals in raw_items:
         try:
             ticker = str(vals[0]).strip().upper()
             if ticker in ["SPY", "QQQ", "DIA", "IWM"]:
                 continue
+
+            desc = str(vals[1] or ticker)
+            close = float(vals[2]) if vals[2] is not None else 0.0
+            if close <= 0:
+                continue
+
+            evaluated_count += 1
 
             # ── FACTOR 5: AUSENCIA DE EARNINGS EN LOS PRÓXIMOS 5 DÍAS ─────────
             earnings_ts = vals[21] if len(vals) > 21 else None
@@ -220,12 +237,9 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                     pass
 
             if has_earnings_within_5d:
+                excluded_earnings += 1
                 continue
 
-            desc = str(vals[1] or ticker)
-            close = float(vals[2]) if vals[2] is not None else 0.0
-            if close <= 0:
-                continue
             volume = float(vals[4]) if vals[4] is not None else 0.0
             avg_vol_30d = float(vals[5]) if vals[5] is not None and vals[5] > 0 else 0.0
             ema21 = float(vals[6]) if vals[6] is not None else close
@@ -243,6 +257,7 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
             # ── FACTOR 4: VOLUMEN RELATIVO INSTITUCIONAL RVOL >= 1.4x ─────────
             rvol = round(volume / avg_vol_30d, 2) if avg_vol_30d > 0 else 0.0
             if rvol < 1.40:
+                excluded_rvol += 1
                 continue
 
             company_name = desc
@@ -298,6 +313,7 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                 setup_name = "Sniper A+ • Breakdown 5/5 (VCP Bajista + EMA21/52 + RVOL)"
 
             if not direction:
+                excluded_low_conf += 1
                 continue
 
             rvol_bonus = min(6.5, (rvol - 1.40) * 5.5)
@@ -308,10 +324,12 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
             )
             confidence_pct = min(96.5, round(81.5 + rvol_bonus + vcp_bonus + rec_bonus, 1))
             if confidence_pct < 80.0:
+                excluded_low_conf += 1
                 continue
 
             sl_dist = round(max(atr * 1.35, close * 0.020), 2)
             if sl_dist <= 0:
+                excluded_low_conf += 1
                 continue
 
             rr_mult_1 = max(2.55, round(2.55 + min(0.65, (rvol - 1.40) * 0.35), 2))
@@ -324,6 +342,7 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                 stop_loss = round(entry_price - sl_dist, 2)
                 risk_unit = round(entry_price - stop_loss, 2)
                 if risk_unit <= 0:
+                    excluded_low_conf += 1
                     continue
                 tp1 = round(entry_price + max(risk_unit * 2.52, sl_dist * rr_mult_1), 2)
                 tp2 = round(entry_price + (sl_dist * rr_mult_2), 2)
@@ -350,6 +369,7 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                 stop_loss = round(entry_price + sl_dist, 2)
                 risk_unit = round(stop_loss - entry_price, 2)
                 if risk_unit <= 0:
+                    excluded_low_conf += 1
                     continue
                 tp1 = round(entry_price - max(risk_unit * 2.52, sl_dist * rr_mult_1), 2)
                 tp2 = round(entry_price - (sl_dist * rr_mult_2), 2)
@@ -398,12 +418,23 @@ async def scan_market_signals() -> List[Dict[str, Any]]:
                     "earnings_warning": None,
                     "triggered_at": get_art_now().isoformat()
                 })
+            else:
+                excluded_low_conf += 1
         except Exception as e:
             logger.warning(f"Error procesando señal para ticker {vals[0]}: {e}")
             continue
 
     signals.sort(key=lambda s: s["confidence_pct"], reverse=True)
     top_signals = signals[:3]
+
+    if len(top_signals) == 0:
+        logger.info(
+            f"[SCAN AUDIT] Activos evaluados: {evaluated_count} | "
+            f"Excluidos por Earnings (<5d): {excluded_earnings} | "
+            f"RVOL insuficiente (<1.4x): {excluded_rvol} | "
+            f"Certeza < 80%: {excluded_low_conf} | "
+            f"Alertas generadas: 0"
+        )
 
     _CACHED_SIGNALS = top_signals
     _LAST_SCAN_TIME = get_art_now()

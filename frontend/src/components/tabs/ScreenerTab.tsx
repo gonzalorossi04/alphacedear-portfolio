@@ -26,7 +26,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
     : data.assets.slice(0, 10);
 
   return (
-    <div className="pt-1 md:pt-2 font-sans">
+    <div className="space-y-6 font-sans">
       {/* ── TABLA RANKING BLANCO MATE MULTI-FACTOR ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] overflow-hidden shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
         <div className="overflow-x-auto">
@@ -35,7 +35,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
               <tr>
                 <th className="py-3.5 px-4 w-12 text-center">#</th>
                 <th className="py-3.5 px-4">Activo</th>
-                <th className="py-3.5 px-4 text-right">Precio USD</th>
+                <th className="py-3.5 px-4 text-right">PRECIO</th>
                 <th className="py-3.5 px-4 text-right">Hoy %</th>
                 <th className="py-3.5 px-4 text-right">Upside %</th>
                 <th className="py-3.5 px-4 text-center">Setup Técnico</th>

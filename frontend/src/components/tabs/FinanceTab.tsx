@@ -82,14 +82,34 @@ const MONTH_NAMES_CAPITALIZED = [
   'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
 ];
 
+const MONTH_NAMES_FULL = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
+
+const MIN_FINANCE_YEAR = 2026;
+const MIN_FINANCE_MONTH = 11; // Noviembre 2026 (2026-11)
+const MIN_FINANCE_YM = '2026-11';
+const MIN_FINANCE_DATE = '2026-11-01';
+
+const getDefaultFinanceDate = () => {
+  const todayIso = new Date().toISOString().split('T')[0];
+  return todayIso < MIN_FINANCE_DATE ? MIN_FINANCE_DATE : todayIso;
+};
+
 export const FinanceTab: React.FC = () => {
   const queryClient = useQueryClient();
 
-  const currentYear = new Date().getFullYear();
+  const rawYear = new Date().getFullYear();
+  const currentYear = rawYear < MIN_FINANCE_YEAR ? MIN_FINANCE_YEAR : rawYear;
   const currentMonthNum = new Date().getMonth() + 1;
+  const initialSelectedMonth =
+    currentYear <= MIN_FINANCE_YEAR
+      ? Math.max(MIN_FINANCE_MONTH, currentMonthNum)
+      : currentMonthNum;
 
   // Estados locales (100% en ARS)
-  const [selectedMonth, setSelectedMonth] = useState<number>(currentMonthNum);
+  const [selectedMonth, setSelectedMonth] = useState<number>(initialSelectedMonth);
   const [filterType, setFilterType] = useState<'ALL' | 'income' | 'expense'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -104,7 +124,7 @@ export const FinanceTab: React.FC = () => {
     amount: '',
     category: 'Comida' as string,
     account: 'Transferencia' as string,
-    date: new Date().toISOString().split('T')[0],
+    date: getDefaultFinanceDate(),
     description: '',
     isInstallment: false,
     totalInstallments: 3,
@@ -121,7 +141,7 @@ export const FinanceTab: React.FC = () => {
       amount: '',
       category: 'Comida',
       account: 'Transferencia',
-      date: new Date().toISOString().split('T')[0],
+      date: getDefaultFinanceDate(),
       description: '',
       isInstallment: false,
       totalInstallments: 3,
@@ -133,12 +153,13 @@ export const FinanceTab: React.FC = () => {
   const openEditMovementModal = (tx: FinanceTransaction) => {
     setEditingTxId(tx.id);
     setFormError('');
+    const txDate = (tx.date || getDefaultFinanceDate()).slice(0, 10);
     setFormData({
       type: tx.type,
       amount: String(tx.amount),
       category: tx.category,
       account: tx.type === 'expense' ? (tx.account || 'Transferencia') : 'Transferencia',
-      date: (tx.date || new Date().toISOString().split('T')[0]).slice(0, 10),
+      date: txDate < MIN_FINANCE_DATE ? MIN_FINANCE_DATE : txDate,
       description: tx.description || '',
       isInstallment: Boolean(tx.is_installment),
       totalInstallments: tx.total_installments || 3,
@@ -216,12 +237,18 @@ export const FinanceTab: React.FC = () => {
       return;
     }
 
+    const chosenDate = (formData.date || getDefaultFinanceDate()).slice(0, 10);
+    if (chosenDate < MIN_FINANCE_DATE) {
+      setFormError('La fecha debe ser a partir de Noviembre 2026 (01/11/2026)');
+      return;
+    }
+
     const isExpense = formData.type === 'expense';
     setIsSubmitting(true);
     try {
       if (editingTxId !== null) {
         await updateFinanceTransaction(editingTxId, {
-          date: formData.date || new Date().toISOString().split('T')[0],
+          date: chosenDate,
           type: formData.type,
           category: formData.category,
           description: formData.description.trim(),
@@ -232,7 +259,7 @@ export const FinanceTab: React.FC = () => {
         });
       } else {
         await addFinanceTransaction({
-          date: formData.date || new Date().toISOString().split('T')[0],
+          date: chosenDate,
           type: formData.type,
           category: formData.category,
           description: formData.description.trim(),
@@ -255,7 +282,7 @@ export const FinanceTab: React.FC = () => {
         amount: '',
         category: 'Comida',
         account: 'Transferencia',
-        date: new Date().toISOString().split('T')[0],
+        date: getDefaultFinanceDate(),
         description: '',
         isInstallment: false,
         totalInstallments: 3,
@@ -295,20 +322,29 @@ export const FinanceTab: React.FC = () => {
   const categories = summary?.categories ?? [];
   const monthlyHistory = summary?.monthly_history ?? [];
 
-  // Selector de Mes: únicamente el mes actual más aquellos meses con transacciones (orden cronológico ascendente)
+  // Selector de Mes: arranque estricto a partir de Noviembre 2026 (2026-11)
   const availableMonths = useMemo(() => {
+    const minMonthForYear = currentYear <= MIN_FINANCE_YEAR ? MIN_FINANCE_MONTH : 1;
     const monthsWithData = new Set<number>();
-    monthsWithData.add(currentMonthNum);
+    monthsWithData.add(Math.max(minMonthForYear, currentMonthNum));
     if (monthlyHistory && monthlyHistory.length > 0) {
-      monthlyHistory.forEach((h: any, idx: number) => {
-        if ((h.income && h.income > 0) || (h.expense && h.expense > 0)) {
-          monthsWithData.add(idx + 1);
+      monthlyHistory.forEach((h: any) => {
+        const ym = String(h.month || '');
+        const mNum = parseInt(ym.slice(5, 7) || '0', 10);
+        if (
+          ym >= MIN_FINANCE_YM &&
+          mNum >= minMonthForYear &&
+          ((h.income && h.income > 0) || (h.expense && h.expense > 0))
+        ) {
+          monthsWithData.add(mNum);
         }
       });
     }
-    // Cronológico ascendente: primero el mes más antiguo y hacia abajo los siguientes meses
-    return Array.from(monthsWithData).sort((a, b) => a - b);
-  }, [currentMonthNum, monthlyHistory]);
+    // Cronológico ascendente: primero el mes más antiguo (>= Nov 2026) y hacia abajo los siguientes meses
+    return Array.from(monthsWithData)
+      .filter((m) => m >= minMonthForYear)
+      .sort((a, b) => a - b);
+  }, [currentYear, currentMonthNum, monthlyHistory]);
 
   // Si el mes seleccionado deja de estar en availableMonths, seleccionar el primero
   useEffect(() => {
@@ -317,14 +353,16 @@ export const FinanceTab: React.FC = () => {
     }
   }, [availableMonths, selectedMonth]);
 
-  // Gráfico Evolución Mensual: solo meses a partir de Octubre (Oct, Nov, Dic)
+  // Gráfico Evolución Mensual: arranque estricto a partir de Noviembre 2026 (2026-11)
   const filteredMonthlyHistory = useMemo(() => {
     if (!monthlyHistory || monthlyHistory.length === 0) return [];
     return monthlyHistory.filter((item: any) => {
+      const ym = String(item.month || '');
+      if (ym) return ym >= MIN_FINANCE_YM;
       const mNum = parseInt(item.month?.slice(5, 7) || '0', 10);
-      return mNum >= 10;
+      return currentYear <= MIN_FINANCE_YEAR ? mNum >= MIN_FINANCE_MONTH : mNum >= 1;
     });
-  }, [monthlyHistory]);
+  }, [monthlyHistory, currentYear]);
 
   // Conversión automática a USD para Ahorro Neto usando CCL
   const cclRate = summary?.ccl_rate && summary.ccl_rate > 0 ? summary.ccl_rate : 1615.0;
@@ -601,12 +639,12 @@ export const FinanceTab: React.FC = () => {
         </div>
       </div>
 
-      {/* ── 4. SECCIÓN CUOTAS: PLANES DE CUOTAS ACTIVOS Y PROYECCIÓN ──────── */}
+      {/* ── 4. SECCIÓN CUOTAS: CUOTAS ACTIVAS Y PROYECCIÓN ──────── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
         <div className="flex items-center justify-between border-b border-[#D8DEE6] pb-3">
           <div className="flex items-center gap-2">
             <Clock className="h-4 w-4 text-[#0052FF]" />
-            <h2 className="text-sm font-extrabold text-[#0F172A]">Planes de Cuotas Activos</h2>
+            <h2 className="text-sm font-extrabold text-[#0F172A]">Cuotas Activas</h2>
             <span className="rounded-lg bg-[#EDEFF4] px-2 py-0.5 text-[10px] font-black text-[#0052FF]">
               {installmentPlans.length} activos
             </span>
@@ -692,7 +730,7 @@ export const FinanceTab: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D8DEE6] pb-3">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-extrabold text-[#0F172A]">
-              Movimientos de {MONTH_NAMES_CAPITALIZED[selectedMonth - 1]} {currentYear}
+              Movimientos de {MONTH_NAMES_FULL[selectedMonth - 1]} {currentYear}
             </h2>
             <span className="rounded-lg bg-[#EDEFF4] px-2 py-0.5 text-xs font-black text-[#64748B] tabular-nums">
               {filteredTransactions.length}
@@ -967,6 +1005,7 @@ export const FinanceTab: React.FC = () => {
                   <input
                     ref={dateInputRef}
                     type="date"
+                    min={MIN_FINANCE_DATE}
                     value={formData.date}
                     onChange={(e) => setFormData((p) => ({ ...p, date: e.target.value }))}
                     required

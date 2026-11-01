@@ -392,6 +392,7 @@ def get_live_usd_price(usd_sym: str, price_ars: float = 0.0, ratio: float = 1.0,
             "postmarket_change": q.get("postmarket_change"),
             "next_earnings_date": q.get("next_earnings_date"),
             "earnings_business_days": q.get("earnings_business_days"),
+            "beta": q.get("beta"),
         }
         return p_usd, chg_pct, info
 
@@ -406,6 +407,7 @@ def get_live_usd_price(usd_sym: str, price_ars: float = 0.0, ratio: float = 1.0,
         "postmarket_change": None,
         "next_earnings_date": None,
         "earnings_business_days": None,
+        "beta": None,
     }
 
 
@@ -636,7 +638,8 @@ def get_portfolio(
     if not transactions:
         return sanitize_for_json({
             "portfolio_id": portfolio_id,
-            "kpi": {}, "open_positions": [], "closed_positions": [],
+            "portfolio_beta": 1.0,
+            "kpi": {"portfolio_beta": 1.0}, "open_positions": [], "closed_positions": [],
             "anomalies": [], "transactions": [],
             "updated_at": get_art_now().isoformat()
         })
@@ -731,6 +734,19 @@ def get_portfolio(
                     ext_price = p_pre
                     ext_chg = c_pre
 
+        # Beta individual del activo vs S&P 500 (fallback 1.0 si no disponible o es bono/liquidez)
+        asset_type_str = str(uinfo.get("type") or pos.get("asset_type") or "").strip().upper()
+        is_bond_or_cash = asset_type_str in ("BOND", "BONO", "CASH", "LIQUIDEZ", "LETRA", "ON", "CAUCION", "MONEY_MARKET")
+        raw_asset_beta = info.get("beta")
+        pos_beta = 1.0
+        if not is_bond_or_cash and raw_asset_beta is not None:
+            try:
+                b_num = float(raw_asset_beta)
+                if not (np.isnan(b_num) or np.isinf(b_num)):
+                    pos_beta = b_num
+            except Exception:
+                pos_beta = 1.0
+
         item = {
             **pos,
             "underlying_usd":       usd_sym,
@@ -761,6 +777,7 @@ def get_portfolio(
             "extended_price_usd":   round(float(ext_price), 2) if ext_price is not None else None,
             "next_earnings_date":   info.get("next_earnings_date"),
             "earnings_business_days": info.get("earnings_business_days"),
+            "beta":                 round(pos_beta, 2),
             "implied_ccl":          round(median_ccl, 2),
             "ccl_spread_pct":       0.0,
             "cedear_arbitrage_status": "PARIDAD NORMAL",
@@ -769,6 +786,20 @@ def get_portfolio(
             "upside_potential_pct": 15.0,
         }
         enriched_open.append(item)
+
+    # Beta total ponderado de la cartera activa vs S&P 500
+    if tot_val_usd > 0:
+        portfolio_beta = round(
+            sum((float(p.get("current_value_usd", 0.0)) / tot_val_usd) * float(p.get("beta", 1.0)) for p in enriched_open),
+            2,
+        )
+    elif tot_val_ars > 0:
+        portfolio_beta = round(
+            sum((float(p.get("current_value_ars", 0.0)) / tot_val_ars) * float(p.get("beta", 1.0)) for p in enriched_open),
+            2,
+        )
+    else:
+        portfolio_beta = 1.0
 
     # P&L Realizado total
     realized_pnl_ars = sum(p.get("realized_pnl_ars", 0.0) for p in closed_pos) + sum(p.get("realized_pnl_ars", 0.0) for p in enriched_open)
@@ -785,6 +816,7 @@ def get_portfolio(
     day_change_pct = (tot_day_chg_ars / prev_tot_ars) * 100.0 if prev_tot_ars > 0 else 0.0
 
     kpi = {
+        "portfolio_beta":            portfolio_beta,
         "day_change_ars":            round(tot_day_chg_ars, 2),
         "day_change_usd":            round(tot_day_chg_usd, 2),
         "day_change_pct":            round(day_change_pct, 2),
@@ -820,6 +852,7 @@ def get_portfolio(
 
     return sanitize_for_json({
         "portfolio_id":     portfolio_id,
+        "portfolio_beta":   portfolio_beta,
         "kpi":              kpi,
         "open_positions":   enriched_open,
         "closed_positions": closed_pos,

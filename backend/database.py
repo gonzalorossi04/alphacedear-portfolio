@@ -242,13 +242,28 @@ def ensure_bot_settings_schema():
 
 
 def ensure_bot_trades_schema():
-    """Garantiza defensivamente las columnas alpaca_order_id y break_even_active en bot_trades."""
+    """Garantiza defensivamente las columnas alpaca_order_id y break_even_active en bot_trades y purga única inicial."""
     try:
         dialect_name = engine.dialect.name
+        migration_key = "sys_migration:purge_bot_trades_20261101"
         if dialect_name == "postgresql":
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE bot_trades ADD COLUMN IF NOT EXISTS alpaca_order_id VARCHAR(64);"))
                 conn.execute(text("ALTER TABLE bot_trades ADD COLUMN IF NOT EXISTS break_even_active BOOLEAN DEFAULT FALSE;"))
+                already = conn.execute(
+                    text("SELECT 1 FROM cache_entries WHERE cache_key = :k"),
+                    {"k": migration_key},
+                ).fetchone()
+                if not already:
+                    conn.execute(text("TRUNCATE TABLE bot_trades RESTART IDENTITY CASCADE;"))
+                    now_ts = time.time()
+                    conn.execute(
+                        text(
+                            "INSERT INTO cache_entries (cache_key, payload, created_at, expires_at) "
+                            "VALUES (:k, :p, :c, :e)"
+                        ),
+                        {"k": migration_key, "p": '"applied"', "c": now_ts, "e": now_ts + 315360000},
+                    )
         else:
             with engine.connect() as conn:
                 res = conn.execute(text("PRAGMA table_info(bot_trades)"))
@@ -759,7 +774,9 @@ def clear_cache(cache_key_prefix: Optional[str] = None) -> int:
                 CacheItem.cache_key.like(f"{cache_key_prefix}%")
             ).delete(synchronize_session=False)
         else:
-            deleted = db.query(CacheItem).delete(synchronize_session=False)
+            deleted = db.query(CacheItem).filter(
+                ~CacheItem.cache_key.like("sys_migration:%")
+            ).delete(synchronize_session=False)
         db.commit()
         return deleted
     except Exception as e:
@@ -1084,11 +1101,11 @@ def get_bot_performance_summary() -> Dict[str, Any]:
         gross_loss = abs(sum(t.pnl_usd for t in losses if t.pnl_usd))
         net_pnl = sum(t.pnl_usd for t in closed if t.pnl_usd is not None)
         win_rate = (len(wins) / len(closed) * 100.0) if closed else 0.0
-        profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else (2.5 if gross_profit > 0 else 1.0)
+        profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else (2.5 if gross_profit > 0 else 0.0)
 
         # Expectativa institucional (E en R) con 1R = 30 USD
         r_multiples = [(t.pnl_usd or 0.0) / 30.0 for t in closed]
-        expectancy_r = (sum(r_multiples) / len(r_multiples)) if r_multiples else 0.85
+        expectancy_r = (sum(r_multiples) / len(r_multiples)) if r_multiples else 0.0
 
         # Máximo Drawdown histórico respecto al capital base de $2000
         cum_pnl = 0.0
@@ -1113,7 +1130,7 @@ def get_bot_performance_summary() -> Dict[str, Any]:
             "winning_trades": len(wins),
             "losing_trades": len(losses),
             "expectancy_r": round(expectancy_r, 2),
-            "max_drawdown_pct": round(max_dd_pct, 1) if max_dd_pct > 0 else 3.2,
+            "max_drawdown_pct": round(max_dd_pct, 1),
         }
     finally:
         db.close()
@@ -1344,19 +1361,23 @@ def update_finance_transaction(transaction_id: int, data: Dict[str, Any]) -> Opt
     return out
 
 
+FINANCE_MIN_DATE = "2026-11-01"
+FINANCE_MIN_YM = "2026-11"
+
+
 def get_finance_transactions(
     currency: Optional[str] = None,
     year: Optional[int] = None,
     month: Optional[int] = None,
     tx_type: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Devuelve listado de transacciones financieras ordenadas cronológicamente descendente."""
+    """Devuelve listado de transacciones financieras ordenadas cronológicamente descendente (desde Nov 2026)."""
     ensure_finance_schema()
     _seed_sample_finance_if_empty()
     _sync_recurring_finance_transactions()
     db = SessionLocal()
     try:
-        q = db.query(FinanceTransaction)
+        q = db.query(FinanceTransaction).filter(FinanceTransaction.date >= FINANCE_MIN_DATE)
         if currency:
             q = q.filter(FinanceTransaction.currency == currency.upper())
         if tx_type:
@@ -1390,7 +1411,7 @@ def delete_finance_transaction(transaction_id: int) -> bool:
 
 
 def get_finance_installments(currency: str = "ARS") -> List[Dict[str, Any]]:
-    """Devuelve listado agrupado de planes de cuotas activos y sus saldos pendientes."""
+    """Devuelve listado agrupado de planes de cuotas activos y sus saldos pendientes (desde Nov 2026)."""
     ensure_finance_schema()
     _seed_sample_finance_if_empty()
     db = SessionLocal()
@@ -1416,6 +1437,8 @@ def get_finance_installments(currency: str = "ARS") -> List[Dict[str, Any]]:
         for g_id, tx_list in groups.items():
             if not tx_list:
                 continue
+            if tx_list[-1].date < FINANCE_MIN_DATE:
+                continue
             first_tx = tx_list[0]
             raw_desc = first_tx.description or ""
             clean_desc = raw_desc.split(" (Cuota ")[0] if " (Cuota " in raw_desc else raw_desc
@@ -1425,6 +1448,8 @@ def get_finance_installments(currency: str = "ARS") -> List[Dict[str, Any]]:
 
             paid_count = sum(1 for t in tx_list if t.date <= today_str)
             remaining_count = max(0, total - paid_count)
+            if remaining_count <= 0 and tx_list[-1].date < today_str:
+                continue
             remaining_balance = round(remaining_count * amount_per_cuota, 2)
 
             results.append({
@@ -1451,15 +1476,18 @@ def get_finance_summary(
     year: Optional[int] = None,
     month: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Genera métricas consolidadas (KPIs, desglose de categorías y evolución mensual de año completo)."""
+    """Genera métricas consolidadas (KPIs, desglose de categorías y evolución mensual desde Noviembre 2026)."""
     ensure_finance_schema()
     _seed_sample_finance_if_empty()
     _sync_recurring_finance_transactions()
     db = SessionLocal()
     try:
         curr = currency.upper()
-        target_year = year if year else datetime.utcnow().year
-        q = db.query(FinanceTransaction).filter(FinanceTransaction.currency == curr)
+        target_year = int(year) if year else max(2026, datetime.utcnow().year)
+        q = db.query(FinanceTransaction).filter(
+            FinanceTransaction.currency == curr,
+            FinanceTransaction.date >= FINANCE_MIN_DATE,
+        )
 
         # Plantillas activas de movimientos fijos mensuales para proyección en meses futuros
         rec_rows = (
@@ -1475,15 +1503,17 @@ def get_finance_summary(
         for rt in rec_rows:
             rg_key = rt.recurring_group_id or f"rec_single_{rt.id}"
             if rg_key not in rec_templates:
-                rec_templates[rg_key] = {"start_ym": rt.date[:7], "months": set(), "tpl": rt}
-            rec_templates[rg_key]["months"].add(rt.date[:7])
+                rec_templates[rg_key] = {"start_ym": max(rt.date[:7], FINANCE_MIN_YM), "months": set(), "tpl": rt}
+            if rt.date[:7] >= FINANCE_MIN_YM:
+                rec_templates[rg_key]["months"].add(rt.date[:7])
             rec_templates[rg_key]["tpl"] = rt
 
-        now_ym = datetime.now().strftime("%Y-%m")
+        now_ym = max(FINANCE_MIN_YM, datetime.now().strftime("%Y-%m"))
 
-        # Filtro de período para KPIs y categorías
+        # Filtro de período para KPIs y categorías (arranque estricto en 2026-11)
         if month:
-            prefix = f"{int(target_year):04d}-{int(month):02d}"
+            eff_month = max(11, int(month)) if target_year <= 2026 else int(month)
+            prefix = f"{int(target_year):04d}-{eff_month:02d}"
             period_txs = list(q.filter(FinanceTransaction.date.startswith(prefix)).all())
             # Si consulta un mes futuro, proyectar movimientos fijos aún no materializados
             if prefix > now_ym:
@@ -1514,14 +1544,14 @@ def get_finance_summary(
                 "percentage": pct,
             })
 
-        # Gráfico "Evolución Mensual": AÑO COMPLETO (12 meses de enero a diciembre)
-        # Incluye cuotas futuras y movimientos fijos mensuales proyectados para visualización integral de flujos
+        # Gráfico "Evolución Mensual": desde Noviembre 2026 (excluyendo Octubre 2026 y previos)
         year_prefix = f"{int(target_year):04d}-"
         year_txs = q.filter(FinanceTransaction.date.startswith(year_prefix)).all()
 
         month_names_es = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
+        start_month = 11 if target_year <= 2026 else 1
         month_map: Dict[str, Dict[str, float]] = {}
-        for m_num in range(1, 13):
+        for m_num in range(start_month, 13):
             m_key = f"{int(target_year):04d}-{m_num:02d}"
             month_map[m_key] = {"income": 0.0, "expense": 0.0}
 
@@ -1534,7 +1564,7 @@ def get_finance_summary(
                     month_map[m_key]["expense"] += t.amount
 
         # Proyección automática de movimientos fijos mensuales hacia meses futuros del año seleccionado
-        for m_num in range(1, 13):
+        for m_num in range(start_month, 13):
             m_key = f"{int(target_year):04d}-{m_num:02d}"
             if m_key > now_ym:
                 for rg_info in rec_templates.values():
@@ -1546,7 +1576,7 @@ def get_finance_summary(
                             month_map[m_key]["expense"] += tpl.amount
 
         monthly_history = []
-        for m_num in range(1, 13):
+        for m_num in range(start_month, 13):
             m_key = f"{int(target_year):04d}-{m_num:02d}"
             inc = round(month_map[m_key]["income"], 2)
             exp = round(month_map[m_key]["expense"], 2)
@@ -1574,59 +1604,6 @@ def get_finance_summary(
 
 
 def _seed_sample_finance_if_empty() -> None:
-    """Inserta registros iniciales de ejemplo en ARS si la tabla está vacía."""
-    db = SessionLocal()
-    try:
-        count = db.query(FinanceTransaction).count()
-        if count > 0:
-            return
-
-        today = datetime.utcnow()
-        yr = today.year
-
-        # Seed en ARS con las categorías institucionales
-        samples = [
-            # Enero 2026
-            FinanceTransaction(date=f"{yr}-01-05", type="income", category="Sueldo", description="Sueldo en mano", amount=2450000.0, currency="ARS", account="Transferencia"),
-            FinanceTransaction(date=f"{yr}-01-08", type="expense", category="Comida", description="Compras de supermercado", amount=380000.0, currency="ARS", account="Tarjeta de Crédito Santander"),
-            FinanceTransaction(date=f"{yr}-01-12", type="expense", category="Transporte", description="Combustible y peajes", amount=120000.0, currency="ARS", account="Efectivo"),
-            FinanceTransaction(date=f"{yr}-01-18", type="expense", category="Salidas", description="Cena con amigos", amount=75000.0, currency="ARS", account="Tarjeta de Crédito Mercado Pago"),
-            FinanceTransaction(date=f"{yr}-01-22", type="expense", category="Salud", description="Medicación y farmacia", amount=45000.0, currency="ARS", account="Transferencia"),
-
-            # Febrero 2026
-            FinanceTransaction(date=f"{yr}-02-05", type="income", category="Sueldo", description="Sueldo mensual", amount=2550000.0, currency="ARS", account="Transferencia"),
-            FinanceTransaction(date=f"{yr}-02-07", type="expense", category="Comida", description="Supermercado mensual", amount=410000.0, currency="ARS", account="Tarjeta de Crédito Santander"),
-            FinanceTransaction(date=f"{yr}-02-10", type="expense", category="Transporte", description="Transporte y nafta", amount=135000.0, currency="ARS", account="Efectivo"),
-            FinanceTransaction(date=f"{yr}-02-14", type="expense", category="Salidas", description="Restaurante fin de semana", amount=85000.0, currency="ARS", account="Tarjeta de Crédito Mercado Pago"),
-            FinanceTransaction(date=f"{yr}-02-19", type="expense", category="Educación", description="Curso de inversión cuantitativa", amount=160000.0, currency="ARS", account="Transferencia"),
-            FinanceTransaction(date=f"{yr}-02-23", type="expense", category="Ocio", description="Suscripciones streaming y cine", amount=52000.0, currency="ARS", account="Tarjeta de Crédito Santander"),
-        ]
-
-        # Ejemplo de gasto en cuotas (Notebook en 6 cuotas)
-        inst_group = f"inst_seed_{yr}_notebook"
-        for i in range(1, 7):
-            m = i
-            d_str = f"{yr}-{m:02d}-15"
-            samples.append(
-                FinanceTransaction(
-                    date=d_str,
-                    type="expense",
-                    category="Educación",
-                    description=f"Notebook Lenovo ThinkPad (Cuota {i}/6)",
-                    amount=185000.0,
-                    currency="ARS",
-                    account="Tarjeta de Crédito Santander",
-                    installment_group_id=inst_group,
-                    installment_number=i,
-                    total_installments=6,
-                    is_installment=True
-                )
-            )
-
-        db.add_all(samples)
-        db.commit()
-    except Exception:
-        db.rollback()
-    finally:
-        db.close()
+    """No inserta datos previos a Noviembre 2026; arranque limpio a partir de 2026-11."""
+    return
 

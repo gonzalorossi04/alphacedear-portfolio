@@ -35,6 +35,7 @@ export interface PortfolioKPI {
   realized_pnl_usd_ccl?: number;
   total_pnl_usd_ccl?: number;
   total_return_pct_usd_ccl?: number;
+  portfolio_beta?: number;
   open_count: number;
   closed_count: number;
   anomalies_count: number;
@@ -88,6 +89,7 @@ export interface OpenPosition {
   extended_price_usd?: number | null;
   next_earnings_date?: string | null;
   earnings_business_days?: number | null;
+  beta?: number;
 }
 
 export interface ClosedPosition {
@@ -136,6 +138,7 @@ export interface PortfolioMetaItem {
 
 export interface PortfolioResponse {
   portfolio_id?: string;
+  portfolio_beta?: number;
   kpi: PortfolioKPI;
   open_positions: OpenPosition[];
   closed_positions: ClosedPosition[];

@@ -847,6 +847,11 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   const portFinal = performanceData?.period_return_pct ?? 0;
   const spyFinal = performanceData?.benchmark_spy_pct ?? null;
   const qqqFinal = performanceData?.benchmark_qqq_pct ?? null;
+  const rawPortfolioBeta = data?.portfolio_beta ?? kpi?.portfolio_beta;
+  const portfolioBeta =
+    typeof rawPortfolioBeta === 'number' && !isNaN(rawPortfolioBeta)
+      ? rawPortfolioBeta.toFixed(2)
+      : undefined;
 
   return (
     <div className="space-y-6 text-[#0F172A] font-sans">
@@ -888,7 +893,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           </button>
         </div>
 
-        {/* Toggle Moneda (ARS / USD) y Modo Privacidad */}
+        {/* Toggle Moneda (ARS / USD), Beta de Cartera y Modo Privacidad */}
         <div className="flex items-center gap-2 sm:gap-3">
           <button
             onClick={togglePrivateMode}
@@ -899,6 +904,15 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           >
             {isPrivateMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
+
+          {/* Desktop (>= 768px): Píldora de Beta al lado del ícono del ojo */}
+          <div
+            className="hidden md:flex bg-[#F7F8FA] border border-[#D8DEE6] px-2.5 py-1 rounded-lg text-xs font-bold text-[#0F172A] items-center gap-1 shadow-sm tabular-nums"
+            title="Beta ponderado de la cartera vs S&P 500"
+          >
+            <span className="text-[#64748B] text-[10px] font-semibold">BETA</span>
+            <span>{portfolioBeta ?? '1.00'}</span>
+          </div>
 
           <div className="flex items-center rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-1 text-xs shadow-sm">
             <button
@@ -921,6 +935,15 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             >
               USD
             </button>
+          </div>
+
+          {/* Mobile (< 768px): Píldora de Beta al lado del botón de moneda (USD / ARS) */}
+          <div
+            className="flex md:hidden bg-[#F7F8FA] border border-[#D8DEE6] px-2 py-0.5 rounded-lg text-[11px] font-bold text-[#0F172A] items-center gap-1 shadow-sm tabular-nums"
+            title="Beta ponderado de la cartera vs S&P 500"
+          >
+            <span className="text-[#64748B] text-[10px] font-semibold">BETA</span>
+            <span>{portfolioBeta ?? '1.00'}</span>
           </div>
         </div>
       </div>
@@ -956,10 +979,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           </div>
         </div>
 
-        {/* 3. Ganancia Abierta */}
+        {/* 3. P&L Abierto */}
         <div className="col-span-1 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] px-3 py-3.5 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between overflow-hidden min-w-0">
           <div className="flex items-center justify-between gap-1.5 min-w-0">
-            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-[11px] sm:text-xs truncate">GANANCIA ABIERTA</span>
+            <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-[11px] sm:text-xs truncate">P&L Abierto</span>
             <span className={`text-[10px] sm:text-xs font-bold uppercase tracking-wider px-1.5 sm:px-2 py-0.5 rounded-md tabular-nums shrink-0 ${
               unrealizedPnl >= 0 ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FFF1F2] text-[#E11D48]'
             }`}>
@@ -1432,7 +1455,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       {cleanTicker}
                     </div>
                     <div className="text-[12px] text-[#64748B] font-semibold tabular-nums truncate leading-tight">
-                      {posWeight.toFixed(1)}% cartera
+                      {posWeight.toFixed(1)}%
                     </div>
                   </div>
                 </div>
@@ -1571,7 +1594,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                         <StockLogo ticker={pos.symbol_ba} size="md" />
                         <div className="min-w-0 overflow-hidden">
                           <div className="font-extrabold text-[#0F172A] text-[16px] md:text-[17px] tracking-tight truncate">{cleanTicker}</div>
-                          <div className="text-[13px] md:text-[14px] text-[#64748B] font-semibold tabular-nums truncate">{posWeight.toFixed(1)}% cartera</div>
+                          <div className="text-[13px] md:text-[14px] text-[#64748B] font-semibold tabular-nums truncate">{posWeight.toFixed(1)}%</div>
                         </div>
                       </div>
                     </td>

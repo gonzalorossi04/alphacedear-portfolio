@@ -304,7 +304,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
   };
 
   return (
-    <div className="pt-4 md:pt-6 space-y-6 font-sans">
+    <div className="space-y-6 font-sans">
 
       {/* ── 1. CABECERA DE COMANDO DEL BOT ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
@@ -359,7 +359,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
         </div>
 
         {/* 2. Barra de Métricas Sub-Cuenta Alpaca USD 2.000 */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3 p-3.5 rounded-xl border border-[#D8DEE6] bg-white">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4 p-3.5 rounded-xl border border-[#D8DEE6] bg-white">
           <div>
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
               CAPITAL TOTAL (EQUITY)
@@ -396,26 +396,6 @@ export const SwingTab: React.FC<SwingTabProps> = ({
               <span className="text-[11px] font-bold text-[#64748B]">
                 ({(capitalEnRiesgo / 30).toFixed(1)}R)
               </span>
-            </div>
-          </div>
-
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
-              ESTADO CUENTA
-            </span>
-            <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-[#EDEFF4] text-[#475569]">
-                {alpacaAccount?.paper_mode ? 'Paper Mode' : 'Live Trading'}
-              </span>
-              {(alpacaAccount?.equity ?? 2000) >= 2000 ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
-                  Reg T OK
-                </span>
-              ) : (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/10 text-amber-700 border border-amber-500/20" title="Requiere balance ≥ USD 2.000 según FINRA Reg T para ventas en corto">
-                  Margin Warning
-                </span>
-              )}
             </div>
           </div>
         </div>
@@ -774,11 +754,11 @@ export const SwingTab: React.FC<SwingTabProps> = ({
         )}
       </div>
 
-      {/* ── 4. SECCIÓN 3: HISTORIAL DE OPERACIONES CERRADAS ── */}
+      {/* ── 4. SECCIÓN 3: HISTORIAL ── */}
       <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A]">
-            Historial de operaciones cerradas
+            Historial
           </h3>
           <span className="text-xs font-semibold text-[#64748B]">
             {closedTrades.length} registradas

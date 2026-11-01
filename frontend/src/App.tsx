@@ -250,7 +250,7 @@ export const App: React.FC = () => {
             />
 
             {/* Contenido Principal por Pestañas */}
-            <main className="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-24 md:pb-12 overflow-x-hidden">
+            <main className="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-6 pt-4 sm:pt-6 pb-24 md:pb-12 overflow-x-hidden">
               {activeTab === 'portfolio' && (
                 <PortfolioTab
                   data={portfolio}

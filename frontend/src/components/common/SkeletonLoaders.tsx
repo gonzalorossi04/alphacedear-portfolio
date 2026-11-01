@@ -94,10 +94,7 @@ export const PortfolioSkeleton: React.FC = () => (
 );
 
 export const ScreenerSkeleton: React.FC = () => (
-  <div className="space-y-5 font-sans">
-    <div className="flex items-center justify-between">
-      <Skeleton className="h-9 w-28 rounded-full" />
-    </div>
+  <div className="space-y-6 font-sans">
     <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 space-y-3">
       {Array.from({ length: 10 }).map((_, idx) => (
         <div key={idx} className="flex items-center justify-between gap-4 py-3 border-b last:border-b-0 border-[#E6E9EF]">
