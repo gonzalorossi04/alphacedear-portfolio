@@ -359,8 +359,8 @@ export const SwingTab: React.FC<SwingTabProps> = ({
         </div>
 
         {/* 2. Barra de Métricas Sub-Cuenta Alpaca USD 2.000 */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4 p-3.5 rounded-xl border border-[#D8DEE6] bg-white">
-          <div>
+        <div className="w-full grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6 md:gap-8 items-center sm:divide-x sm:divide-[#E2E8F0] p-4 sm:px-6 sm:py-4 rounded-xl border border-[#D8DEE6] bg-white">
+          <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
               CAPITAL TOTAL (EQUITY)
             </span>
@@ -376,7 +376,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
             </div>
           </div>
 
-          <div>
+          <div className="min-w-0 pt-3 sm:pt-0 border-t sm:border-t-0 border-[#E2E8F0] sm:pl-6 md:pl-8">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
               CASH DISPONIBLE
             </span>
@@ -385,7 +385,7 @@ export const SwingTab: React.FC<SwingTabProps> = ({
             </span>
           </div>
 
-          <div>
+          <div className="min-w-0 pt-3 sm:pt-0 border-t sm:border-t-0 border-[#E2E8F0] sm:pl-6 md:pl-8">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block truncate">
               CAPITAL EN RIESGO
             </span>

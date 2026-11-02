@@ -704,8 +704,8 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   }, [barDataItems]);
 
   // Detector de próximos balances en cartera abierta (0 a 5 días hábiles inclusive)
-  const upcomingEarningsBannerText = useMemo(() => {
-    if (!open_positions || open_positions.length === 0) return null;
+  const upcomingEarningsItems = useMemo<string[]>(() => {
+    if (!open_positions || open_positions.length === 0) return [];
 
     const upcoming = open_positions
       .filter(
@@ -717,10 +717,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
       )
       .sort((a, b) => (a.earnings_business_days ?? 99) - (b.earnings_business_days ?? 99));
 
-    if (upcoming.length === 0) return null;
+    if (upcoming.length === 0) return [];
 
     const weekdays = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-    const parts = upcoming.map((pos) => {
+    return upcoming.map((pos) => {
       const ticker = (pos.underlying_usd || pos.symbol_ba.replace(/\.BA$/i, '')).toUpperCase();
       const iso = String(pos.next_earnings_date).slice(0, 10);
       const [yr, mo, dy] = iso.split('-').map(Number);
@@ -742,8 +742,6 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
 
       return `${ticker} el ${dateLabel} (${bdaysLabel})`;
     });
-
-    return parts.join(' • ');
   }, [open_positions]);
 
   const handleSaveTransaction = async (e: React.FormEvent) => {
@@ -894,7 +892,16 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         </div>
 
         {/* Toggle Moneda (ARS / USD), Beta de Cartera y Modo Privacidad */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5 md:gap-3">
+          {/* Desktop (>= 768px): Píldora de Beta a la izquierda del ícono del ojo */}
+          <div
+            className="hidden md:flex bg-[#F7F8FA] border border-[#D8DEE6] px-2.5 py-1 rounded-lg text-xs font-bold text-[#0F172A] items-center gap-1 shadow-sm tabular-nums"
+            title="Beta ponderado de la cartera vs S&P 500"
+          >
+            <span className="text-[#64748B] text-[10px] font-semibold">BETA</span>
+            <span>{portfolioBeta ?? '1.00'}</span>
+          </div>
+
           <button
             onClick={togglePrivateMode}
             className={`flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] hover:bg-[#EDEFF4] transition-all shadow-sm ${
@@ -904,15 +911,6 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           >
             {isPrivateMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
-
-          {/* Desktop (>= 768px): Píldora de Beta al lado del ícono del ojo */}
-          <div
-            className="hidden md:flex bg-[#F7F8FA] border border-[#D8DEE6] px-2.5 py-1 rounded-lg text-xs font-bold text-[#0F172A] items-center gap-1 shadow-sm tabular-nums"
-            title="Beta ponderado de la cartera vs S&P 500"
-          >
-            <span className="text-[#64748B] text-[10px] font-semibold">BETA</span>
-            <span>{portfolioBeta ?? '1.00'}</span>
-          </div>
 
           <div className="flex items-center rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-1 text-xs shadow-sm">
             <button
@@ -1378,12 +1376,21 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
 
       {/* ── AVISO SUTIL DE BALANCES PRÓXIMOS + TABLA DE POSICIONES ABIERTAS ── */}
       <div>
-        {upcomingEarningsBannerText && (
-          <div className="bg-[#F7F8FA] border border-[#D8DEE6] rounded-xl px-4 py-2.5 mb-3 flex items-center flex-wrap text-xs md:text-sm font-semibold text-[#0F172A]">
-            <Bell className="w-4 h-4 text-amber-500 mr-1.5 shrink-0" />
-            <BarChart2 className="w-4 h-4 text-blue-500 mr-2 shrink-0" />
-            <span className="font-extrabold mr-1.5">Próximos balances en cartera:</span>
-            <span>{upcomingEarningsBannerText}</span>
+        {upcomingEarningsItems.length > 0 && (
+          <div className="bg-[#F7F8FA] border border-[#D8DEE6] rounded-xl px-4 py-3 mb-3 flex flex-col gap-1.5 text-xs md:text-sm font-semibold text-[#0F172A]">
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 text-amber-500 shrink-0" />
+              <BarChart2 className="w-4 h-4 text-blue-500 shrink-0" />
+              <span className="font-extrabold">Próximos balances en cartera:</span>
+            </div>
+            <ul className="pl-6 space-y-1">
+              {upcomingEarningsItems.map((item, idx) => (
+                <li key={idx} className="flex items-start gap-1.5 leading-snug">
+                  <span className="text-[#64748B] font-extrabold select-none">•</span>
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 

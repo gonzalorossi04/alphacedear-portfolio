@@ -390,6 +390,25 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
 
   const fmtDec = (n: number, dec = 1) => Number(n).toFixed(dec).replace('.', ',');
 
+  const formatDateDDMMYYYY = (dateStr?: string | null): string => {
+    if (!dateStr) return '—';
+    const raw = String(dateStr).trim();
+    if (!raw) return '—';
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(raw)) return raw;
+    const datePart = raw.slice(0, 10);
+    const parts = datePart.split('-');
+    if (
+      parts.length === 3 &&
+      parts[0].length === 4 &&
+      parts[1].length === 2 &&
+      parts[2].length === 2
+    ) {
+      const [year, month, day] = parts;
+      return `${day}/${month}/${year}`;
+    }
+    return raw;
+  };
+
   const formatMCap = (v: number) => {
     if (v >= 1e12) return `$${fmtDec(v / 1e12, 2)}T`;
     if (v >= 1e9) return `$${fmtDec(v / 1e9, 2)}B`;
@@ -1286,7 +1305,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
               <tbody className="divide-y divide-[#D8DEE6]">
                 {earnings.last_4_quarters.map((q, idx) => (
                   <tr key={idx} className="hover:bg-[#EDEFF4] transition-colors">
-                    <td className="py-2.5 px-3 font-bold text-[#0F172A]">{q.quarter}</td>
+                    <td className="py-2.5 px-3 font-bold text-[#0F172A] tabular-nums">{formatDateDDMMYYYY(q.quarter)}</td>
                     <td className="py-2.5 px-3 text-[#64748B] tabular-nums font-semibold">{q.eps_estimate ?? '—'}</td>
                     <td className="py-2.5 px-3 font-bold text-[#0F172A] tabular-nums">{q.eps_actual ?? '—'}</td>
                     <td className="py-2.5 px-3 tabular-nums font-extrabold">
@@ -1384,7 +1403,9 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
                   }`}>
                     {item.sentiment}
                   </span>
-                  <span className="text-[10px] font-semibold text-[#94A3B8]">{item.published}</span>
+                  <span className="text-[10px] font-semibold text-[#94A3B8] tabular-nums">
+                    {item.published ? item.published.replace(/^(\d{4})-(\d{2})-(\d{2})/, '$3/$2/$1') : ''}
+                  </span>
                 </div>
                 <h4 className="text-xs font-bold text-[#0F172A] line-clamp-2">{item.title}</h4>
                 <p className="text-[11px] text-[#64748B] line-clamp-2 mt-1">{item.summary}</p>

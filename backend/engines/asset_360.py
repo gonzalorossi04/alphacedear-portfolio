@@ -53,6 +53,16 @@ def analyze_sentiment(text: str) -> str:
 # BALANCES Y GUIDANCE
 # ─────────────────────────────────────────────────────────────────────────────
 
+def format_date_ddmmyyyy(raw_val: Any) -> str:
+    """Convierte cadenas YYYY-MM-DD (o fechas pandas/datetime) a DD/MM/YYYY sin desfases de zona horaria."""
+    s = str(raw_val.date() if hasattr(raw_val, "date") else raw_val).strip()
+    date_part = s[:10]
+    parts = date_part.split("-")
+    if len(parts) == 3 and len(parts[0]) == 4 and parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit():
+        return f"{parts[2]}/{parts[1]}/{parts[0]}"
+    return s
+
+
 def get_earnings_history(ticker: yf.Ticker) -> List[Dict[str, Any]]:
     """Ultimos 4 trimestres: EPS Estimado vs Real y % Surprise."""
     try:
@@ -80,7 +90,7 @@ def get_earnings_history(ticker: yf.Ticker) -> List[Dict[str, Any]]:
             beat_miss = "BEAT"    if (surprise_pct is not None and surprise_pct >  0.5) else \
                         "MISS"    if (surprise_pct is not None and surprise_pct < -0.5) else "IN-LINE"
             records.append({
-                "quarter":      str(row.name.date() if hasattr(row.name, "date") else row.name),
+                "quarter":      format_date_ddmmyyyy(row.name),
                 "eps_estimate": round(float(eps_est), 4)  if eps_est  is not None else None,
                 "eps_actual":   round(float(eps_act), 4)  if eps_act  is not None else None,
                 "surprise_pct": surprise_pct,
