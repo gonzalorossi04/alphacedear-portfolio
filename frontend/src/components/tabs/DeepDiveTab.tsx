@@ -381,7 +381,8 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
   const scoreVal = score?.hybrid_score ?? 75;
   const signal = score?.signal || (scoreVal >= 65 ? 'OPORTUNIDAD' : scoreVal <= 35 ? 'CAUTELA' : 'NEUTRAL');
   const isScoreBull = scoreVal >= 65 || signal.includes('OPORTUNIDAD') || signal.includes('COMPRA');
-  const isScoreBear = scoreVal <= 35 || signal.includes('CAUTELA') || signal.includes('VENTA');
+  const isScoreBear = scoreVal <= 35 || signal.includes('CAUTELA') || signal.includes('VENTA') || signal.includes('REDUCIR');
+  const isReducirVenta = signal.toUpperCase().includes('REDUCIR') && signal.toUpperCase().includes('VENTA');
 
   // Multiples y Profitability (100% poblados sin guiones vacíos)
   const effectiveMCap = Number(bloomberg?.profile?.market_cap) > 0
@@ -627,7 +628,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-3 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
           <div className="flex items-center justify-between gap-1 w-full">
             <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-[10px] sm:text-xs shrink-0">PRECIO &amp; FAIR VALUE</span>
-            <span className="text-[9px] sm:text-xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-[#EDEFF4] text-[#0052FF] whitespace-nowrap">
+            <span className="hidden md:inline-block text-[9px] sm:text-xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-[#EDEFF4] text-[#0052FF] whitespace-nowrap">
               USD
             </span>
           </div>
@@ -666,10 +667,22 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-3 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col justify-between relative overflow-hidden">
           <div className="flex items-start justify-between gap-1 w-full">
             <span className="font-sans font-bold uppercase tracking-wider text-[#64748B] text-[10px] sm:text-xs">SCORE OPORTUNIDAD</span>
-            <span className={`text-[9px] sm:text-xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
+            <span className={`text-[9px] sm:text-xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md shrink-0 ${
+              isReducirVenta ? 'md:whitespace-nowrap' : 'whitespace-nowrap'
+            } ${
               isScoreBull ? 'bg-[#ECFDF5] text-[#059669]' : isScoreBear ? 'bg-[#FFF1F2] text-[#E11D48]' : 'bg-[#FFFBEB] text-[#D97706]'
             }`}>
-              {signal}
+              {isReducirVenta ? (
+                <>
+                  <span className="flex md:hidden flex-col items-center leading-tight">
+                    <span>REDUCIR</span>
+                    <span>VENTA</span>
+                  </span>
+                  <span className="hidden md:inline">{signal}</span>
+                </>
+              ) : (
+                signal
+              )}
             </span>
           </div>
           <div className="mt-1.5 text-[20px] sm:text-3xl font-sans font-extrabold tracking-tight text-[#0052FF] tabular-nums">
@@ -735,7 +748,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#10B981]">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#10B981]">
-                Máximo Proyectado (12M)
+                Máximo Proyectado
               </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
                 {formatMoney(forecast.target_high, false, 'USD')}
@@ -750,7 +763,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#0052FF]">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#0052FF]">
-                Promedio Consenso (12M)
+                Promedio Consenso
               </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
                 {formatMoney(forecast.target_mean, false, 'USD')}
@@ -765,7 +778,7 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
           <div className="rounded-xl bg-[#EDEFF4] p-3.5 flex items-center justify-between border-l-4 border-[#EF4444]">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#EF4444]">
-                Mínimo Proyectado (12M)
+                Mínimo Proyectado
               </div>
               <div className="text-xl font-extrabold text-[#0F172A] tabular-nums mt-0.5">
                 {formatMoney(forecast.target_low, false, 'USD')}
@@ -1140,10 +1153,10 @@ export const DeepDiveTab: React.FC<DeepDiveTabProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-[#EDEFF4] text-[#64748B] text-xs uppercase font-extrabold border-b border-[#D8DEE6]">
                 <tr>
-                  <th className="py-2.5 px-3">Indicador</th>
-                  <th className="py-2.5 px-3 text-right">Nivel ($)</th>
-                  <th className="py-2.5 px-3 text-right">Distancia %</th>
-                  <th className="py-2.5 px-3 text-right">Tendencia</th>
+                  <th className="py-2.5 px-2 sm:px-3 whitespace-nowrap">Indicador</th>
+                  <th className="py-2.5 px-2 sm:px-3 text-right whitespace-nowrap">Nivel</th>
+                  <th className="py-2.5 px-2 sm:px-3 text-right whitespace-nowrap">Distancia</th>
+                  <th className="py-2.5 px-2 sm:px-3 text-right whitespace-nowrap">Tend.</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#D8DEE6] font-semibold">

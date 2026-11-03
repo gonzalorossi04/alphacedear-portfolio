@@ -30,7 +30,7 @@ export const StockLogo: React.FC<StockLogoProps> = ({ ticker, size = 'md', class
   if (!cleanTicker || attempt === 3) {
     return (
       <div
-        className={`flex shrink-0 items-center justify-center rounded-xl font-extrabold font-sans bg-[#EDEFF4] text-[#0F172A] border border-[#D8DEE6] select-none shadow-sm ${sizeClasses} ${className}`}
+        className={`flex shrink-0 items-center justify-center overflow-hidden rounded-lg font-extrabold font-sans bg-[#EDEFF4] text-[#0F172A] border border-[#D8DEE6] select-none shadow-sm ${sizeClasses} ${className}`}
       >
         {initials}
       </div>
@@ -44,14 +44,14 @@ export const StockLogo: React.FC<StockLogoProps> = ({ ticker, size = 'md', class
 
   return (
     <div
-      className={`relative shrink-0 overflow-hidden rounded-xl bg-[#F7F8FA] border border-[#D8DEE6] shadow-sm flex items-center justify-center p-1 ${sizeClasses} ${className}`}
+      className={`relative shrink-0 overflow-hidden rounded-lg bg-[#F7F8FA] border border-[#D8DEE6] shadow-sm flex items-center justify-center [&_svg]:w-full [&_svg]:h-full [&_svg]:object-cover ${sizeClasses} ${className}`}
     >
       <img
         src={src}
         alt={cleanTicker}
         loading="lazy"
         onError={handleError}
-        className="w-full h-full object-contain"
+        className="w-full h-full object-cover block"
       />
     </div>
   );

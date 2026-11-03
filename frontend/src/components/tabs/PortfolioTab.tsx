@@ -22,7 +22,8 @@ import {
   Sun,
   Moon,
   Bell,
-  BarChart2
+  BarChart2,
+  PieChart as PieChartIcon
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -31,9 +32,12 @@ import {
   CartesianGrid,
   XAxis, 
   YAxis, 
-  Tooltip 
+  Tooltip,
+  PieChart,
+  Pie,
+  Cell
 } from 'recharts';
-import { PortfolioResponse, PerformanceResponse, MonthlyReturnItem, YearlyReturnItem, Transaction } from '../../types';
+import { PortfolioResponse, PerformanceResponse, MonthlyReturnItem, YearlyReturnItem, Transaction, SectorExposureItem } from '../../types';
 import { addTransaction, updateTransaction, deleteTransaction, fetchPortfolio, fetchPerformance, fetchCedearCatalog } from '../../services/api';
 import { StockLogo } from '../common/StockLogo';
 import { PortfolioSkeleton, ChartSkeleton } from '../common/SkeletonLoaders';
@@ -156,6 +160,15 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     const iso = normalizeIsoDate(rawDate);
     const parts = iso.split('-');
     if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    return rawDate;
+  };
+
+  // Formato compacto móvil dd/mm/yy para Historial de Transacciones (< 768px)
+  const formatTxDateShort = (rawDate: string): string => {
+    if (!rawDate) return '';
+    const iso = normalizeIsoDate(rawDate);
+    const parts = iso.split('-');
+    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}`;
     return rawDate;
   };
 
@@ -744,6 +757,54 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     });
   }, [open_positions]);
 
+  // Exposición sectorial consolidada (desde /api/portfolio o fallback local sobre posiciones abiertas sin liquidez)
+  const sectorExposureItems = useMemo<SectorExposureItem[]>(() => {
+    if (Array.isArray(data?.sector_exposure) && data!.sector_exposure.length > 0) {
+      return data!.sector_exposure.map((item) => ({
+        ...item,
+        weight_pct: Number(item.weight_pct ?? item.percentage ?? 0),
+      }));
+    }
+    if (!open_positions || open_positions.length === 0) return [];
+
+    const liquidityKeys = new Set(['CASH', 'LIQUIDEZ', 'CAUCION', 'MONEY_MARKET', 'FCI_MM', 'EFECTIVO']);
+    const mapMacro = (raw: string, typeStr: string): string | null => {
+      const u = (raw || '').trim().toUpperCase();
+      const t = (typeStr || '').trim().toUpperCase();
+      if (liquidityKeys.has(u) || liquidityKeys.has(t)) return null;
+      if (t === 'ETF' || u.includes('ETF')) return 'Índices / ETFs';
+      if (t === 'BOND' || u.includes('BOND')) return 'Renta Fija';
+      if (u.includes('REIT') || u.includes('REAL ESTATE')) return 'Inmobiliario';
+      if (u.includes('PHARMA') || u.includes('BIOTECH') || u.includes('HEALTH') || u.includes('MEDICAL')) return 'Salud';
+      if (u.includes('OIL') || u.includes('GAS') || u.includes('ENERGY') || u.includes('SOLAR') || u.includes('UTILITIES') || u.includes('NUCLEAR')) return 'Energía';
+      if (u.includes('BANK') || u.includes('FINTECH') || u.includes('PAYMENT') || u.includes('INSURANCE') || u.includes('BROKER') || u.includes('FINANC')) return 'Finanzas';
+      if (u.includes('MINING') || u.includes('GOLD') || u.includes('STEEL') || u.includes('CHEMICAL') || u.includes('LITHIUM')) return 'Materiales';
+      if (u.includes('TELECOM') || u.includes('STREAMING') || u.includes('MEDIA') || u.includes('GAMING')) return 'Comunicaciones';
+      if (u.includes('BIG TECH') || u.includes('SEMIS') || u.includes('SOFTWARE') || u.includes('CLOUD') || u.includes('AI') || u.includes('HARDWARE') || u.includes('SECURITY')) return 'Tecnología';
+      if (u.includes('RETAIL') || u.includes('E-COMMERCE') || u.includes('BEVERAGE') || u.includes('FOOD') || u.includes('AUTO') || u.includes('TRAVEL') || u.includes('CONSUMER')) return 'Consumo';
+      if (u.includes('AEROSPACE') || u.includes('DEFENSE') || u.includes('INDUSTRIAL') || u.includes('LOGISTICS') || u.includes('MACHINERY')) return 'Industria';
+      return raw || 'Otros';
+    };
+
+    const buckets: Record<string, number> = {};
+    let total = 0;
+    for (const pos of open_positions) {
+      const sec = mapMacro(pos.sector, pos.asset_type);
+      if (!sec) continue;
+      const val = Number(pos.current_value_usd_ccl ?? pos.current_value_usd ?? pos.current_value_ars ?? 0);
+      if (val <= 0) continue;
+      buckets[sec] = (buckets[sec] || 0) + val;
+      total += val;
+    }
+    if (total <= 0) return [];
+    return Object.entries(buckets)
+      .map(([sector, val]) => ({
+        sector,
+        weight_pct: Number(((val / total) * 100).toFixed(2)),
+      }))
+      .sort((a, b) => b.weight_pct - a.weight_pct);
+  }, [data?.sector_exposure, open_positions]);
+
   const handleSaveTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmittingTx(true);
@@ -845,11 +906,33 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
   const portFinal = performanceData?.period_return_pct ?? 0;
   const spyFinal = performanceData?.benchmark_spy_pct ?? null;
   const qqqFinal = performanceData?.benchmark_qqq_pct ?? null;
-  const rawPortfolioBeta = data?.portfolio_beta ?? kpi?.portfolio_beta;
+  const rawPortfolioBeta = data?.portfolio_beta ?? data?.summary?.portfolio_beta ?? kpi?.portfolio_beta;
   const portfolioBeta =
     typeof rawPortfolioBeta === 'number' && !isNaN(rawPortfolioBeta)
       ? rawPortfolioBeta.toFixed(2)
       : undefined;
+
+  const rawMaxDrawdown = Number(data?.summary?.max_drawdown ?? kpi?.max_drawdown ?? 0);
+  const safeMaxDrawdown = Number.isFinite(rawMaxDrawdown) ? rawMaxDrawdown : 0;
+  const maxDrawdown = safeMaxDrawdown.toFixed(1);
+  const isMaxDdNeg = safeMaxDrawdown < 0;
+
+  const rawSortino = Number(data?.summary?.sortino_ratio ?? kpi?.sortino_ratio ?? 0);
+  const safeSortino = Number.isFinite(rawSortino) ? rawSortino : 0;
+  const sortinoRatio = safeSortino.toFixed(2);
+
+  const sectorColors = [
+    '#0052FF',
+    '#0EA5E9',
+    '#10B981',
+    '#6366F1',
+    '#F59E0B',
+    '#EC4899',
+    '#14B8A6',
+    '#8B5CF6',
+    '#F43F5E',
+    '#64748B',
+  ];
 
   return (
     <div className="space-y-6 text-[#0F172A] font-sans">
@@ -891,20 +974,38 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
           </button>
         </div>
 
-        {/* Toggle Moneda (ARS / USD), Beta de Cartera y Modo Privacidad */}
-        <div className="flex items-center gap-2 sm:gap-2.5 md:gap-3">
-          {/* Desktop (>= 768px): Píldora de Beta a la izquierda del ícono del ojo */}
-          <div
-            className="hidden md:flex bg-[#F7F8FA] border border-[#D8DEE6] px-2.5 py-1 rounded-lg text-xs font-bold text-[#0F172A] items-center gap-1 shadow-sm tabular-nums"
-            title="Beta ponderado de la cartera vs S&P 500"
-          >
-            <span className="text-[#64748B] text-[10px] font-semibold">BETA</span>
-            <span>{portfolioBeta ?? '1.00'}</span>
+        {/* Toggle Moneda (ARS / USD), Píldoras BETA / Max DD / Sortino y Modo Privacidad */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 md:gap-2.5 max-w-full">
+          {/* Desktop (>= 768px): Píldoras BETA, Max DD y Sortino junto al ícono de visibilidad */}
+          <div className="hidden md:flex items-center gap-2 tabular-nums">
+            <div
+              className="bg-[#F7F8FA] border border-[#D8DEE6] px-2.5 py-1 rounded-lg text-xs font-bold text-[#0F172A] flex items-center gap-1 shadow-sm"
+              title="Beta ponderado de la cartera vs S&P 500"
+            >
+              <span className="text-[#64748B] text-[10px] font-semibold uppercase">BETA</span>
+              <span>{portfolioBeta ?? '1.00'}</span>
+            </div>
+
+            <div
+              className="bg-[#F7F8FA] border border-[#D8DEE6] px-2.5 py-1 rounded-lg text-xs font-bold text-[#0F172A] flex items-center gap-1 shadow-sm"
+              title="Máxima caída porcentual histórica desde un pico (TWR)"
+            >
+              <span className="text-[#64748B] text-[10px] font-semibold uppercase">Max DD</span>
+              <span className={isMaxDdNeg ? 'text-[#E11D48]' : ''}>{maxDrawdown}%</span>
+            </div>
+
+            <div
+              className="bg-[#F7F8FA] border border-[#D8DEE6] px-2.5 py-1 rounded-lg text-xs font-bold text-[#0F172A] flex items-center gap-1 shadow-sm"
+              title="Ratio de Sortino anualizado (volatilidad de retornos negativos)"
+            >
+              <span className="text-[#64748B] text-[10px] font-semibold uppercase">Sortino</span>
+              <span>{sortinoRatio}</span>
+            </div>
           </div>
 
           <button
             onClick={togglePrivateMode}
-            className={`flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] hover:bg-[#EDEFF4] transition-all shadow-sm ${
+            className={`flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] hover:bg-[#EDEFF4] transition-all shadow-sm shrink-0 ${
               isPrivateMode ? 'text-[#0052FF] border-[#0052FF]/30' : 'text-[#64748B] hover:text-[#0F172A]'
             }`}
             title={isPrivateMode ? "Mostrar valores" : "Ocultar valores"}
@@ -912,10 +1013,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             {isPrivateMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
 
-          <div className="flex items-center rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-1 text-xs shadow-sm">
+          <div className="flex items-center rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-1 text-xs shadow-sm shrink-0">
             <button
               onClick={() => setCurrency('ARS')}
-              className={`rounded-xl px-3.5 py-1.5 font-extrabold transition-all ${
+              className={`rounded-xl px-2.5 sm:px-3.5 py-1 sm:py-1.5 font-extrabold transition-all ${
                 currency === 'ARS'
                   ? 'bg-[#0052FF] text-white shadow-sm'
                   : 'text-[#64748B] hover:text-[#0F172A]'
@@ -925,7 +1026,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             </button>
             <button
               onClick={() => setCurrency('USD')}
-              className={`rounded-xl px-3.5 py-1.5 font-extrabold transition-all ${
+              className={`rounded-xl px-2.5 sm:px-3.5 py-1 sm:py-1.5 font-extrabold transition-all ${
                 currency === 'USD'
                   ? 'bg-[#0052FF] text-white shadow-sm'
                   : 'text-[#64748B] hover:text-[#0F172A]'
@@ -935,13 +1036,31 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             </button>
           </div>
 
-          {/* Mobile (< 768px): Píldora de Beta al lado del botón de moneda (USD / ARS) */}
-          <div
-            className="flex md:hidden bg-[#F7F8FA] border border-[#D8DEE6] px-2 py-0.5 rounded-lg text-[11px] font-bold text-[#0F172A] items-center gap-1 shadow-sm tabular-nums"
-            title="Beta ponderado de la cartera vs S&P 500"
-          >
-            <span className="text-[#64748B] text-[10px] font-semibold">BETA</span>
-            <span>{portfolioBeta ?? '1.00'}</span>
+          {/* Mobile (< 768px): Píldoras compactas BETA, Max DD y Sortino junto al selector de moneda sin desbordar */}
+          <div className="flex md:hidden flex-wrap items-center gap-1.5 tabular-nums min-w-0">
+            <div
+              className="bg-[#F7F8FA] border border-[#D8DEE6] text-[11px] px-2 py-0.5 rounded-lg font-bold text-[#0F172A] flex items-center gap-1 shadow-sm whitespace-nowrap"
+              title="Beta ponderado de la cartera vs S&P 500"
+            >
+              <span className="text-[#64748B] text-[10px] font-semibold uppercase">BETA</span>
+              <span>{portfolioBeta ?? '1.00'}</span>
+            </div>
+
+            <div
+              className="bg-[#F7F8FA] border border-[#D8DEE6] text-[11px] px-2 py-0.5 rounded-lg font-bold text-[#0F172A] flex items-center gap-1 shadow-sm whitespace-nowrap"
+              title="Máxima caída porcentual histórica desde un pico (TWR)"
+            >
+              <span className="text-[#64748B] text-[10px] font-semibold uppercase">Max DD</span>
+              <span className={isMaxDdNeg ? 'text-[#E11D48]' : ''}>{maxDrawdown}%</span>
+            </div>
+
+            <div
+              className="bg-[#F7F8FA] border border-[#D8DEE6] text-[11px] px-2 py-0.5 rounded-lg font-bold text-[#0F172A] flex items-center gap-1 shadow-sm whitespace-nowrap"
+              title="Ratio de Sortino anualizado"
+            >
+              <span className="text-[#64748B] text-[10px] font-semibold uppercase">Sortino</span>
+              <span>{sortinoRatio}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -1374,6 +1493,97 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
         </div>
       </div>
 
+      {/* ── TARJETA BLANCO MATE: EXPOSICIÓN SECTORIAL (DONUT RECHARTS + LEYENDA DE PUNTOS CIRCULARES) ── */}
+      {sectorExposureItems.length > 0 && (
+        <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)]">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0]/80 pb-3 mb-4">
+            <h3 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
+              <PieChartIcon className="h-4 w-4 text-[#0052FF]" />
+              <span>Exposición Sectorial</span>
+            </h3>
+            <span className="text-[11px] font-semibold text-[#64748B]">
+              Capital invertido
+            </span>
+          </div>
+
+          <div className="flex flex-col md:flex-row items-center justify-center gap-6 md:gap-10">
+            {/* Gráfico Donut Recharts (innerRadius=60, outerRadius=80, Tooltip #000000 sin bordes) */}
+            <div className="w-48 h-48 shrink-0">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={sectorExposureItems}
+                    dataKey="weight_pct"
+                    nameKey="sector"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={60}
+                    outerRadius={80}
+                    paddingAngle={2}
+                    stroke="none"
+                    isAnimationActive={false}
+                  >
+                    {sectorExposureItems.map((entry, idx) => (
+                      <Cell
+                        key={`sector-cell-${entry.sector}`}
+                        fill={sectorColors[idx % sectorColors.length]}
+                      />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#000000',
+                      border: 'none',
+                      borderRadius: '10px',
+                      color: '#FFFFFF',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      padding: '8px 12px',
+                      boxShadow: '0 8px 20px rgba(0,0,0,0.35)',
+                    }}
+                    itemStyle={{
+                      color: '#FFFFFF',
+                      fontWeight: 700,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                    formatter={(val: any, name: any) => [
+                      `${Number(val).toFixed(1).replace('.', ',')}%`,
+                      String(name),
+                    ]}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+
+            {/* Leyenda Minimalista con Puntos Circulares (sin <Legend /> por defecto) */}
+            <div className="w-full flex-1 max-w-xl grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-0.5 text-xs">
+              {sectorExposureItems.map((item, idx) => {
+                const dotColor = sectorColors[idx % sectorColors.length];
+                return (
+                  <div
+                    key={item.sector}
+                    className="flex items-center justify-between py-1 border-b border-[#E2E8F0]/50 last:border-b-0 sm:last:border-b"
+                  >
+                    <div className="flex items-center gap-2 min-w-0 pr-2">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: dotColor }}
+                      />
+                      <span className="text-[#334155] font-semibold truncate">
+                        {item.sector}
+                      </span>
+                    </div>
+                    <span className="text-[#0F172A] font-bold tabular-nums shrink-0">
+                      {item.weight_pct.toFixed(1).replace('.', ',')}%
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── AVISO SUTIL DE BALANCES PRÓXIMOS + TABLA DE POSICIONES ABIERTAS ── */}
       <div>
         {upcomingEarningsItems.length > 0 && (
@@ -1731,7 +1941,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                       <th className="py-2.5">Fecha</th>
                       <th className="py-2.5">Activo</th>
                       <th className="py-2.5">Tipo</th>
-                      <th className="py-2.5 text-right">Cantidad</th>
+                      <th className="py-2.5 text-center">Cantidad</th>
                       <th className="py-2.5 text-right">Precio</th>
                       <th className="py-2.5 text-right">Acción</th>
                     </tr>
@@ -1739,7 +1949,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                   <tbody className="divide-y divide-[#D8DEE6]">
                     {transactions.map((tx) => (
                       <tr key={tx.id} className="hover:bg-[#EDEFF4]">
-                        <td className="py-2.5 text-[#64748B] tabular-nums">{formatTxDateDisplay(tx.trade_date)}</td>
+                        <td className="py-2.5 text-[#64748B] tabular-nums whitespace-nowrap">
+                          <span className="md:hidden">{formatTxDateShort(tx.trade_date)}</span>
+                          <span className="hidden md:inline">{formatTxDateDisplay(tx.trade_date)}</span>
+                        </td>
                         <td className="py-2.5 font-bold text-[#0F172A]">{tx.symbol}</td>
                         <td className="py-2.5">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
@@ -1748,7 +1961,7 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
                             {tx.transaction_type}
                           </span>
                         </td>
-                        <td className="py-2.5 text-right font-bold tabular-nums text-[#0F172A]">{tx.quantity}</td>
+                        <td className="py-2.5 text-center font-bold tabular-nums text-[#0F172A]">{tx.quantity}</td>
                         <td className="py-2.5 text-right font-bold tabular-nums text-[#0F172A]">${tx.purchase_price.toLocaleString('es-AR')}</td>
                         <td className="py-2.5 text-right">
                           <div className="inline-flex items-center justify-end gap-1">

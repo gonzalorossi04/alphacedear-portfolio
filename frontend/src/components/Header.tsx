@@ -67,8 +67,9 @@ export const Header: React.FC<HeaderProps> = ({
     { name: 'Oficial', change: formatChange(oficial.change_pct, oficial.is_pos ?? true), isPos: oficial.is_pos ?? true },
   ];
 
-  // Duplicar ítems para que el loop infinito nunca deje huecos vacíos
-  const marqueeItems = [...tickerItems, ...tickerItems, ...tickerItems];
+  // Duplicar pista base exactamente al doble (2 mitades idénticas) para un bucle continuo de 0 a -50% sin saltos
+  const baseTrack = [...tickerItems, ...tickerItems, ...tickerItems];
+  const marqueeItems = [...baseTrack, ...baseTrack];
 
   return (
     <header className="sticky top-0 z-50 border-b border-[#D8DEE6] bg-[#F7F8FA]/95 backdrop-blur-md shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] font-sans">
@@ -82,13 +83,16 @@ export const Header: React.FC<HeaderProps> = ({
           </span>
         </div>
 
-        {/* ── BANNER CONTINUO (MARQUEE) SOLO VARIACIÓN PORCENTUAL ── */}
-        <div className="flex-1 overflow-hidden relative mx-2 sm:mx-6 mask-fade">
-          <div className="animate-marquee flex items-center gap-6 select-none py-1">
+        {/* ── BANNER CONTINUO (MARQUEE) SOLO ESCRITORIO (>= 768px) ── */}
+        <div className="hidden md:flex flex-1 items-center overflow-hidden relative mx-6 mask-fade">
+          <div
+            className="animate-marquee flex items-center select-none py-1"
+            style={{ animation: 'marquee 38s linear infinite' }}
+          >
             {marqueeItems.map((item, idx) => (
               <div
                 key={idx}
-                className="flex items-center gap-1.5 shrink-0 text-xs font-bold whitespace-nowrap"
+                className="flex items-center gap-1.5 pr-6 shrink-0 text-xs font-bold whitespace-nowrap"
               >
                 <span className="text-[#64748B] text-[11px] font-semibold">{item.name}</span>
                 <span

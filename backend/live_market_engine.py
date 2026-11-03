@@ -16,10 +16,12 @@ Motor Asíncrono de Cotizaciones en Vivo en 2 Capas, Índices y Dólar (Zero-Blo
 import asyncio
 import copy
 import logging
+import math
 import time
 from datetime import datetime, date as dt_date, timedelta, timezone
 from typing import Dict, Any, List, Optional
 import httpx
+import numpy as np
 
 try:
     from zoneinfo import ZoneInfo
@@ -1706,3 +1708,273 @@ def clear_deep_dive_cache(ticker: Optional[str] = None):
         _deep_dive_cache.pop(clean, None)
     else:
         _deep_dive_cache.clear()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# MÉTRICAS CUANTITATIVAS DE RIESGO (TWR) Y EXPOSICIÓN SECTORIAL DE CARTERA
+# ═══════════════════════════════════════════════════════════════════════════════
+_LIQUIDITY_TYPES_AND_TICKERS = {
+    "CASH", "LIQUIDEZ", "CAUCION", "MONEY_MARKET", "FCI_MM",
+    "EFECTIVO", "USD_CASH", "ARS_CASH", "LIQ", "PESOS", "DOLARES",
+}
+
+
+def compute_risk_metrics_from_twr(series: List[Dict[str, Any]]) -> Dict[str, float]:
+    """
+    Calcula a partir de la curva histórica diaria TWR (`series` con `return_pct`):
+      1. `max_drawdown`: Máxima caída porcentual histórica desde un pico (ej. -14.5).
+      2. `sortino_ratio`: Ratio de Sortino anualizado (252 ruedas) usando solo volatilidad
+         de retornos diarios negativos (ej. 1.85).
+    """
+    if not series or len(series) < 2:
+        return {"max_drawdown": 0.0, "sortino_ratio": 0.0}
+
+    wealth_vals: List[float] = []
+    for idx, pt in enumerate(series):
+        try:
+            r_pct = float(pt.get("return_pct", 0.0))
+            if np.isnan(r_pct) or np.isinf(r_pct):
+                continue
+            w = 1.0 + (r_pct / 100.0)
+            if w <= 1e-6:
+                w = 1e-6
+            if idx == 0 and abs(r_pct) > 1e-6:
+                wealth_vals.append(1.0)
+            wealth_vals.append(w)
+        except Exception:
+            continue
+
+    if len(wealth_vals) < 2:
+        return {"max_drawdown": 0.0, "sortino_ratio": 0.0}
+
+    w_arr = np.array(wealth_vals, dtype=float)
+
+    # 1. Maximum Drawdown (%)
+    running_peak = np.maximum.accumulate(w_arr)
+    valid_peak = np.where(running_peak > 0, running_peak, 1.0)
+    drawdowns_pct = ((w_arr - valid_peak) / valid_peak) * 100.0
+    raw_max_dd = float(np.min(drawdowns_pct)) if drawdowns_pct.size > 0 else 0.0
+    if np.isnan(raw_max_dd) or np.isinf(raw_max_dd) or abs(raw_max_dd) < 1e-6:
+        max_dd = 0.0
+    else:
+        max_dd = round(min(0.0, raw_max_dd), 1)
+        if max_dd == 0.0:
+            max_dd = 0.0
+
+    # 2. Ratio de Sortino Anualizado (MAR = 0%, 252 ruedas bursátiles)
+    prev_w = np.where(w_arr[:-1] > 1e-8, w_arr[:-1], 1e-8)
+    daily_rets = (w_arr[1:] / prev_w) - 1.0
+    daily_rets = daily_rets[np.isfinite(daily_rets)]
+
+    if daily_rets.size < 2:
+        return {"max_drawdown": max_dd, "sortino_ratio": 0.0}
+
+    mean_daily_ret = float(np.mean(daily_rets))
+    downside_rets = np.minimum(0.0, daily_rets)
+    downside_dev = float(np.sqrt(np.mean(np.square(downside_rets))))
+
+    if downside_dev > 1e-8:
+        raw_sortino = (mean_daily_ret / downside_dev) * float(np.sqrt(252.0))
+        raw_sortino = max(-99.99, min(99.99, raw_sortino))
+        sortino = round(raw_sortino, 2)
+    else:
+        sortino = 0.0
+
+    if sortino == 0.0:
+        sortino = 0.0
+
+    return {
+        "max_drawdown": max_dd,
+        "sortino_ratio": sortino,
+    }
+
+
+def normalize_macro_sector(raw_sector: str, ticker_usd: str = "", asset_type: str = "") -> Optional[str]:
+    """
+    Agrupa subsectores granulares en macro-sectores institucionales en español
+    (ej. 'Tecnología', 'Finanzas', 'Energía', 'Consumo', 'Salud', 'Industria',
+    'Materiales', 'Comunicaciones', 'Inmobiliario', 'Índices / ETFs', 'Renta Fija').
+    Retorna None si corresponde a liquidez / efectivo.
+    """
+    t_clean = str(ticker_usd or "").strip().upper().replace(".BA", "")
+    a_type = str(asset_type or "").strip().upper()
+    s_raw = str(raw_sector or "").strip()
+    s_up = s_raw.upper()
+
+    if a_type in _LIQUIDITY_TYPES_AND_TICKERS or t_clean in _LIQUIDITY_TYPES_AND_TICKERS or s_up in _LIQUIDITY_TYPES_AND_TICKERS:
+        return None
+    if any(k in s_up for k in ("LIQUIDEZ", "MONEY MARKET", "CAUCIÓN", "CAUCION", "EFECTIVO")):
+        return None
+
+    # Si ya viene en español macro-normalizado
+    canonical_es = {
+        "TECNOLOGÍA": "Tecnología",
+        "TECNOLOGIA": "Tecnología",
+        "FINANZAS": "Finanzas",
+        "ENERGÍA": "Energía",
+        "ENERGIA": "Energía",
+        "CONSUMO": "Consumo",
+        "SALUD": "Salud",
+        "INDUSTRIA": "Industria",
+        "MATERIALES": "Materiales",
+        "COMUNICACIONES": "Comunicaciones",
+        "INMOBILIARIO": "Inmobiliario",
+        "ÍNDICES / ETFS": "Índices / ETFs",
+        "INDICES / ETFS": "Índices / ETFs",
+        "RENTA FIJA": "Renta Fija",
+    }
+    if s_up in canonical_es:
+        return canonical_es[s_up]
+
+    # Bonos / Renta Fija
+    if a_type in ("BOND", "BONO", "LETRA", "ON") or "SOVEREIGN BOND" in s_up or "BONDS ETF" in s_up:
+        return "Renta Fija"
+
+    # ETFs e Índices
+    if a_type == "ETF" or "ETF" in s_up:
+        return "Índices / ETFs"
+
+    # Inmobiliario / REITs
+    if any(k in s_up for k in ("REIT", "REAL ESTATE", "INMOBILIAR", "TIMBERLAND")):
+        return "Inmobiliario"
+
+    # Salud / Pharma / Biotech
+    if any(k in s_up for k in (
+        "PHARMA", "BIOTECH", "HEALTH", "MEDICAL", "HOSPITAL",
+        "LIFE SCIENCE", "DIAGNOSTIC", "ANIMAL HEALTH", "GLP-1", "VACCINE", "ONCOLOGY"
+    )):
+        return "Salud"
+
+    # Energía & Utilities
+    if any(k in s_up for k in (
+        "OIL", "GAS", "ENERGY", "REFINING", "MIDSTREAM", "PIPELINE",
+        "SOLAR", "NUCLEAR", "URANIUM", "UTILITIES", "POWER GENERATION",
+        "ELECTRIC UTILITIES", "WATER UTILITIES", "RENEWABLE", "VACA MUERTA"
+    )):
+        return "Energía"
+
+    # Finanzas, Bancos, Pagos & Cripto Financiero
+    if any(k in s_up for k in (
+        "BANK", "FINTECH", "PAYMENT", "INSURANCE", "BROKERAGE",
+        "ASSET MANAGEMENT", "PRIVATE EQUITY", "WEALTH MANAGEMENT",
+        "CONSUMER FINANCE", "FINANCIAL", "CREDIT RATING", "LENDING",
+        "CRYPTO EXCHANGE", "CONGLOMERATE", "ARGENTINA MKT"
+    )):
+        return "Finanzas"
+
+    # Materiales & Minería
+    if any(k in s_up for k in (
+        "MINING", "GOLD", "SILVER", "COPPER", "IRON ORE", "STEEL",
+        "ALUMINUM", "LITHIUM", "CHEMICAL", "INDUSTRIAL GASES",
+        "PAINTS", "CEMENT", "BUILDING MATERIALS", "AGGREGATES",
+        "PULP", "PAPER", "FERTILIZER", "WATER & HYGIENE"
+    )):
+        return "Materiales"
+
+    # Comunicaciones, Media & Entretenimiento
+    if any(k in s_up for k in (
+        "TELECOM", "STREAMING", "SOCIAL MEDIA", "MEDIA", "ENTERTAINMENT",
+        "VIDEO GAMES", "GAMING", "CABLE", "SATELLITE", "MUSIC"
+    )) and "E-COMMERCE" not in s_up and "ELECTRONICS" not in s_up:
+        return "Comunicaciones"
+
+    # Tecnología (Semis, Big Tech, Software, Cloud, Ciberseguridad, IA, Hardware)
+    if any(k in s_up for k in (
+        "BIG TECH", "SEMIS", "SEMICONDUCTOR", "SOFTWARE", "CLOUD",
+        "CYBERSECURITY", "SECURITY", "HARDWARE", "NETWORK", "STORAGE",
+        "DATA CENTER", "IT ", "IT&", "AI", "ADTECH", "EDA", "RPA",
+        "DIGITAL SIGNATURES", "PAYROLL", "HR ", "OPTICAL", "ELECTRONIC",
+        "SEARCH", "CRYPTO", "BITCOIN"
+    )) and t_clean not in ("AMZN", "MELI", "BABA"):
+        return "Tecnología"
+
+    if t_clean in ("MSFT", "AAPL", "NVDA", "GOOGL", "GOOG", "META", "AVGO", "AMD", "TSM", "ASML"):
+        return "Tecnología"
+    if t_clean in ("AMZN", "MELI", "BABA", "TSLA", "WMT", "COST", "KO", "PEP", "MCD", "NKE"):
+        return "Consumo"
+
+    # Industria, Defensa, Transporte & Maquinaria
+    if any(k in s_up for k in (
+        "AEROSPACE", "DEFENSE", "MACHINERY", "INDUSTRIAL", "RAILROAD",
+        "LOGISTICS", "FREIGHT", "AIRLINE", "AIRPORT", "WASTE",
+        "ENVIRONMENTAL", "UNIFORMS", "COMMERCIAL VEHICLES", "ELECTRICAL POWER",
+        "MOTION & CONTROL", "SPACE LAUNCH"
+    )):
+        return "Industria"
+
+    # Consumo (E-Commerce, Retail, Alimentos, Bebidas, Autos, Viajes, Hoteles)
+    if any(k in s_up for k in (
+        "RETAIL", "E-COMMERCE", "BEVERAGE", "FOOD", "RESTAURANT",
+        "FAST FOOD", "COFFEE", "APPAREL", "FOOTWEAR", "HOUSEHOLD",
+        "CONSUMER", "BEAUTY", "CONFECTIONERY", "AGRIBUSINESS", "TOBACCO",
+        "AUTO", "ELECTRIC VEHICLES", "EV", "TRAVEL", "HOTEL", "HOSPITALITY",
+        "CRUISE", "MOBILITY", "DELIVERY", "RESORT", "CASINO", "SPIRITS", "LUXURY"
+    )):
+        return "Consumo"
+
+    return "Otros"
+
+
+def compute_sector_exposure(open_positions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Calcula la exposición sectorial porcentual sobre el total del capital invertido
+    en posiciones abiertas (excluyendo liquidez).
+    """
+    if not open_positions:
+        return []
+
+    sector_buckets: Dict[str, Dict[str, float]] = {}
+    total_usd = 0.0
+    total_ars = 0.0
+
+    for pos in open_positions:
+        sym_ba = str(pos.get("symbol_ba") or "")
+        sym_usd = str(pos.get("underlying_usd") or sym_ba.replace(".BA", ""))
+        a_type = str(pos.get("asset_type") or "")
+        raw_sec = str(pos.get("sector") or "")
+
+        # Si la posición no trae sector explícito, consultar catálogo CEDEAR
+        if not raw_sec or raw_sec.upper() in ("GENERAL", "UNKNOWN", "N/A"):
+            cat_item = CEDEAR_CATALOG.get(sym_ba.upper()) or CEDEAR_TICKERS_MAP.get(sym_usd.upper())
+            if cat_item:
+                raw_sec = str(cat_item.get("sector") or raw_sec)
+                if not a_type:
+                    a_type = str(cat_item.get("type") or "")
+
+        macro_sec = normalize_macro_sector(raw_sec, ticker_usd=sym_usd, asset_type=a_type)
+        if macro_sec is None:
+            continue
+
+        val_usd = float(pos.get("current_value_usd_ccl") or pos.get("current_value_usd") or 0.0)
+        val_ars = float(pos.get("current_value_ars") or 0.0)
+        if val_usd <= 0.0 and val_ars <= 0.0:
+            continue
+
+        bucket = sector_buckets.setdefault(macro_sec, {"usd": 0.0, "ars": 0.0})
+        bucket["usd"] += max(0.0, val_usd)
+        bucket["ars"] += max(0.0, val_ars)
+        total_usd += max(0.0, val_usd)
+        total_ars += max(0.0, val_ars)
+
+    use_usd = total_usd > 0.0
+    denom = total_usd if use_usd else total_ars
+    if denom <= 0.0 or not sector_buckets:
+        return []
+
+    exposure_list: List[Dict[str, Any]] = []
+    for sec_name, vals in sector_buckets.items():
+        num = vals["usd"] if use_usd else vals["ars"]
+        if num <= 0.0:
+            continue
+        weight = (num / denom) * 100.0
+        exposure_list.append({
+            "sector": sec_name,
+            "weight_pct": round(weight, 2),
+            "percentage": round(weight, 2),
+            "value_usd": round(vals["usd"], 2),
+            "value_ars": round(vals["ars"], 2),
+        })
+
+    exposure_list.sort(key=lambda x: x["weight_pct"], reverse=True)
+    return exposure_list
+

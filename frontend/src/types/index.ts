@@ -36,6 +36,8 @@ export interface PortfolioKPI {
   total_pnl_usd_ccl?: number;
   total_return_pct_usd_ccl?: number;
   portfolio_beta?: number;
+  max_drawdown?: number;
+  sortino_ratio?: number;
   open_count: number;
   closed_count: number;
   anomalies_count: number;
@@ -136,10 +138,27 @@ export interface PortfolioMetaItem {
   symbols: string[];
 }
 
+export interface SectorExposureItem {
+  sector: string;
+  weight_pct: number;
+  percentage?: number;
+  value_usd?: number;
+  value_ars?: number;
+}
+
+export interface PortfolioSummary {
+  portfolio_beta?: number;
+  max_drawdown?: number;
+  sortino_ratio?: number;
+  [key: string]: any;
+}
+
 export interface PortfolioResponse {
   portfolio_id?: string;
   portfolio_beta?: number;
+  summary?: PortfolioSummary;
   kpi: PortfolioKPI;
+  sector_exposure?: SectorExposureItem[];
   open_positions: OpenPosition[];
   closed_positions: ClosedPosition[];
   anomalies: Anomaly[];
