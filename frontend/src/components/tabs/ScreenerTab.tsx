@@ -65,23 +65,23 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                       </span>
                     </td>
 
-                    {/* 2. Activo con StockLogo, Píldora Celeste (Izquierda) + Ticker (Derecha) y Compañía Abajo */}
+                    {/* 2. Activo con StockLogo, Ticker (Izquierda) + Píldora Azul/Celeste (Derecha) y Compañía Abajo */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3 min-w-0">
                         <StockLogo ticker={cleanTicker} size="md" />
-                        <div className="min-w-0 w-[165px] sm:w-[215px] md:w-[250px]">
+                        <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-nowrap min-w-0">
-                            <span
-                              title={catalystLabel}
-                              className="block truncate max-w-[55%] rounded-md bg-[#0052FF]/10 px-2 py-0.5 text-[11px] font-bold text-[#0052FF] leading-tight"
-                            >
-                              {catalystLabel}
-                            </span>
                             <span className="shrink-0 font-extrabold text-[#0F172A] text-[16px] md:text-[17px] group-hover:text-[#0052FF] transition-colors leading-tight whitespace-nowrap">
                               {cleanTicker}
                             </span>
+                            <span
+                              title={catalystLabel}
+                              className="shrink-0 block truncate max-w-[130px] sm:max-w-[175px] rounded-md bg-[#0052FF]/10 px-2 py-0.5 text-[11px] font-bold text-[#0052FF] leading-tight"
+                            >
+                              {catalystLabel}
+                            </span>
                           </div>
-                          <p className="block text-xs text-[#64748B] font-semibold truncate mt-0.5">
+                          <p className="block text-xs text-[#64748B] font-semibold truncate max-w-[190px] sm:max-w-[230px] mt-0.5">
                             {asset.company_name}
                           </p>
                         </div>

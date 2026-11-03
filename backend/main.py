@@ -99,8 +99,6 @@ from live_market_engine import (
     get_cached_deep_dive,
     set_cached_deep_dive,
     build_exhaustive_fundamental_panel,
-    compute_risk_metrics_from_twr,
-    compute_sector_exposure,
 )
 from trading_bot_engine import (
     scan_market_signals,
@@ -630,29 +628,19 @@ def get_cedears_catalog():
 # ENDPOINT 2: Portafolio Completo Bimoneda (Ultra-Rápido <5ms desde RAM)
 # ═══════════════════════════════════════════════════════════════════════════════
 @app.get("/api/portfolio")
-async def get_portfolio(
+def get_portfolio(
     portfolio_id: str  = Query("portfolio_1", description="ID del portafolio"),
     refresh:      bool = Query(False,          description="Forzar actualización")
 ):
-    ram_entry    = await asyncio.to_thread(_get_or_build_portfolio_ram, portfolio_id, refresh)
+    ram_entry    = _get_or_build_portfolio_ram(portfolio_id, refresh=refresh)
     transactions = ram_entry["transactions"]
 
     if not transactions:
-        empty_kpi = {
-            "portfolio_beta": 1.0,
-            "max_drawdown": 0.0,
-            "sortino_ratio": 0.0,
-        }
         return sanitize_for_json({
             "portfolio_id": portfolio_id,
             "portfolio_beta": 1.0,
-            "summary": empty_kpi,
-            "kpi": empty_kpi,
-            "sector_exposure": [],
-            "open_positions": [],
-            "closed_positions": [],
-            "anomalies": [],
-            "transactions": [],
+            "kpi": {"portfolio_beta": 1.0}, "open_positions": [], "closed_positions": [],
+            "anomalies": [], "transactions": [],
             "updated_at": get_art_now().isoformat()
         })
 
@@ -827,53 +815,8 @@ async def get_portfolio(
     prev_tot_ars = tot_val_ars - tot_day_chg_ars
     day_change_pct = (tot_day_chg_ars / prev_tot_ars) * 100.0 if prev_tot_ars > 0 else 0.0
 
-    # Exposición sectorial sobre capital invertido (excluyendo liquidez)
-    sector_exposure = compute_sector_exposure(enriched_open)
-
-    # Métricas cuantitativas de riesgo (Max Drawdown y Ratio de Sortino anualizado) desde curva histórica TWR
-    max_drawdown = 0.0
-    sortino_ratio = 0.0
-    try:
-        today_str = get_art_now().strftime("%Y-%m-%d")
-        canon_ccl = normalize_currency_label("USD_CCL")
-        perf_cache_key = (portfolio_id, "ALL", canon_ccl)
-        cached_perf = PERFORMANCE_RAM_CACHE.get(perf_cache_key)
-        if not refresh and cached_perf and cached_perf.get("date") == today_str:
-            base_perf = cached_perf["data"]
-        else:
-            base_perf = await compute_portfolio_performance(
-                transactions=transactions,
-                asset_universe=ASSET_UNIVERSE,
-                period="ALL",
-                currency="USD_CCL",
-                median_ccl=median_ccl,
-            )
-            PERFORMANCE_RAM_CACHE[perf_cache_key] = {
-                "date": today_str,
-                "data": base_perf,
-            }
-
-        live_snapshot_for_twr = {
-            "open_positions": enriched_open,
-            "closed_positions": closed_pos,
-            "kpi": {
-                "total_value_ars": tot_val_ars,
-                "total_cost_ars": tot_cost_ars,
-                "total_value_usd_ccl": tot_val_usd,
-                "total_cost_usd_ccl": tot_cost_usd,
-            },
-        }
-        perf_spliced = splice_live_today_into_performance(base_perf, live_snapshot_for_twr, "USD_CCL")
-        risk_metrics = compute_risk_metrics_from_twr(perf_spliced.get("series", []))
-        max_drawdown = float(risk_metrics.get("max_drawdown", 0.0))
-        sortino_ratio = float(risk_metrics.get("sortino_ratio", 0.0))
-    except Exception as e:
-        logger.debug(f"get_portfolio risk metrics fallback: {e}")
-
     kpi = {
         "portfolio_beta":            portfolio_beta,
-        "max_drawdown":              max_drawdown,
-        "sortino_ratio":             sortino_ratio,
         "day_change_ars":            round(tot_day_chg_ars, 2),
         "day_change_usd":            round(tot_day_chg_usd, 2),
         "day_change_pct":            round(day_change_pct, 2),
@@ -907,18 +850,10 @@ async def get_portfolio(
         "anomalies_count":           len(anomalies),
     }
 
-    summary = {
-        **kpi,
-        "max_drawdown":  max_drawdown,
-        "sortino_ratio": sortino_ratio,
-    }
-
     return sanitize_for_json({
         "portfolio_id":     portfolio_id,
         "portfolio_beta":   portfolio_beta,
-        "summary":          summary,
         "kpi":              kpi,
-        "sector_exposure":  sector_exposure,
         "open_positions":   enriched_open,
         "closed_positions": closed_pos,
         "anomalies":        anomalies,

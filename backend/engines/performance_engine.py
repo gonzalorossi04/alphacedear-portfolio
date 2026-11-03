@@ -33,6 +33,8 @@ CURRENCY_NORM_MAP = {
     "OFICIAL": "Dólar Oficial",
     "DÓLAR CONTADO CON LIQUI": "Dólar Contado con Liqui",
     "DOLAR CONTADO CON LIQUI": "Dólar Contado con Liqui",
+    "CONTADO CON LIQUI": "Dólar Contado con Liqui",
+    "LIQUI": "Dólar Contado con Liqui",
     "USD_CCL": "Dólar Contado con Liqui",
     "CCL": "Dólar Contado con Liqui",
     "USD": "Dólar Contado con Liqui",
@@ -561,12 +563,69 @@ async def compute_portfolio_performance(
     except Exception:
         pass
 
-    # Metadatos internos livianos para empalme en vivo (<5ms) del punto de hoy desde RAM
+    # Metadatos internos livianos para empalme en vivo (<5ms) del punto de hoy, mes actual y año actual desde RAM
+    active_years = set(available_years)
+    for d_s, pv_val in zip(daily_dates, portfolio_values):
+        if pv_val > 0:
+            active_years.add(int(d_s[:4]))
+    if portfolio_values and portfolio_values[-1] > 0:
+        active_years.add(today.year)
+    available_years = sorted(list(active_years), reverse=True) if active_years else [today.year]
+
     today_str = today.strftime("%Y-%m-%d")
     if len(daily_dates) >= 2 and daily_dates[-1] == today_str:
         prev_idx = -2
     else:
         prev_idx = -1
+
+    last_hist_usd: Dict[str, float] = {
+        sym: float(s.iloc[-1])
+        for sym, s in aligned_usd.items()
+        if s is not None and not s.empty
+    }
+    last_hist_spy = float(aligned_spy.iloc[-1]) if (aligned_spy is not None and not aligned_spy.empty) else 0.0
+    last_hist_qqq = float(aligned_qqq.iloc[-1]) if (aligned_qqq is not None and not aligned_qqq.empty) else 0.0
+
+    # Base de inicio del mes en curso = último día hábil de cierre del mes anterior (ej. cierre Octubre 2026)
+    month_start_str = f"{today.year:04d}-{today.month:02d}-01"
+    pm_indices = [i for i, d in enumerate(daily_dates) if d < month_start_str]
+    if pm_indices:
+        pm_i = pm_indices[-1]
+        pm_ts = pd.Timestamp(daily_dates[pm_i])
+        month_base_pv = float(portfolio_values[pm_i])
+        month_base_compound = 1.0 + (float(twr_cumulative[pm_i]) / 100.0)
+        month_base_spy = float(aligned_spy.get(pm_ts, 0.0)) if aligned_spy is not None else 0.0
+        month_base_qqq = float(aligned_qqq.get(pm_ts, 0.0)) if aligned_qqq is not None else 0.0
+        month_has_cashflow = bool(any(abs(v) > 1e-6 for dk, v in cashflow_map.items() if dk >= month_start_str))
+    else:
+        pm_ts = pd.Timestamp(daily_dates[0]) if daily_dates else pd.Timestamp(today_str)
+        month_base_pv = float(invested_capitals[0] or portfolio_values[0] or 0.0) if portfolio_values else 0.0
+        month_base_compound = 1.0
+        month_base_spy = float(aligned_spy.get(pm_ts, 0.0)) if aligned_spy is not None else 0.0
+        month_base_qqq = float(aligned_qqq.get(pm_ts, 0.0)) if aligned_qqq is not None else 0.0
+        # Si la cartera nació este mes, el flujo inicial de apertura es la base y las posteriores operaciones cuentan como flujo
+        first_d_str = daily_dates[0] if daily_dates else today_str
+        month_has_cashflow = bool(any(abs(v) > 1e-6 for dk, v in cashflow_map.items() if dk > first_d_str))
+
+    # Base de inicio del año en curso = último día hábil de cierre del año anterior
+    year_start_str = f"{today.year:04d}-01-01"
+    yr_indices = [i for i, d in enumerate(daily_dates) if d < year_start_str]
+    if yr_indices:
+        yr_i = yr_indices[-1]
+        yr_ts = pd.Timestamp(daily_dates[yr_i])
+        year_base_pv = float(portfolio_values[yr_i])
+        year_base_compound = 1.0 + (float(twr_cumulative[yr_i]) / 100.0)
+        year_base_spy = float(aligned_spy.get(yr_ts, 0.0)) if aligned_spy is not None else 0.0
+        year_base_qqq = float(aligned_qqq.get(yr_ts, 0.0)) if aligned_qqq is not None else 0.0
+        year_has_cashflow = bool(any(abs(v) > 1e-6 for dk, v in cashflow_map.items() if dk >= year_start_str))
+    else:
+        yr_ts = pd.Timestamp(daily_dates[0]) if daily_dates else pd.Timestamp(today_str)
+        year_base_pv = float(invested_capitals[0] or portfolio_values[0] or 0.0) if portfolio_values else 0.0
+        year_base_compound = 1.0
+        year_base_spy = float(aligned_spy.get(yr_ts, 0.0)) if aligned_spy is not None else 0.0
+        year_base_qqq = float(aligned_qqq.get(yr_ts, 0.0)) if aligned_qqq is not None else 0.0
+        first_d_str = daily_dates[0] if daily_dates else today_str
+        year_has_cashflow = bool(any(abs(v) > 1e-6 for dk, v in cashflow_map.items() if dk > first_d_str))
 
     splice_meta = {
         "spy_start_val": spy_start_val,
@@ -575,8 +634,26 @@ async def compute_portfolio_performance(
         "prev_pv": portfolio_values[prev_idx] if portfolio_values else 0.0,
         "prev_ic": invested_capitals[-1] if invested_capitals else 0.0,
         "prev_ret_pct": round(twr_cumulative[prev_idx] - offset, 4) if twr_cumulative else 0.0,
+        "prev_abs_compound": (1.0 + (float(twr_cumulative[prev_idx]) / 100.0)) if twr_cumulative else 1.0,
         "start_pv": portfolio_values[filtered_idx[0]] if filtered_idx else 0.0,
         "today_cashflow": cashflow_map.get(today_str, 0.0),
+        "last_hist_usd": last_hist_usd,
+        "last_hist_spy": last_hist_spy,
+        "last_hist_qqq": last_hist_qqq,
+        "month_key": f"{today.year:04d}-{today.month:02d}",
+        "month_base_pv": month_base_pv,
+        "month_base_compound": month_base_compound,
+        "month_base_spy": month_base_spy,
+        "month_base_qqq": month_base_qqq,
+        "month_has_cashflow": month_has_cashflow,
+        "year_key": int(today.year),
+        "year_base_pv": year_base_pv,
+        "year_base_compound": year_base_compound,
+        "year_base_spy": year_base_spy,
+        "year_base_qqq": year_base_qqq,
+        "year_has_cashflow": year_has_cashflow,
+        "last_close_pv": float(portfolio_values[prev_idx]) if portfolio_values else 0.0,
+        "last_close_compound": (1.0 + (float(twr_cumulative[prev_idx]) / 100.0)) if twr_cumulative else 1.0,
     }
 
     return {
@@ -622,6 +699,7 @@ def splice_live_today_into_performance(
     canonical_currency = base_perf.get("currency_label", "ARS")
     live_ccl = float(live_rates.get("ccl") or 1615.0)
     live_ofi = float(live_rates.get("oficial_venta") or 1535.0)
+    last_hist_usd = meta.get("last_hist_usd") or {}
 
     # Calcular valuación en vivo de las posiciones abiertas hoy
     live_pv = 0.0
@@ -630,10 +708,22 @@ def splice_live_today_into_performance(
         if qty <= 0:
             continue
         ratio = float(pos.get("conversion_ratio") or 1.0)
-        und = pos.get("underlying_usd")
+        und = (pos.get("underlying_usd") or "").strip().upper()
         und_shares = (qty / ratio) if ratio > 0 else qty
-        q_live = live_quotes.get(und, {}) if und else {}
+        q_live = (
+            live_quotes.get(und)
+            or live_quotes.get(und.replace("-", "."))
+            or live_quotes.get(und.replace(".", "-"))
+            or {}
+        ) if und else {}
         p_usd = float(q_live.get("close") or 0.0)
+        if p_usd <= 0 and und:
+            p_usd = float(
+                last_hist_usd.get(und)
+                or last_hist_usd.get(und.replace("-", "."))
+                or last_hist_usd.get(und.replace(".", "-"))
+                or 0.0
+            )
 
         if canonical_currency == "ARS":
             if p_usd > 0 and ratio > 0:
@@ -656,23 +746,27 @@ def splice_live_today_into_performance(
     if live_pv <= 0:
         return {k: v for k, v in base_perf.items() if k != "_splice_meta"}
 
-    today_str = get_art_now().strftime("%Y-%m-%d")
+    now_art = get_art_now()
+    today_str = now_art.strftime("%Y-%m-%d")
     v_prev = float(meta.get("prev_pv") or 0.0)
     net_flow = float(meta.get("today_cashflow") or 0.0)
     prev_ret_pct = float(meta.get("prev_ret_pct") or 0.0)
+    prev_abs_compound = float(meta.get("prev_abs_compound") or 1.0)
     denom = v_prev + max(net_flow, 0.0)
 
     if denom > 0 and today_str != meta.get("prev_date"):
         r_today = max(-0.5, min((live_pv - (v_prev + net_flow)) / denom, 0.5))
         prev_compound = 1.0 + (prev_ret_pct / 100.0)
         today_ret_pct = round(((prev_compound * (1.0 + r_today)) - 1.0) * 100.0, 4)
+        live_abs_compound = prev_abs_compound * (1.0 + r_today)
     else:
         today_ret_pct = prev_ret_pct
+        live_abs_compound = prev_abs_compound
 
     spy_start = meta.get("spy_start_val")
     qqq_start = meta.get("qqq_start_val")
-    spy_live = float(live_quotes.get("SPY", {}).get("close") or 0.0)
-    qqq_live = float(live_quotes.get("QQQ", {}).get("close") or 0.0)
+    spy_live = float(live_quotes.get("SPY", {}).get("close") or meta.get("last_hist_spy") or 0.0)
+    qqq_live = float(live_quotes.get("QQQ", {}).get("close") or meta.get("last_hist_qqq") or 0.0)
 
     spy_pct = round(((spy_live / spy_start) - 1.0) * 100.0, 4) if (spy_start and spy_start > 0 and spy_live > 0) else base_perf.get("benchmark_spy_pct")
     qqq_pct = round(((qqq_live / qqq_start) - 1.0) * 100.0, 4) if (qqq_start and qqq_start > 0 and qqq_live > 0) else base_perf.get("benchmark_qqq_pct")
@@ -693,13 +787,121 @@ def splice_live_today_into_performance(
     elif series_copy and series_copy[-1]["date"] < today_str:
         series_copy.append(live_point)
 
+    # ── Empalme en vivo del Mes Actual (ej. Nov 2026 en USD y ARS) y Año Actual ──
+    cur_year = int(now_art.year)
+    cur_month = int(now_art.month)
+    cur_month_key = f"{cur_year:04d}-{cur_month:02d}"
+    cur_month_name = MONTH_NAMES_ES[cur_month - 1]
+
+    if cur_month_key == meta.get("month_key"):
+        m_base_pv = float(meta.get("month_base_pv") or 0.0)
+        m_base_comp = float(meta.get("month_base_compound") or 1.0)
+        m_base_spy = float(meta.get("month_base_spy") or 0.0)
+        m_base_qqq = float(meta.get("month_base_qqq") or 0.0)
+        m_has_cf = bool(meta.get("month_has_cashflow"))
+    else:
+        # Cambio de mes antes de refresco de caché: la base es el último cierre hábil registrado
+        m_base_pv = float(meta.get("last_close_pv") or v_prev or 0.0)
+        m_base_comp = float(meta.get("last_close_compound") or prev_abs_compound or 1.0)
+        m_base_spy = float(meta.get("last_hist_spy") or 0.0)
+        m_base_qqq = float(meta.get("last_hist_qqq") or 0.0)
+        m_has_cf = False
+
+    if not m_has_cf and m_base_pv > 0:
+        cur_m_ret = ((live_pv / m_base_pv) - 1.0) * 100.0
+    elif m_base_comp > 0:
+        cur_m_ret = ((live_abs_compound / m_base_comp) - 1.0) * 100.0
+    else:
+        cur_m_ret = 0.0
+
+    cur_m_spy = ((spy_live / m_base_spy) - 1.0) * 100.0 if (m_base_spy > 0 and spy_live > 0) else 0.0
+    cur_m_qqq = ((qqq_live / m_base_qqq) - 1.0) * 100.0 if (m_base_qqq > 0 and qqq_live > 0) else 0.0
+
+    live_month_item = {
+        "year": cur_year,
+        "month": cur_month_name,
+        "month_num": cur_month,
+        "month_name": cur_month_name,
+        "label": f"{cur_month_name} {cur_year}",
+        "portfolio": round(float(cur_m_ret), 2),
+        "sp500": round(float(cur_m_spy), 2),
+        "nasdaq": round(float(cur_m_qqq), 2),
+        "return_pct": round(float(cur_m_ret), 2),
+        "spy_pct": round(float(cur_m_spy), 2),
+        "qqq_pct": round(float(cur_m_qqq), 2),
+    }
+
+    monthly_copy = [dict(m) for m in (base_perf.get("monthly_returns") or [])]
+    replaced_month = False
+    for idx_m, m_item in enumerate(monthly_copy):
+        if int(m_item.get("year") or 0) == cur_year and (
+            int(m_item.get("month_num") or 0) == cur_month
+            or str(m_item.get("month") or "") == cur_month_name
+        ):
+            monthly_copy[idx_m] = live_month_item
+            replaced_month = True
+            break
+    if not replaced_month:
+        monthly_copy.append(live_month_item)
+
+    if cur_year == int(meta.get("year_key") or cur_year):
+        y_base_pv = float(meta.get("year_base_pv") or 0.0)
+        y_base_comp = float(meta.get("year_base_compound") or 1.0)
+        y_base_spy = float(meta.get("year_base_spy") or 0.0)
+        y_base_qqq = float(meta.get("year_base_qqq") or 0.0)
+        y_has_cf = bool(meta.get("year_has_cashflow"))
+    else:
+        y_base_pv = float(meta.get("last_close_pv") or v_prev or 0.0)
+        y_base_comp = float(meta.get("last_close_compound") or prev_abs_compound or 1.0)
+        y_base_spy = float(meta.get("last_hist_spy") or 0.0)
+        y_base_qqq = float(meta.get("last_hist_qqq") or 0.0)
+        y_has_cf = False
+
+    if not y_has_cf and y_base_pv > 0:
+        cur_y_ret = ((live_pv / y_base_pv) - 1.0) * 100.0
+    elif y_base_comp > 0:
+        cur_y_ret = ((live_abs_compound / y_base_comp) - 1.0) * 100.0
+    else:
+        cur_y_ret = 0.0
+
+    cur_y_spy = ((spy_live / y_base_spy) - 1.0) * 100.0 if (y_base_spy > 0 and spy_live > 0) else 0.0
+    cur_y_qqq = ((qqq_live / y_base_qqq) - 1.0) * 100.0 if (y_base_qqq > 0 and qqq_live > 0) else 0.0
+
+    live_year_item = {
+        "year": cur_year,
+        "label": str(cur_year),
+        "portfolio": round(float(cur_y_ret), 2),
+        "sp500": round(float(cur_y_spy), 2),
+        "nasdaq": round(float(cur_y_qqq), 2),
+        "return_pct": round(float(cur_y_ret), 2),
+        "spy_pct": round(float(cur_y_spy), 2),
+        "qqq_pct": round(float(cur_y_qqq), 2),
+    }
+
+    yearly_copy = [dict(y) for y in (base_perf.get("yearly_returns") or [])]
+    replaced_year = False
+    for idx_y, y_item in enumerate(yearly_copy):
+        if int(y_item.get("year") or 0) == cur_year:
+            yearly_copy[idx_y] = live_year_item
+            replaced_year = True
+            break
+    if not replaced_year:
+        yearly_copy.append(live_year_item)
+
+    avail_years = list(base_perf.get("available_years") or [])
+    if cur_year not in avail_years:
+        avail_years = sorted(list(set(avail_years + [cur_year])), reverse=True)
+
     start_pv = float(meta.get("start_pv") or series_copy[0]["portfolio_value"])
     period_pnl = round(live_pv - start_pv, 2)
     alpha_spy = round(today_ret_pct - spy_pct, 4) if spy_pct is not None else None
     alpha_qqq = round(today_ret_pct - qqq_pct, 4) if qqq_pct is not None else None
 
     out = {k: v for k, v in base_perf.items() if k != "_splice_meta"}
+    out["available_years"] = avail_years
     out["series"] = series_copy
+    out["monthly_returns"] = monthly_copy
+    out["yearly_returns"] = yearly_copy
     out["period_return_pct"] = today_ret_pct
     out["period_pnl_amount"] = period_pnl
     out["benchmark_return_pct"] = spy_pct
@@ -710,7 +912,7 @@ def splice_live_today_into_performance(
     out["alpha_spy_pct"] = alpha_spy
     out["alpha_nasdaq"] = alpha_qqq
     out["alpha_qqq_pct"] = alpha_qqq
-    out["computed_at"] = get_art_now().isoformat()
+    out["computed_at"] = now_art.isoformat()
     return out
 
 
