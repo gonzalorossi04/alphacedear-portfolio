@@ -7,7 +7,7 @@ Motor de Cómputo de Trading Algorítmico Institucional & Alertas de Cartera:
   3. Ejecución directa de órdenes (disparo de trades con SL y TP basados en ATR).
   4. Monitoreo autónomo de operaciones abiertas contra cotizaciones en vivo.
   5. Seguimiento intradiario de Cartera en Telegram: alerta preventiva ante RSI >= 76 o quiebre bajista de EMA 52 (máx. 1/día/ticker).
-  6. Resumen Diario Automático de Cierre en Telegram (días hábiles 17:05 hs ART): Valor Total, P&L USD/%, mejor acción y comparativa vs S&P 500 y Nasdaq 100.
+  6. Resumen Diario Automático de Cierre en Telegram (5 min tras el cierre oficial de Wall Street 16:00 ET convertido dinámicamente a ART): Valor Total, P&L USD/%, mejor acción y comparativa vs S&P 500 y Nasdaq 100.
 """
 
 import os
@@ -16,7 +16,7 @@ import logging
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 import httpx
 import pandas as pd
@@ -41,8 +41,11 @@ from database import (
 from live_market_engine import (
     LIVE_STATE,
     ART_TZ,
+    NY_TZ,
     get_art_now,
     get_market_session,
+    get_us_market_schedule_art,
+    get_market_holiday_status,
     compute_business_days_until,
     fetch_yahoo_v8_history,
     get_async_client,
@@ -1006,7 +1009,7 @@ async def _ensure_ema52_refs(underlyings: List[str], today_str: str) -> None:
 
 async def check_intraday_portfolio_alerts() -> None:
     """
-    Durante la rueda regular (10:30 a 17:00 hs ART), monitorea las acciones abiertas en cartera:
+    Durante la rueda regular (09:30 a 16:00 ET convertido dinámicamente a ART), monitorea las acciones abiertas en cartera:
       - Sobrecompra extrema: RSI >= 76
       - Quiebre bajista de su EMA 52 diaria
     Envía máximo 1 notificación preventiva por día por ticker en Telegram.
@@ -1079,7 +1082,8 @@ async def check_intraday_portfolio_alerts() -> None:
 
 async def check_and_send_daily_close_summary() -> None:
     """
-    Envía automáticamente los días hábiles a las 17:05 hs ART el resumen de cierre de mercado
+    Envía automáticamente los días hábiles 5 minutos después del cierre oficial de Wall Street
+    (16:05 ET -> 18:05 ART en invierno EST / 17:05 ART en verano EDT) el resumen de cierre de mercado
     por Telegram: Valor Total, P&L del día en USD y %, mejor acción del día en cartera y
     comparativa diaria contra S&P 500 (SPY) y Nasdaq 100 (QQQ).
     """
@@ -1087,9 +1091,15 @@ async def check_and_send_daily_close_summary() -> None:
     art_now = get_art_now()
     if art_now.weekday() >= 5:
         return
+    ny_today = art_now.astimezone(NY_TZ).date()
+    if get_market_holiday_status(ny_today).get("is_us_holiday"):
+        return
 
-    # Ventana de disparo: desde las 17:05 hs hasta las 17:35 hs ART (1 única vez por rueda)
-    if not (art_now.hour == 17 and 5 <= art_now.minute <= 35):
+    # Ventana dinámica de disparo: de +5 min a +35 min tras el cierre oficial de Wall Street (16:00 ET en ART)
+    close_art = get_us_market_schedule_art(ny_today)["reg_close_art"]
+    summary_start = close_art + timedelta(minutes=5)
+    summary_end = close_art + timedelta(minutes=35)
+    if not (summary_start <= art_now <= summary_end):
         return
 
     today_str = art_now.strftime("%Y-%m-%d")
@@ -1348,12 +1358,14 @@ async def run_bot_worker_loop():
         except Exception as e:
             logger.error(f"Error en bot worker loop: {e}")
 
-        # Ajustar espera para disparar puntual a las 17:05:00 hs ART en días hábiles
+        # Ajustar espera para disparar puntual 5 min tras el cierre oficial de Wall Street (16:05 ET en ART)
         art_now = get_art_now()
         sleep_secs = 45.0
-        if art_now.weekday() < 5 and art_now.hour == 17 and art_now.minute < 5:
-            target_1705 = art_now.replace(hour=17, minute=5, second=1, microsecond=0)
-            diff = (target_1705 - art_now).total_seconds()
+        ny_date = art_now.astimezone(NY_TZ).date()
+        if art_now.weekday() < 5 and not get_market_holiday_status(ny_date).get("is_us_holiday"):
+            close_art = get_us_market_schedule_art(ny_date)["reg_close_art"]
+            target_summary = (close_art + timedelta(minutes=5)).replace(second=1, microsecond=0)
+            diff = (target_summary - art_now).total_seconds()
             if 0.0 < diff < 45.0:
                 sleep_secs = max(1.0, diff)
 

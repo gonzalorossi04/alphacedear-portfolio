@@ -24,7 +24,7 @@ import { CEDEAR_UNIVERSE, CedearCatalogItem } from './utils/cedearUniverse';
 import { evaluateMarketHoliday } from './utils/marketHolidays';
 
 import { PinGate } from './components/PinGate';
-import { Briefcase, BarChart2, Cpu, Bot, Wallet } from 'lucide-react';
+import { Briefcase, BookOpen, Cpu, Bot, Wallet } from 'lucide-react';
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
@@ -197,15 +197,24 @@ export const App: React.FC = () => {
         });
       }
     }
+    for (const th of screener?.theses || []) {
+      if (!map.has(th.ticker_usd)) {
+        map.set(th.ticker_usd, {
+          ticker_ba: th.ticker_ba,
+          ticker_usd: th.ticker_usd,
+          name: th.company_name,
+        });
+      }
+    }
     return Array.from(map.values());
-  }, [authorizedCedears, screener?.assets]);
+  }, [authorizedCedears, screener?.assets, screener?.theses]);
 
   const medianCcl = portfolio?.kpi?.median_ccl || screener?.median_ccl || 1615.0;
   const dolarOficial = portfolio?.kpi?.dolar_oficial_bna || portfolio?.kpi?.dolar_oficial || 1535.0;
 
   const mobileTabs = [
     { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
-    { id: 'screener', label: 'Oportunidades', icon: BarChart2 },
+    { id: 'screener', label: 'Tesis', icon: BookOpen },
     { id: 'deepdive', label: '360°', icon: Cpu },
     { id: 'swing', label: 'Trading', icon: Bot },
     { id: 'finance', label: 'Finanzas', icon: Wallet },

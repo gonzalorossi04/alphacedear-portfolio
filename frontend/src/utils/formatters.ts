@@ -65,6 +65,20 @@ export const formatPct = (
   return `${formattedNum}%`;
 };
 
+export const formatNumber = (
+  val: number | undefined | null,
+  decimals = 2
+): string => {
+  if (typeof val !== 'number' || isNaN(val)) {
+    const zeros = decimals > 0 ? `,${'0'.repeat(decimals)}` : '';
+    return `0${zeros}`;
+  }
+  return val.toLocaleString('es-AR', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+};
+
 export const formatQuantity = (val: number | undefined | null, maxDecimals = 4): string => {
   if (typeof val !== 'number' || isNaN(val)) return '0';
   return val.toLocaleString('es-AR', {

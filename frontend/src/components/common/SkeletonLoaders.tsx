@@ -95,20 +95,63 @@ export const PortfolioSkeleton: React.FC = () => (
 
 export const ScreenerSkeleton: React.FC = () => (
   <div className="space-y-6 font-sans">
-    <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 space-y-3">
-      {Array.from({ length: 10 }).map((_, idx) => (
-        <div key={idx} className="flex items-center justify-between gap-4 py-3 border-b last:border-b-0 border-[#E6E9EF]">
-          <div className="flex items-center gap-3">
-            <Skeleton className="h-6 w-6 rounded-md" />
-            <Skeleton className="h-9 w-9 rounded-full" />
-            <div className="space-y-1.5">
-              <Skeleton className="h-4 w-16" />
-              <Skeleton className="h-3 w-32" />
-            </div>
+    {/* 6 Tarjetas de Mercados Globales (Estilo Yahoo Finance) */}
+    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+      {Array.from({ length: 6 }).map((_, idx) => (
+        <div key={idx} className="bg-[#F7F8FA] border border-[#D8DEE6] rounded-xl p-3 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <Skeleton className="h-3.5 w-20" />
+            <Skeleton className="h-3 w-10" />
           </div>
-          <Skeleton className="h-5 w-20 hidden sm:block" />
-          <Skeleton className="h-6 w-28 hidden md:block" />
-          <Skeleton className="h-7 w-16 rounded-lg" />
+          <div className="flex items-end justify-between gap-2">
+            <div className="space-y-1.5">
+              <Skeleton className="h-5 w-20" />
+              <Skeleton className="h-4 w-14" />
+            </div>
+            <Skeleton className="h-8 w-16 rounded-lg" />
+          </div>
+        </div>
+      ))}
+    </div>
+
+    {/* Tarjeta Institucional Fear & Greed Index */}
+    <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+      <div className="lg:col-span-5 flex flex-col items-center space-y-3">
+        <Skeleton className="h-40 w-64 rounded-t-full" />
+        <Skeleton className="h-6 w-36" />
+      </div>
+      <div className="lg:col-span-7 space-y-3">
+        <Skeleton className="h-5 w-56" />
+        <Skeleton className="h-4 w-full" />
+        <div className="grid grid-cols-3 gap-3 pt-2">
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full" />
+        </div>
+      </div>
+    </div>
+
+    {/* Catálogo de Tesis de Inversión */}
+    <div className="space-y-4">
+      {Array.from({ length: 4 }).map((_, idx) => (
+        <div key={idx} className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <Skeleton className="h-11 w-11 rounded-full" />
+              <div className="space-y-1.5">
+                <Skeleton className="h-5 w-28" />
+                <Skeleton className="h-3.5 w-44" />
+              </div>
+            </div>
+            <Skeleton className="h-12 w-36 rounded-xl" />
+          </div>
+          <Skeleton className="h-16 w-full" />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-14 w-full" />
+          </div>
         </div>
       ))}
     </div>

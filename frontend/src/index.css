@@ -27,26 +27,6 @@
   }
 }
 
-/* Animación de Marquee Continuo y Fluido (Velocidad eToro) */
-@keyframes marquee {
-  0% {
-    transform: translateX(0);
-  }
-  100% {
-    transform: translateX(-50%);
-  }
-}
-
-.animate-marquee {
-  display: flex;
-  width: max-content;
-  animation: marquee 38s linear infinite;
-}
-
-.animate-marquee:hover {
-  animation-play-state: paused;
-}
-
 /* iOS Safe Areas */
 .pb-safe {
   padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));

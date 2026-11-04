@@ -89,6 +89,7 @@ export interface OpenPosition {
   extended_price_usd?: number | null;
   next_earnings_date?: string | null;
   earnings_business_days?: number | null;
+  earnings_session?: 'PRE' | 'POST' | null;
   beta?: number;
 }
 
@@ -234,9 +235,62 @@ export interface ScreenerAsset {
   superinvestors?: string[];
 }
 
+export interface GlobalMarketCardItem {
+  id: string;
+  name: string;
+  symbol: string;
+  currency: 'USD' | 'ARS';
+  is_index?: boolean;
+  price: number;
+  change_pct: number;
+  change_abs?: number;
+  is_pos: boolean;
+  sparkline: number[];
+}
+
+export interface FearGreedData {
+  score: number;
+  zone: 'EXTREME_FEAR' | 'FEAR' | 'NEUTRAL' | 'GREED' | 'EXTREME_GREED' | string;
+  label: string;
+  label_en?: string;
+  previous_close?: number;
+  previous_1_week?: number;
+  previous_1_month?: number;
+  source?: string;
+  updated_at?: string;
+}
+
+export interface InvestmentThesisItem {
+  id: string;
+  ticker_usd: string;
+  ticker_ba: string;
+  company_name: string;
+  sector: string;
+  investor_style: string;
+  issued_date: string;
+  horizon: string;
+  status: 'Tesis Activa' | 'En Zona de Acumulación' | string;
+  moat_type: string;
+  moat_summary: string;
+  thesis_summary: string;
+  catalysts: string[];
+  roic_pct: number;
+  operating_margin_pct: number;
+  eps_growth_proj_pct: number;
+  fcf_yield_pct: number;
+  price_usd: number;
+  day_change_pct: number;
+  fair_value_usd: number;
+  upside_pct: number;
+  margin_of_safety_pct: number;
+}
+
 export interface ScreenerResponse {
   total_assets: number;
   median_ccl: number;
+  global_markets?: GlobalMarketCardItem[];
+  fear_greed?: FearGreedData;
+  theses?: InvestmentThesisItem[];
   top_10?: ScreenerAsset[];
   top_20?: ScreenerAsset[];
   assets: ScreenerAsset[];
@@ -525,6 +579,12 @@ export interface MarketSummaryResponse {
     is_pos: boolean;
   };
   market_session?: 'REGULAR' | 'PRE' | 'POST';
+  market_hours_art?: {
+    pre_open: string;
+    regular_open: string;
+    regular_close: string;
+    post_close: string;
+  };
   holiday?: MarketHolidayInfo;
   timestamp: string;
 }

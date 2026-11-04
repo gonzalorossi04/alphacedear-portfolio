@@ -758,8 +758,10 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
     return Math.max(8, Math.ceil(maxVal * 1.15));
   }, [barDataItems]);
 
-  // Detector de próximos balances en cartera abierta (0 a 5 días hábiles inclusive)
-  const upcomingEarningsItems = useMemo<string[]>(() => {
+  // Detector de próximos balances en cartera abierta (0 a 5 días hábiles inclusive) con sesión PRE/POST
+  const upcomingEarningsItems = useMemo<
+    Array<{ key: string; label: string; session: 'PRE' | 'POST' | null }>
+  >(() => {
     if (!open_positions || open_positions.length === 0) return [];
 
     const upcoming = open_positions
@@ -789,13 +791,19 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
       }
       const bdays = pos.earnings_business_days ?? 0;
       const bdaysLabel =
-        bdays === 0
-          ? 'hoy'
-          : bdays === 1
+        bdays === 1
           ? 'en 1 día hábil'
           : `en ${bdays} días hábiles`;
 
-      return `${ticker} el ${dateLabel} (${bdaysLabel})`;
+      const rawSession = pos.earnings_session;
+      const session: 'PRE' | 'POST' | null =
+        rawSession === 'PRE' || rawSession === 'POST' ? rawSession : null;
+
+      return {
+        key: `${ticker}-${iso}`,
+        label: `${ticker} el ${dateLabel} (${bdaysLabel})`,
+        session,
+      };
     });
   }, [open_positions]);
 
@@ -1441,11 +1449,21 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
               <BarChart2 className="w-4 h-4 text-blue-500 shrink-0" />
               <span className="font-extrabold">Próximos balances en cartera:</span>
             </div>
-            <ul className="pl-6 space-y-1">
-              {upcomingEarningsItems.map((item, idx) => (
-                <li key={idx} className="flex items-start gap-1.5 leading-snug">
+            <ul className="pl-6 space-y-1.5">
+              {upcomingEarningsItems.map((item) => (
+                <li key={item.key} className="flex flex-wrap items-center gap-1.5 leading-snug">
                   <span className="text-[#64748B] font-extrabold select-none">•</span>
-                  <span>{item}</span>
+                  <span>{item.label}</span>
+                  {item.session === 'PRE' && (
+                    <span className="text-amber-600 bg-amber-500/10 px-1.5 py-0.5 rounded text-[11px] font-bold whitespace-nowrap">
+                      ☀️ Pre-Market
+                    </span>
+                  )}
+                  {item.session === 'POST' && (
+                    <span className="text-blue-600 bg-blue-500/10 px-1.5 py-0.5 rounded text-[11px] font-bold whitespace-nowrap">
+                      🌙 Post-Market
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

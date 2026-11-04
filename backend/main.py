@@ -88,6 +88,8 @@ from live_market_engine import (
     LIVE_STATE,
     LAYER2_FUNDAMENTALS_CACHE,
     refresh_live_market_state,
+    refresh_global_markets_and_sentiment,
+    build_investment_theses_catalog,
     background_market_worker,
     background_layer2_worker,
     get_async_client,
@@ -392,6 +394,7 @@ def get_live_usd_price(usd_sym: str, price_ars: float = 0.0, ratio: float = 1.0,
             "postmarket_change": q.get("postmarket_change"),
             "next_earnings_date": q.get("next_earnings_date"),
             "earnings_business_days": q.get("earnings_business_days"),
+            "earnings_session": q.get("earnings_session"),
             "beta": q.get("beta"),
         }
         return p_usd, chg_pct, info
@@ -407,6 +410,7 @@ def get_live_usd_price(usd_sym: str, price_ars: float = 0.0, ratio: float = 1.0,
         "postmarket_change": None,
         "next_earnings_date": None,
         "earnings_business_days": None,
+        "earnings_session": None,
         "beta": None,
     }
 
@@ -708,10 +712,10 @@ def get_portfolio(
         tot_day_chg_ars += day_chg_ars
         tot_day_chg_usd += day_chg_usd
 
-        # Datos de Pre/Post Market según el ciclo de sesiones horarias en ART:
-        # - PRE (hasta 10:29:59 ART): mostrar Pre-market si existe precio operado
-        # - REGULAR (10:30:00 a 16:59:59 ART): exclusivamente cambio intradiario regular (sin Pre/Post)
-        # - POST (desde 17:00:00 ART): After-Hours consolidado hasta la apertura siguiente
+        # Datos de Pre/Post Market sincronizados dinámicamente con Wall Street (America/New_York -> ART):
+        # - PRE (04:00 a 09:29:59 ET): mostrar Pre-market si existe precio operado
+        # - REGULAR (09:30:00 a 15:59:59 ET -> 11:30–18:00 ART en invierno / 10:30–17:00 ART en verano): cambio regular puro
+        # - POST (desde 16:00:00 ET): After-Hours consolidado hasta la apertura siguiente
         ext_chg = None
         ext_price = None
         if current_session == "PRE":
@@ -777,6 +781,7 @@ def get_portfolio(
             "extended_price_usd":   round(float(ext_price), 2) if ext_price is not None else None,
             "next_earnings_date":   info.get("next_earnings_date"),
             "earnings_business_days": info.get("earnings_business_days"),
+            "earnings_session":     info.get("earnings_session"),
             "beta":                 round(pos_beta, 2),
             "implied_ccl":          round(median_ccl, 2),
             "ccl_spread_pct":       0.0,
@@ -1039,14 +1044,25 @@ async def get_performance(
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# ENDPOINT 5: Top 10 Oportunidades Screener (<2ms desde RAM)
+# ENDPOINT 5: Tesis de Inversión, Mercados Globales y Sentimiento (<2ms desde RAM)
 # ═══════════════════════════════════════════════════════════════════════════════
 @app.get("/api/screener")
-def get_screener(refresh: bool = Query(False)):
-    """Retorna estrictamente el Top 10 Oportunidades Técnicas ordenadas de mayor a menor score."""
-    top10 = LIVE_STATE.get("screener_top10", [])
+@app.get("/api/theses")
+async def get_screener(refresh: bool = Query(False)):
+    """
+    Retorna el panel de Mercados Globales (6 activos con sparkline), el Índice Fear & Greed,
+    el Catálogo Institucional de Tesis de Inversión de Alta Convicción y el Top 10 técnico.
+    """
     rates = LIVE_STATE.get("rates", {})
-    ccl = rates.get("ccl", 1615.0)
+    if refresh or not LIVE_STATE.get("global_markets") or not LIVE_STATE.get("fear_greed"):
+        try:
+            await refresh_global_markets_and_sentiment(rates)
+        except Exception:
+            pass
+
+    top10 = LIVE_STATE.get("screener_top10", [])
+    ccl = float(rates.get("ccl", 1615.0))
+    oficial_v = float(rates.get("oficial_venta", 1535.0))
 
     # Fallback si el worker aún está calentando
     if not top10:
@@ -1077,13 +1093,39 @@ def get_screener(refresh: bool = Query(False)):
                 })
         top10 = results
 
+    global_markets = LIVE_STATE.get("global_markets") or [
+        {"id": "sp500", "name": "S&P 500", "symbol": "^GSPC", "currency": "USD", "is_index": True, "price": 5850.0, "change_pct": 0.0, "change_abs": 0.0, "is_pos": True, "sparkline": [5840.0, 5845.0, 5848.0, 5850.0]},
+        {"id": "nasdaq100", "name": "Nasdaq 100", "symbol": "^NDX", "currency": "USD", "is_index": True, "price": 20420.0, "change_pct": 0.0, "change_abs": 0.0, "is_pos": True, "sparkline": [20380.0, 20400.0, 20410.0, 20420.0]},
+        {"id": "btc", "name": "Bitcoin", "symbol": "BTC-USD", "currency": "USD", "is_index": False, "price": 94500.0, "change_pct": 0.0, "change_abs": 0.0, "is_pos": True, "sparkline": [94100.0, 94300.0, 94420.0, 94500.0]},
+        {"id": "eth", "name": "Ethereum", "symbol": "ETH-USD", "currency": "USD", "is_index": False, "price": 3120.0, "change_pct": 0.0, "change_abs": 0.0, "is_pos": True, "sparkline": [3105.0, 3112.0, 3118.0, 3120.0]},
+        {"id": "wti", "name": "Petróleo WTI", "symbol": "CL=F", "currency": "USD", "is_index": False, "price": 69.80, "change_pct": 0.0, "change_abs": 0.0, "is_pos": True, "sparkline": [69.60, 69.70, 69.75, 69.80]},
+        {"id": "dolar_oficial", "name": "Dólar Oficial", "symbol": "BNA", "currency": "ARS", "is_index": False, "price": oficial_v, "change_pct": 0.08, "change_abs": round(oficial_v * 0.0008, 2), "is_pos": True, "sparkline": [round(oficial_v * 0.999, 2), round(oficial_v * 0.9995, 2), oficial_v, oficial_v]},
+    ]
+
+    fear_greed = LIVE_STATE.get("fear_greed") or {
+        "score": 50,
+        "zone": "NEUTRAL",
+        "label": "NEUTRAL",
+        "label_en": "Neutral",
+        "previous_close": 50,
+        "previous_1_week": 50,
+        "previous_1_month": 50,
+        "source": "Modelo Cuantitativo Institucional",
+        "updated_at": get_art_now().isoformat(),
+    }
+
+    theses = build_investment_theses_catalog()
+
     return sanitize_for_json({
-        "total_assets": len(top10),
+        "total_assets": len(theses),
         "median_ccl": round(ccl, 2),
+        "global_markets": global_markets,
+        "fear_greed": fear_greed,
+        "theses": theses,
         "top_10": top10,
         "top_20": top10,
         "assets": top10,
-        "updated_at": datetime.now().isoformat()
+        "updated_at": get_art_now().isoformat()
     })
 
 

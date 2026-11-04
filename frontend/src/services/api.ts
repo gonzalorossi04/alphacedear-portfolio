@@ -119,6 +119,13 @@ export async function fetchScreener(refresh = false): Promise<ScreenerResponse> 
   return res.json();
 }
 
+export async function fetchTheses(refresh = false): Promise<ScreenerResponse> {
+  const url = `${API_BASE}/theses${refresh ? '?refresh=true' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Error ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
 export async function searchScreener(query: string): Promise<{ asset: ScreenerAsset }> {
   const url = `${API_BASE}/screener/search?q=${encodeURIComponent(query)}`;
   const res = await fetch(url);
