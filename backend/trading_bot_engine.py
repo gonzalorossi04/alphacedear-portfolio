@@ -716,6 +716,18 @@ _ALPACA_ACCOUNT_CACHE: Optional[Dict[str, Any]] = None
 _ALPACA_ACCOUNT_CACHE_TIME: Optional[datetime] = None
 
 
+def live_orders_allowed() -> bool:
+    """Ruteo de capital real BLOQUEADO por defecto (Paper Trading estricto).
+    Solo se habilita con la variable de entorno ALPHACEDEAR_ALLOW_LIVE_ORDERS=1."""
+    return os.getenv("ALPHACEDEAR_ALLOW_LIVE_ORDERS", "0").strip() == "1"
+
+
+def is_paper_mode_enforced(settings: Optional[Dict[str, Any]] = None) -> bool:
+    if not live_orders_allowed():
+        return True
+    return bool((settings or {}).get("alpaca_paper_mode", True))
+
+
 def get_alpaca_account_info() -> Dict[str, Any]:
     """
     Consulta la sub-cuenta dedicada de Alpaca Markets API (/v2/account) con caché en RAM de 15 segundos.
@@ -731,7 +743,7 @@ def get_alpaca_account_info() -> Dict[str, Any]:
     settings = get_bot_settings()
     api_key = settings.get("alpaca_api_key") or os.getenv("ALPACA_API_KEY", "").strip()
     secret_key = settings.get("alpaca_secret_key") or os.getenv("ALPACA_SECRET_KEY", "").strip()
-    is_paper = settings.get("alpaca_paper_mode", True)
+    is_paper = is_paper_mode_enforced(settings)
 
     default_res = {
         "equity": 2000.0,
@@ -810,7 +822,11 @@ def execute_alpaca_order_if_configured(trade: Dict[str, Any]) -> Dict[str, Any]:
     settings = get_bot_settings()
     api_key = settings.get("alpaca_api_key") or os.getenv("ALPACA_API_KEY", "").strip()
     secret_key = settings.get("alpaca_secret_key") or os.getenv("ALPACA_SECRET_KEY", "").strip()
-    is_paper = settings.get("alpaca_paper_mode", True)
+    is_paper = is_paper_mode_enforced(settings)
+
+    if not live_orders_allowed():
+        # Paper Trading estricto: monitoreo pasivo, sin ruteo de órdenes al broker.
+        return {"broker_executed": False, "reason": "Modo de Prueba / Paper Trading: ruteo de órdenes bloqueado"}
 
     if not api_key or not secret_key:
         return {"broker_executed": False, "reason": "Alpaca API no configurada"}
@@ -1465,6 +1481,7 @@ async def get_bot_dashboard_data() -> Dict[str, Any]:
             "email_alerts_enabled": bool(settings.get("email_alerts_enabled")),
             "email_recipient": settings.get("email_recipient", ""),
             "alpaca_configured": bool(settings.get("alpaca_api_key")),
-            "alpaca_paper_mode": bool(settings.get("alpaca_paper_mode", True))
+            "alpaca_paper_mode": is_paper_mode_enforced(settings),
+            "paper_trading_locked": not live_orders_allowed()
         }
     }

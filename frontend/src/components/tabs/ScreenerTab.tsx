@@ -1,16 +1,6 @@
 // src/components/tabs/ScreenerTab.tsx
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  ShieldCheck,
-  Sparkles,
-  TrendingUp,
-  ArrowUpRight,
-  Calendar,
-  Award,
-  Layers,
-  Gauge,
-  CheckCircle2,
-} from 'lucide-react';
+import { ArrowUpRight, Calendar, Gauge } from 'lucide-react';
 import {
   ScreenerResponse,
   GlobalMarketCardItem,
@@ -143,13 +133,6 @@ function resolveZoneForScore(score: number): GaugeZoneDef {
   return FEAR_GREED_ZONES[4];
 }
 
-function formatIssuedDateEs(isoDate: string): string {
-  if (!isoDate) return '';
-  const parts = isoDate.slice(0, 10).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-}
-
 function formatGlobalCardPrice(card: GlobalMarketCardItem): string {
   if (card.is_index) {
     return formatNumber(card.price, 2);
@@ -250,7 +233,7 @@ const FearGreedTachometer: React.FC<{ data: FearGreedData }> = ({ data }) => {
 
   return (
     <div className="flex flex-col items-center justify-center w-full">
-      <div className="w-full max-w-[330px]">
+      <div className="w-full max-w-xl">
         <svg viewBox="0 0 320 182" className="w-full h-auto select-none overflow-visible">
           {/* Pista base sutil */}
           <path
@@ -363,6 +346,207 @@ const FearGreedTachometer: React.FC<{ data: FearGreedData }> = ({ data }) => {
   );
 };
 
+// ── Cartera Recomendada: modelo derivado de las tesis ───────────────────────
+const ALLOC_COLORS = ['#0052FF', '#059669', '#F97316', '#7C3AED', '#0EA5E9', '#E11D48', '#D97706', '#14B8A6', '#64748B', '#DB2777'];
+
+interface PortfolioPosition {
+  id: string;
+  ticker: string;
+  company: string;
+  sector: string;
+  status: string;
+  weight: number;
+  cagrPct: number;
+  years: number;
+  horizonLabel: string;
+  upsidePct: number;
+  projection: number[];
+}
+
+interface TimelineEvent {
+  when: string;
+  title: string;
+  detail: string;
+}
+
+function parseHorizonYears(h: string): number {
+  const nums = (h || '').match(/\d+(?:[.,]\d+)?/g);
+  if (!nums || nums.length === 0) return 3;
+  const vals = nums.map((n) => parseFloat(n.replace(',', '.'))).filter((n) => n > 0 && n <= 15);
+  return vals.length ? Math.max(...vals) : 3;
+}
+
+function buildProjection(cagrPct: number, years: number): number[] {
+  const pts = Math.max(2, Math.ceil(years));
+  return Array.from({ length: pts + 1 }, (_, i) => 100 * Math.pow(1 + cagrPct / 100, (i * years) / pts));
+}
+
+function buildRecommendedPortfolio(theses: InvestmentThesisItem[]) {
+  const scored = theses.map((t) => {
+    const years = parseHorizonYears(t.horizon);
+    const fairRatio = t.price_usd > 0 && t.fair_value_usd > 0 ? t.fair_value_usd / t.price_usd : 1;
+    const convergenceCagr = (Math.pow(Math.max(fairRatio, 0.2), 1 / years) - 1) * 100;
+    const fundamentalCagr = (t.eps_growth_proj_pct || 0) * 0.6 + (t.fcf_yield_pct || 0);
+    const cagrPct = Math.max(2, Math.min(35, Math.max(convergenceCagr, 0) * 0.5 + fundamentalCagr * 0.5));
+    const quality = (t.roic_pct || 0) * 0.25 + (t.operating_margin_pct || 0) * 0.2 + (t.fcf_yield_pct || 0) * 2;
+    const raw = Math.max(1, quality + Math.max(t.upside_pct || 0, 0) * 0.3 + (t.status === 'En Zona de Acumulación' ? 8 : 0));
+    return { t, years, cagrPct, raw };
+  });
+
+  const totalRaw = scored.reduce((a, s) => a + s.raw, 0) || 1;
+  const sorted = [...scored].sort((a, b) => b.raw - a.raw);
+  let weights = sorted.map((s) => Math.max(1, Math.round((s.raw / totalRaw) * 100)));
+  const diff = 100 - weights.reduce((a, b) => a + b, 0);
+  if (weights.length) weights[0] = Math.max(1, weights[0] + diff);
+
+  const positions: PortfolioPosition[] = sorted.map((s, i) => ({
+    id: s.t.id,
+    ticker: s.t.ticker_usd.replace(/\.BA$/i, '').toUpperCase(),
+    company: s.t.company_name,
+    sector: s.t.sector,
+    status: s.t.status,
+    weight: weights[i],
+    cagrPct: s.cagrPct,
+    years: s.years,
+    horizonLabel: s.t.horizon || `${s.years} años`,
+    upsidePct: s.t.upside_pct,
+    projection: buildProjection(s.cagrPct, s.years),
+  }));
+
+  const horizonYears = positions.length ? Math.max(...positions.map((p) => Math.ceil(p.years))) : 3;
+  const cagrPct = positions.reduce((a, p) => a + (p.weight / 100) * p.cagrPct, 0);
+  const projection = buildProjection(cagrPct, horizonYears);
+
+  const accum = positions.filter((p) => p.status === 'En Zona de Acumulación').map((p) => p.ticker);
+  const lowUpside = [...positions].sort((a, b) => a.upsidePct - b.upsidePct).slice(0, 2).map((p) => p.ticker);
+  const top = positions.slice(0, 3).map((p) => p.ticker);
+
+  const timeline: TimelineEvent[] = [
+    {
+      when: 'Hoy',
+      title: 'Construcción inicial de la cartera',
+      detail: accum.length
+        ? `Ingresar con los pesos sugeridos, priorizando las posiciones en zona de acumulación (${accum.slice(0, 4).join(', ')}) y escalonando las compras en 2–3 tramos.`
+        : `Ingresar con los pesos sugeridos escalonando las compras en 2–3 tramos, empezando por ${top.join(', ')}.`,
+    },
+    {
+      when: '+6 meses',
+      title: 'Primer chequeo de tesis y rebalanceo por desvío',
+      detail: 'Verificar que los fundamentos (ROIC, márgenes, FCF) sigan intactos y reajustar cualquier posición cuyo peso se haya desviado más de 5 puntos del objetivo.',
+    },
+    {
+      when: '+12 meses',
+      title: 'Toma parcial de ganancias',
+      detail: `Recortar posiciones que superen su Fair Value estimado (candidatas: ${lowUpside.join(', ')}) y reasignar a las de mayor margen de seguridad.`,
+    },
+    {
+      when: `+${Math.max(2, Math.round(horizonYears / 2))} años`,
+      title: 'Rotación estratégica',
+      detail: 'Reemplazar tesis que hayan cumplido su objetivo o perdido ventaja competitiva por nuevas ideas de alta convicción, manteniendo la diversificación sectorial.',
+    },
+    {
+      when: `+${horizonYears} años`,
+      title: 'Revisión final del horizonte',
+      detail: 'Evaluar el retorno acumulado frente a la proyección, decidir si mantener, renovar o liquidar cada posición.',
+    },
+  ];
+
+  return { positions, cagrPct, horizonYears, projection, timeline };
+}
+
+// ── Gráfico de proyección (SVG liviano, memoizado) ──────────────────────────
+const ProjectionChart: React.FC<{ values: number[]; color: string; height?: number }> = React.memo(
+  ({ values, color, height = 60 }) => {
+    const geo = useMemo(() => {
+      const w = 300;
+      const h = height;
+      const padY = 6;
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const span = max - min || 1;
+      const pts = values.map((v, i) => ({
+        x: (i / Math.max(1, values.length - 1)) * w,
+        y: h - padY - ((v - min) / span) * (h - padY * 2),
+      }));
+      const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+      const area = `${line} L ${w} ${h} L 0 ${h} Z`;
+      return { w, h, line, area, last: pts[pts.length - 1] };
+    }, [values, height]);
+    const gid = useMemo(() => `proj-${color.replace('#', '')}-${Math.round(values[values.length - 1] * 10)}-${height}`, [color, values, height]);
+
+    return (
+      <svg viewBox={`0 0 ${geo.w} ${geo.h}`} preserveAspectRatio="none" className="w-full overflow-visible" style={{ height }} aria-hidden="true">
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity={0.25} />
+            <stop offset="100%" stopColor={color} stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <path d={geo.area} fill={`url(#${gid})`} />
+        <path d={geo.line} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      </svg>
+    );
+  }
+);
+ProjectionChart.displayName = 'ProjectionChart';
+
+// ── Tarjeta de posición: ponderación, proyección y horizonte ────────────────
+const PositionCard: React.FC<{
+  position: PortfolioPosition;
+  color: string;
+  onSelectAsset: (ticker: string) => void;
+}> = React.memo(({ position: p, color, onSelectAsset }) => (
+  <article
+    onClick={() => onSelectAsset(p.ticker)}
+    role="button"
+    tabIndex={0}
+    onKeyDown={(e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onSelectAsset(p.ticker);
+      }
+    }}
+    className="group cursor-pointer rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] hover:border-[#0052FF]/45 p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_8px_24px_-8px_rgba(0,82,255,0.14)] transition-all space-y-3"
+  >
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-3 min-w-0">
+        <StockLogo ticker={p.ticker} size="lg" />
+        <div className="min-w-0">
+          <div className="text-base font-black text-[#0F172A] group-hover:text-[#0052FF] transition-colors">{p.ticker}</div>
+          <div className="text-xs font-semibold text-[#64748B] truncate">{p.company}</div>
+        </div>
+      </div>
+      <div className="text-right shrink-0">
+        <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">Peso sugerido</div>
+        <div className="text-xl font-black tabular-nums" style={{ color }}>{p.weight}%</div>
+      </div>
+    </div>
+
+    <div className="h-1.5 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
+      <div className="h-full rounded-full" style={{ width: `${Math.min(100, p.weight * 2.5)}%`, backgroundColor: color }} />
+    </div>
+
+    <div>
+      <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#64748B] mb-1">
+        <span>Proyección de crecimiento</span>
+        <span className="text-[#059669] tabular-nums">+{formatNumber(p.cagrPct, 1)}% anual</span>
+      </div>
+      <ProjectionChart values={p.projection} color={color} height={52} />
+    </div>
+
+    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#E2E8F0]">
+      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#334155] whitespace-normal">
+        <Calendar className="w-3.5 h-3.5 text-[#0052FF]" />
+        Horizonte: {p.horizonLabel}
+      </span>
+      <span className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-[#0052FF] whitespace-nowrap">
+        360° <ArrowUpRight className="w-3.5 h-3.5" />
+      </span>
+    </div>
+  </article>
+));
+PositionCard.displayName = 'PositionCard';
+
 // ── Componente Principal: Pestaña Tesis de Inversión ────────────────────────
 export const ScreenerTab: React.FC<ScreenerTabProps> = ({
   data,
@@ -415,6 +599,8 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
     return allTheses;
   }, [allTheses, statusFilter]);
 
+  const portfolio = useMemo(() => buildRecommendedPortfolio(filteredTheses), [filteredTheses]);
+
   if (loading || !data) {
     return <ScreenerSkeleton />;
   }
@@ -441,9 +627,6 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                 <div className="flex items-center justify-between gap-1.5 min-w-0">
                   <span className="text-xs font-extrabold text-[#0F172A] truncate">
                     {card.name}
-                  </span>
-                  <span className="text-[10px] font-bold text-[#64748B] bg-[#EDEFF4] px-1.5 py-0.5 rounded shrink-0">
-                    {card.symbol}
                   </span>
                 </div>
 
@@ -485,12 +668,12 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           {/* Columna Izquierda: Tacómetro Analógico Semicircular con Aguja */}
-          <div className="lg:col-span-5 flex flex-col items-center justify-center border-b lg:border-b-0 lg:border-r border-[#E2E8F0] pb-5 lg:pb-0 lg:pr-6">
+          <div className="lg:col-span-7 flex flex-col items-center justify-center border-b lg:border-b-0 lg:border-r border-[#E2E8F0] pb-5 lg:pb-0 lg:pr-6">
             <FearGreedTachometer data={fearGreed} />
           </div>
 
           {/* Columna Derecha: Contexto Institucional, Escala de 5 Zonas e Histórico */}
-          <div className="lg:col-span-7 flex flex-col justify-between space-y-4">
+          <div className="lg:col-span-5 flex flex-col justify-between space-y-4">
             <div>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
@@ -501,23 +684,11 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                     Sentimiento del Mercado • Fear &amp; Greed Index
                   </h2>
                 </div>
-                {fearGreed.source && (
-                  <span className="text-[11px] font-bold text-[#64748B] bg-[#EDEFF4] border border-[#D8DEE6] px-2.5 py-0.5 rounded-full">
-                    {fearGreed.source}
-                  </span>
-                )}
               </div>
-              <p className="mt-1.5 text-xs sm:text-[13px] text-[#64748B] font-medium leading-relaxed">
-                Termómetro contrarian de aversión al riesgo en Wall Street. Como enseña Warren Buffett:{' '}
-                <span className="text-[#0F172A] font-semibold italic">
-                  &ldquo;Sé temeroso cuando otros son codiciosos, y codicioso cuando otros tienen miedo&rdquo;
-                </span>
-                . Lecturas debajo de 25 suelen coincidir con zonas históricas de acumulación institucional.
-              </p>
             </div>
 
             {/* Leyenda de las 5 Zonas Cromáticas */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
               {FEAR_GREED_ZONES.map((z) => {
                 const isCurrent = resolveZoneForScore(fearGreed.score).id === z.id;
                 return (
@@ -538,7 +709,7 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
                         {z.min}–{z.max}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[11px] font-bold text-[#0F172A] truncate">
+                    <div className="mt-0.5 text-[11px] font-bold text-[#0F172A] whitespace-normal">
                       {z.labelEs.charAt(0) + z.labelEs.slice(1).toLowerCase()}
                     </div>
                   </div>
@@ -547,13 +718,13 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
             </div>
 
             {/* Comparativa Temporal (Cierre Previo / 1 Semana / 1 Mes) */}
-            <div className="grid grid-cols-3 gap-2.5 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
               <div className="rounded-xl bg-[#EDEFF4]/70 border border-[#D8DEE6] px-3 py-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] truncate">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] whitespace-normal leading-tight">
                     Cierre Previo
                   </div>
-                  <div className={`text-[11px] font-bold truncate mt-0.5 ${prevCloseZone.badgeText}`}>
+                  <div className={`text-[11px] sm:text-xs font-bold whitespace-normal leading-tight mt-0.5 ${prevCloseZone.badgeText}`}>
                     {prevCloseZone.labelEs}
                   </div>
                 </div>
@@ -564,10 +735,10 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
 
               <div className="rounded-xl bg-[#EDEFF4]/70 border border-[#D8DEE6] px-3 py-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] truncate">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] whitespace-normal leading-tight">
                     Hace 1 Semana
                   </div>
-                  <div className={`text-[11px] font-bold truncate mt-0.5 ${prevWeekZone.badgeText}`}>
+                  <div className={`text-[11px] sm:text-xs font-bold whitespace-normal leading-tight mt-0.5 ${prevWeekZone.badgeText}`}>
                     {prevWeekZone.labelEs}
                   </div>
                 </div>
@@ -578,10 +749,10 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
 
               <div className="rounded-xl bg-[#EDEFF4]/70 border border-[#D8DEE6] px-3 py-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] truncate">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] whitespace-normal leading-tight">
                     Hace 1 Mes
                   </div>
-                  <div className={`text-[11px] font-bold truncate mt-0.5 ${prevMonthZone.badgeText}`}>
+                  <div className={`text-[11px] sm:text-xs font-bold whitespace-normal leading-tight mt-0.5 ${prevMonthZone.badgeText}`}>
                     {prevMonthZone.labelEs}
                   </div>
                 </div>
@@ -595,27 +766,15 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
       </section>
 
       {/* ═══════════════════════════════════════════════════════════════════════
-          C. CATÁLOGO DE TESIS DE INVERSIÓN DE ALTA CONVICCIÓN (GRANDES INVERSORES)
+          C. CARTERA RECOMENDADA (DASHBOARD CONSOLIDADO)
           ═══════════════════════════════════════════════════════════════════════ */}
-      <section aria-label="Tesis de Inversión de Alta Convicción" className="space-y-4">
-        {/* Cabecera del Catálogo y Filtros de Estado */}
+      <section aria-label="Cartera Recomendada" className="space-y-4">
+        {/* Cabecera y Filtros de Estado */}
         <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-lg sm:text-xl font-extrabold text-[#0F172A] tracking-tight">
-                Tesis de Inversión
-              </h1>
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#0052FF]/10 px-2.5 py-0.5 text-[11px] font-extrabold text-[#0052FF]">
-                <Award className="w-3.5 h-3.5" />
-                Alta Convicción • Horizonte 2 a 5 Años
-              </span>
-            </div>
-            <p className="mt-1 text-xs sm:text-[13px] font-medium text-[#64748B]">
-              Selección fundamental estable de negocios con ventajas competitivas duraderas (Moat), alto ROIC y generación creciente de Free Cash Flow bajo la filosofía de Warren Buffett, Terry Smith y Li Lu.
-            </p>
-          </div>
+          <h1 className="text-lg sm:text-xl font-extrabold text-[#0F172A] tracking-tight">
+            Tesis de Inversión
+          </h1>
 
-          {/* Píldoras de Filtro */}
           <div className="flex items-center gap-1.5 bg-[#EDEFF4] p-1 rounded-xl border border-[#D8DEE6] self-start md:self-auto shrink-0">
             <button
               type="button"
@@ -653,241 +812,105 @@ export const ScreenerTab: React.FC<ScreenerTabProps> = ({
           </div>
         </div>
 
-        {/* Grilla / Listado Institucional de Tesis */}
-        <div className="space-y-4">
-          {filteredTheses.map((thesis) => {
-            const cleanTicker = thesis.ticker_usd.replace(/\.BA$/i, '').toUpperCase();
-            const isAccumulation = thesis.status === 'En Zona de Acumulación';
-            const isDayPos = thesis.day_change_pct >= 0;
-            const isUpsidePos = thesis.upside_pct >= 0;
-            const priceRatioPct =
-              thesis.fair_value_usd > 0
-                ? Math.min(100, Math.max(15, (thesis.price_usd / thesis.fair_value_usd) * 100))
-                : 80;
-
-            return (
-              <article
-                key={thesis.id}
-                onClick={() => onSelectAsset(cleanTicker)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectAsset(cleanTicker);
-                  }
-                }}
-                className="group cursor-pointer rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] hover:border-[#0052FF]/45 p-4 sm:p-6 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_8px_24px_-8px_rgba(0,82,255,0.14)] transition-all"
-              >
-                {/* ── 1. Encabezado: Activo + Estado + Valuación / Margen de Seguridad ── */}
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
-                  {/* Identidad de la Compañía */}
-                  <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                    <StockLogo ticker={cleanTicker} size="lg" />
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-lg sm:text-xl font-black text-[#0F172A] group-hover:text-[#0052FF] transition-colors tracking-tight">
-                          {cleanTicker}
-                        </span>
-                        <span className="text-sm sm:text-base font-bold text-[#334155] truncate">
-                          {thesis.company_name}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold border ${
-                            isAccumulation
-                              ? 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]'
-                              : 'bg-[#0052FF]/10 text-[#0052FF] border-[#0052FF]/20'
-                          }`}
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          {thesis.status}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2 flex-wrap text-[11px] font-semibold text-[#64748B]">
-                        <span className="rounded-md bg-[#EDEFF4] px-2 py-0.5 font-bold text-[#0F172A]">
-                          {thesis.sector}
-                        </span>
-                        <span>•</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Layers className="w-3 h-3 text-[#0052FF]" />
-                          Enfoque: <strong className="text-[#0F172A]">{thesis.investor_style}</strong>
-                        </span>
-                        <span>•</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="w-3 h-3" />
-                          Emitida {formatIssuedDateEs(thesis.issued_date)} ({thesis.horizon})
-                        </span>
-                      </div>
-                    </div>
+        {portfolio.positions.length === 0 ? (
+          <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-8 text-center text-sm font-semibold text-[#64748B]">
+            No hay tesis disponibles para este filtro.
+          </div>
+        ) : (
+          <>
+            {/* KPIs consolidados + proyección de cartera */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-5 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5 space-y-4">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="rounded-xl bg-white border border-[#D8DEE6] px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] whitespace-normal">Posiciones</div>
+                    <div className="text-base sm:text-lg font-extrabold text-[#0F172A] tabular-nums">{portfolio.positions.length}</div>
                   </div>
-
-                  {/* Caja de Valuación Intrínseca & Margen de Seguridad */}
-                  <div className="rounded-xl bg-white/90 border border-[#D8DEE6] px-4 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 shrink-0">
-                    <div>
-                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B]">
-                        Precio Actual
-                      </div>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-base sm:text-lg font-extrabold text-[#0F172A] tabular-nums">
-                          {formatMoney(thesis.price_usd, false, 'USD')}
-                        </span>
-                        <span
-                          className={`text-[11px] font-extrabold px-1.5 py-0.5 rounded tabular-nums ${
-                            isDayPos
-                              ? 'bg-[#ECFDF5] text-[#059669]'
-                              : 'bg-[#FFF1F2] text-[#E11D48]'
-                          }`}
-                        >
-                          {formatPct(thesis.day_change_pct, true, 2)}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="h-8 w-px bg-[#E2E8F0] hidden sm:block" />
-
-                    <div>
-                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B]">
-                        Fair Value Est.
-                      </div>
-                      <div className="text-base sm:text-lg font-extrabold text-[#0052FF] tabular-nums mt-0.5">
-                        {formatMoney(thesis.fair_value_usd, false, 'USD')}
-                      </div>
-                    </div>
-
-                    <div className="h-8 w-px bg-[#E2E8F0] hidden sm:block" />
-
-                    <div className="text-right">
-                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B]">
-                        Upside / Margen Seg.
-                      </div>
-                      <div className="flex items-center justify-end gap-1.5 mt-0.5">
-                        <span
-                          className={`inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-xs sm:text-sm font-black tabular-nums ${
-                            isUpsidePos
-                              ? 'bg-[#ECFDF5] text-[#059669]'
-                              : 'bg-amber-50 text-amber-700'
-                          }`}
-                        >
-                          <TrendingUp className="w-3.5 h-3.5" />
-                          {formatPct(thesis.upside_pct, true, 1)}
-                        </span>
-                        <span className="text-[11px] font-bold text-[#64748B] tabular-nums">
-                          (MoS {formatNumber(thesis.margin_of_safety_pct, 1)}%)
-                        </span>
-                      </div>
-                    </div>
+                  <div className="rounded-xl bg-white border border-[#D8DEE6] px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] whitespace-normal">Retorno anual est.</div>
+                    <div className="text-base sm:text-lg font-extrabold text-[#059669] tabular-nums">+{formatNumber(portfolio.cagrPct, 1)}%</div>
+                  </div>
+                  <div className="rounded-xl bg-white border border-[#D8DEE6] px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] whitespace-normal">Horizonte</div>
+                    <div className="text-base sm:text-lg font-extrabold text-[#0F172A] tabular-nums">{portfolio.horizonYears} años</div>
                   </div>
                 </div>
 
-                {/* ── 2. Cuerpo Cualitativo: Moat Competitivo + Tesis Central & Catalizadores ── */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 py-4">
-                  {/* Moat / Ventaja Competitiva */}
-                  <div className="lg:col-span-5 rounded-xl bg-[#EDEFF4]/65 border border-[#D8DEE6] p-3.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">
-                        <ShieldCheck className="w-4 h-4 text-[#0052FF]" />
-                        Moat / Ventaja Competitiva
+                {/* Barra de asignación apilada */}
+                <div>
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1.5">Asignación sugerida</div>
+                  <div className="flex h-3 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                    {portfolio.positions.map((p, idx) => (
+                      <div
+                        key={p.ticker}
+                        title={`${p.ticker} ${p.weight}%`}
+                        style={{ width: `${p.weight}%`, backgroundColor: ALLOC_COLORS[idx % ALLOC_COLORS.length] }}
+                      />
+                    ))}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+                    {portfolio.positions.map((p, idx) => (
+                      <span key={p.ticker} className="inline-flex items-center gap-1 text-[11px] font-bold text-[#334155]">
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: ALLOC_COLORS[idx % ALLOC_COLORS.length] }} />
+                        {p.ticker} {p.weight}%
                       </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-span-7 rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">
+                    Proyección de crecimiento de la cartera (base 100)
+                  </span>
+                  <span className="text-xs font-extrabold text-[#059669] tabular-nums">
+                    {formatNumber(portfolio.projection[portfolio.projection.length - 1], 0)}
+                  </span>
+                </div>
+                <ProjectionChart values={portfolio.projection} color="#0052FF" height={150} />
+              </div>
+            </div>
+
+            {/* Posiciones: peso, proyección y horizonte */}
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {portfolio.positions.map((p, idx) => (
+                <PositionCard
+                  key={p.id}
+                  position={p}
+                  color={ALLOC_COLORS[idx % ALLOC_COLORS.length]}
+                  onSelectAsset={onSelectAsset}
+                />
+              ))}
+            </div>
+
+            {/* Línea de tiempo de rebalanceos */}
+            <div className="rounded-2xl border border-[#D8DEE6] bg-[#F7F8FA] p-4 sm:p-5">
+              <div className="flex items-center gap-2 mb-4">
+                <Calendar className="w-4 h-4 text-[#0052FF]" />
+                <h2 className="text-sm sm:text-base font-extrabold text-[#0F172A] tracking-tight">
+                  Línea de tiempo de rebalanceos
+                </h2>
+              </div>
+              <ol className="relative border-l-2 border-[#D8DEE6] ml-2 space-y-5">
+                {portfolio.timeline.map((ev, idx) => (
+                  <li key={idx} className="ml-5">
+                    <span className="absolute -left-[7px] mt-1 w-3 h-3 rounded-full bg-[#0052FF] border-2 border-[#F7F8FA]" />
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="rounded-md bg-[#0052FF]/10 text-[#0052FF] px-2 py-0.5 text-[11px] font-extrabold">
-                        {thesis.moat_type}
+                        {ev.when}
                       </span>
+                      <span className="text-sm font-extrabold text-[#0F172A]">{ev.title}</span>
                     </div>
-                    <p className="text-xs sm:text-[13px] text-[#334155] font-medium leading-relaxed">
-                      {thesis.moat_summary}
+                    <p className="mt-1 text-xs sm:text-[13px] font-medium text-[#475569] leading-relaxed whitespace-normal">
+                      {ev.detail}
                     </p>
-                  </div>
-
-                  {/* Tesis Central y Catalizadores a 2–3 años */}
-                  <div className="lg:col-span-7 rounded-xl bg-white/80 border border-[#D8DEE6] p-3.5 space-y-2.5">
-                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">
-                      Tesis Central &amp; Catalizadores de Caja (2–3 Años)
-                    </div>
-                    <p className="text-xs sm:text-[13px] text-[#334155] font-medium leading-relaxed">
-                      {thesis.thesis_summary}
-                    </p>
-                    {thesis.catalysts && thesis.catalysts.length > 0 && (
-                      <ul className="pt-1 grid grid-cols-1 gap-1.5">
-                        {thesis.catalysts.map((cat, idx) => (
-                          <li
-                            key={idx}
-                            className="flex items-start gap-1.5 text-xs font-semibold text-[#0F172A]"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#059669] shrink-0 mt-0.5" />
-                            <span>{cat}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </div>
-
-                {/* ── 3. Pie Cuantitativo: 4 Métricas Clave + Barra de Descuento + Navegación 360° ── */}
-                <div className="pt-3 border-t border-[#E2E8F0] flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-                  {/* 4 Métricas Clave de Calidad Fundamental */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 flex-1">
-                    <div className="rounded-xl bg-white border border-[#D8DEE6] px-3 py-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                        ROIC / ROCE
-                      </div>
-                      <div className="text-sm sm:text-base font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                        {formatNumber(thesis.roic_pct, 1)}%
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl bg-white border border-[#D8DEE6] px-3 py-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                        Margen Operativo
-                      </div>
-                      <div className="text-sm sm:text-base font-extrabold text-[#0F172A] tabular-nums mt-0.5">
-                        {formatNumber(thesis.operating_margin_pct, 1)}%
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl bg-white border border-[#D8DEE6] px-3 py-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                        Crec. EPS Proy.
-                      </div>
-                      <div className="text-sm sm:text-base font-extrabold text-[#059669] tabular-nums mt-0.5">
-                        +{formatNumber(thesis.eps_growth_proj_pct, 1)}% anual
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl bg-white border border-[#D8DEE6] px-3 py-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                        FCF Yield
-                      </div>
-                      <div className="text-sm sm:text-base font-extrabold text-[#0052FF] tabular-nums mt-0.5">
-                        {formatNumber(thesis.fcf_yield_pct, 2)}%
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Barra Visual de Relación Precio/Valor + Botón directo a 360° */}
-                  <div className="flex items-center justify-between xl:justify-end gap-4 shrink-0">
-                    <div className="w-40 hidden sm:block">
-                      <div className="flex items-center justify-between text-[10px] font-bold text-[#64748B] mb-1">
-                        <span>Cotización vs Fair Value</span>
-                        <span className="tabular-nums text-[#0F172A]">{Math.round(priceRatioPct)}%</span>
-                      </div>
-                      <div className="h-2 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#0052FF] to-[#059669]"
-                          style={{ width: `${priceRatioPct.toFixed(1)}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#0052FF] group-hover:bg-[#0043D1] text-white px-3.5 py-2 text-xs font-extrabold shadow-sm transition-colors whitespace-nowrap">
-                      <span>Análisis 360°</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </>
+        )}
       </section>
     </div>
   );

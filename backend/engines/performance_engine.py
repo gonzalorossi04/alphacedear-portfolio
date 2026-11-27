@@ -376,22 +376,26 @@ async def compute_portfolio_performance(
         invested_capitals.append(inv_cap)
 
     # ── 4. Calcular TWR Geométrico Puro ───────────────────────────────────────
-    twr_cumulative = [0.0]
-    compound = 1.0
-
-    for i in range(1, len(portfolio_values)):
-        v_prev = portfolio_values[i - 1]
-        v_curr = portfolio_values[i]
-        d_curr = daily_dates[i]
-
-        net_flow = cashflow_map.get(d_curr, 0.0)
-        denom = v_prev + max(net_flow, 0.0)
-
-        if denom > 0:
-            r_t = (v_curr - (v_prev + net_flow)) / denom
-            r_t = max(-0.5, min(r_t, 0.5))  # clamp diario prudencial
-            compound *= (1.0 + r_t)
-        twr_cumulative.append(round((compound - 1.0) * 100.0, 4))
+    # Vectorizado (numpy): retornos diarios en bloque + producto acumulado
+    pv_arr = np.asarray(portfolio_values, dtype=np.float64)
+    if pv_arr.size > 1:
+        flows = np.fromiter(
+            (cashflow_map.get(d, 0.0) for d in daily_dates[1:]),
+            dtype=np.float64,
+            count=pv_arr.size - 1,
+        )
+        v_prev_arr = pv_arr[:-1]
+        v_curr_arr = pv_arr[1:]
+        denom_arr = v_prev_arr + np.maximum(flows, 0.0)
+        valid = denom_arr > 0
+        safe_denom = np.where(valid, denom_arr, 1.0)
+        r_arr = (v_curr_arr - (v_prev_arr + flows)) / safe_denom
+        r_arr = np.clip(r_arr, -0.5, 0.5)  # clamp diario prudencial
+        r_arr = np.where(valid, r_arr, 0.0)
+        twr_arr = (np.cumprod(1.0 + r_arr) - 1.0) * 100.0
+        twr_cumulative = [0.0] + np.round(twr_arr, 4).tolist()
+    else:
+        twr_cumulative = [0.0]
 
     # ── 5. Filtrar al período exclusivo solicitado ────────────────────────────
     period_start_str = period_start_dt.strftime("%Y-%m-%d")

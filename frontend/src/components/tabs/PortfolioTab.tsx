@@ -41,6 +41,120 @@ import { formatMoney, formatPct, formatQuantity } from '../../utils/formatters';
 import { CEDEAR_UNIVERSE, CedearCatalogItem } from '../../utils/cedearUniverse';
 import { usePageVisibility } from '../../utils/usePageVisibility';
 
+// Gráfico TWR memoizado: evita re-renders masivos al navegar entre pestañas/vistas
+interface PerformanceLineChartProps {
+  series: any[];
+  compareMode: string;
+  xTicks: any;
+  isMultiYearAll: boolean;
+  isMobile: boolean;
+  renderXTick: (props: any) => any;
+  renderYTick: (props: any) => any;
+  yAxisConfig: { domain: any; ticks: any };
+}
+
+const PerformanceLineChart: React.FC<PerformanceLineChartProps> = React.memo(({
+  series,
+  compareMode,
+  xTicks,
+  isMultiYearAll,
+  isMobile,
+  renderXTick,
+  renderYTick,
+  yAxisConfig,
+}) => (
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={series} margin={{ bottom: 16, right: 16, top: 12, left: 8 }}>
+                <CartesianGrid horizontal={true} vertical={false} stroke="#E2E8F0" strokeDasharray="3 3" />
+                <XAxis 
+                  dataKey="date" 
+                  ticks={xTicks}
+                  stroke="#94A3B8" 
+                  height={(isMultiYearAll && !isMobile) ? 36 : 24}
+                  tick={renderXTick}
+                  interval={0}
+                  tickLine={false}
+                  axisLine={false}
+                  padding={{ left: 10, right: 14 }}
+                />
+                <YAxis 
+                  stroke="#94A3B8" 
+                  tick={renderYTick}
+                  tickLine={false}
+                  axisLine={false}
+                  domain={yAxisConfig.domain}
+                  ticks={yAxisConfig.ticks}
+                  orientation="right"
+                  width={32}
+                  mirror={false}
+                />
+                <Tooltip 
+                  contentStyle={{ 
+                    backgroundColor: '#F7F8FA', 
+                    borderColor: '#D8DEE6', 
+                    borderRadius: '16px', 
+                    color: '#0F172A',
+                    fontSize: '11px',
+                    fontVariantNumeric: 'tabular-nums',
+                    boxShadow: '0 4px 20px -4px rgba(15,23,42,0.1)'
+                  }}
+                  labelStyle={{
+                    fontWeight: 800,
+                    color: '#0F172A',
+                    marginBottom: '4px',
+                  }}
+                  labelFormatter={(label: any) => {
+                    const iso = String(label ?? '').slice(0, 10);
+                    const parts = iso.split('-');
+                    if (parts.length === 3) {
+                      return `${parts[2]}/${parts[1]}/${parts[0]}`;
+                    }
+                    return String(label ?? '');
+                  }}
+                  formatter={(val: any, name: string) => [
+                    `${Number(val).toFixed(2)}%`, 
+                    name === 'return_pct' ? 'Portfolio' : name === 'benchmark_spy_pct' ? 'S&P 500 (SPY)' : 'Nasdaq 100 (QQQ)'
+                  ]}
+                />
+                <Line 
+                  type="monotone" 
+                  dataKey="return_pct" 
+                  name="return_pct"
+                  stroke="#0052FF" 
+                  strokeWidth={3} 
+                  dot={false}
+                  isAnimationActive={false}
+                />
+                {(compareMode === 'spy' || compareMode === 'todos') && (
+                  <Line 
+                    type="monotone" 
+                    dataKey="benchmark_spy_pct" 
+                    name="benchmark_spy_pct"
+                    stroke="#94A3B8" 
+                    strokeWidth={1.5} 
+                    dot={false}
+                    strokeDasharray="4 4"
+                    isAnimationActive={false}
+                  />
+                )}
+                {(compareMode === 'qqq' || compareMode === 'todos') && (
+                  <Line 
+                    type="monotone" 
+                    dataKey="benchmark_qqq_pct" 
+                    name="benchmark_qqq_pct"
+                    stroke="#38BDF8" 
+                    strokeWidth={1.5} 
+                    dot={false}
+                    strokeDasharray="2 2"
+                    isAnimationActive={false}
+                  />
+                )}
+              </LineChart>
+            </ResponsiveContainer>
+));
+PerformanceLineChart.displayName = 'PerformanceLineChart';
+
+
 interface PortfolioTabProps {
   data: PortfolioResponse | null;
   loading: boolean;
@@ -1205,94 +1319,16 @@ export const PortfolioTab: React.FC<PortfolioTabProps> = ({
             {loadingPerf ? (
               <ChartSkeleton heightClass="h-full" />
             ) : performanceData && performanceData.series && performanceData.series.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={performanceData.series} margin={{ bottom: 16, right: 16, top: 12, left: 8 }}>
-                  <CartesianGrid horizontal={true} vertical={false} stroke="#E2E8F0" strokeDasharray="3 3" />
-                  <XAxis 
-                    dataKey="date" 
-                    ticks={effectiveXTicks}
-                    stroke="#94A3B8" 
-                    height={(isMultiYearAll && !isMobile) ? 36 : 24}
-                    tick={renderCustomXAxisTick}
-                    interval={0}
-                    tickLine={false}
-                    axisLine={false}
-                    padding={{ left: 10, right: 14 }}
-                  />
-                  <YAxis 
-                    stroke="#94A3B8" 
-                    tick={renderCustomYAxisTick}
-                    tickLine={false}
-                    axisLine={false}
-                    domain={yAxisConfig.domain}
-                    ticks={yAxisConfig.ticks}
-                    orientation="right"
-                    width={32}
-                    mirror={false}
-                  />
-                  <Tooltip 
-                    contentStyle={{ 
-                      backgroundColor: '#F7F8FA', 
-                      borderColor: '#D8DEE6', 
-                      borderRadius: '16px', 
-                      color: '#0F172A',
-                      fontSize: '11px',
-                      fontVariantNumeric: 'tabular-nums',
-                      boxShadow: '0 4px 20px -4px rgba(15,23,42,0.1)'
-                    }}
-                    labelStyle={{
-                      fontWeight: 800,
-                      color: '#0F172A',
-                      marginBottom: '4px',
-                    }}
-                    labelFormatter={(label: any) => {
-                      const iso = String(label ?? '').slice(0, 10);
-                      const parts = iso.split('-');
-                      if (parts.length === 3) {
-                        return `${parts[2]}/${parts[1]}/${parts[0]}`;
-                      }
-                      return String(label ?? '');
-                    }}
-                    formatter={(val: any, name: string) => [
-                      `${Number(val).toFixed(2)}%`, 
-                      name === 'return_pct' ? 'Portfolio' : name === 'benchmark_spy_pct' ? 'S&P 500 (SPY)' : 'Nasdaq 100 (QQQ)'
-                    ]}
-                  />
-                  <Line 
-                    type="monotone" 
-                    dataKey="return_pct" 
-                    name="return_pct"
-                    stroke="#0052FF" 
-                    strokeWidth={3} 
-                    dot={false}
-                    isAnimationActive={false}
-                  />
-                  {(compareMode === 'spy' || compareMode === 'todos') && (
-                    <Line 
-                      type="monotone" 
-                      dataKey="benchmark_spy_pct" 
-                      name="benchmark_spy_pct"
-                      stroke="#94A3B8" 
-                      strokeWidth={1.5} 
-                      dot={false}
-                      strokeDasharray="4 4"
-                      isAnimationActive={false}
-                    />
-                  )}
-                  {(compareMode === 'qqq' || compareMode === 'todos') && (
-                    <Line 
-                      type="monotone" 
-                      dataKey="benchmark_qqq_pct" 
-                      name="benchmark_qqq_pct"
-                      stroke="#38BDF8" 
-                      strokeWidth={1.5} 
-                      dot={false}
-                      strokeDasharray="2 2"
-                      isAnimationActive={false}
-                    />
-                  )}
-                </LineChart>
-              </ResponsiveContainer>
+              <PerformanceLineChart
+                series={performanceData.series}
+                compareMode={compareMode}
+                xTicks={effectiveXTicks}
+                isMultiYearAll={isMultiYearAll}
+                isMobile={isMobile}
+                renderXTick={renderCustomXAxisTick}
+                renderYTick={renderCustomYAxisTick}
+                yAxisConfig={yAxisConfig}
+              />
             ) : (
               <div className="flex h-full items-center justify-center text-xs text-[#64748B]">
                 —

@@ -68,7 +68,7 @@ const METRIC_CONFIG: Record<
 
 const COMPARISON_COLORS = ['#10B981', '#F59E0B', '#8B5CF6'];
 
-export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = ({
+const FundamentalChartSectionInner: React.FC<FundamentalChartSectionProps> = ({
   ticker,
   availableTickers = [],
 }) => {
@@ -536,3 +536,6 @@ export const FundamentalChartSection: React.FC<FundamentalChartSectionProps> = (
     </div>
   );
 };
+
+export const FundamentalChartSection = React.memo(FundamentalChartSectionInner);
+FundamentalChartSection.displayName = 'FundamentalChartSection';

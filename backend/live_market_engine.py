@@ -25,6 +25,8 @@ import urllib.parse
 from datetime import datetime, date as dt_date, timedelta, timezone
 from typing import Dict, Any, List, Optional
 import httpx
+import numpy as np
+import pandas as pd
 
 try:
     from zoneinfo import ZoneInfo
@@ -1291,31 +1293,39 @@ async def fetch_yahoo_v8_history(
                 lows   = quotes.get("low", [])
                 vols   = quotes.get("volume", [])
 
-                dates = []
-                valid_closes = []
-                candles = []
+                # Vectorizado (numpy): parseo OHLCV en bloque, sin bucle por vela
+                n_ts = len(timestamps)
 
-                for i, ts in enumerate(timestamps):
-                    c = closes[i] if i < len(closes) else None
-                    if c is None:
-                        continue
-                    dt_str = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
-                    dates.append(dt_str)
-                    valid_closes.append(float(c))
+                def _col(arr, fill=None):
+                    a = np.full(n_ts, np.nan, dtype=np.float64)
+                    m = min(len(arr), n_ts)
+                    if m:
+                        a[:m] = np.array(
+                            [np.nan if x is None else x for x in arr[:m]], dtype=np.float64
+                        )
+                    if fill is not None:
+                        a = np.where(np.isnan(a), fill, a)
+                    return a
 
-                    o = opens[i] if i < len(opens) and opens[i] is not None else c
-                    h = highs[i] if i < len(highs) and highs[i] is not None else c
-                    l = lows[i] if i < len(lows) and lows[i] is not None else c
-                    v = vols[i] if i < len(vols) and vols[i] is not None else 0
-
-                    candles.append({
-                        "time": dt_str,
-                        "open": round(float(o), 2),
-                        "high": round(float(h), 2),
-                        "low": round(float(l), 2),
-                        "close": round(float(c), 2),
-                        "volume": round(float(v), 2)
-                    })
+                c_arr = _col(closes)
+                mask = ~np.isnan(c_arr)
+                c_v = c_arr[mask]
+                o_v = np.round(_col(opens, c_arr)[mask], 2)
+                h_v = np.round(_col(highs, c_arr)[mask], 2)
+                l_v = np.round(_col(lows, c_arr)[mask], 2)
+                v_v = np.round(_col(vols, 0.0)[mask], 2)
+                ts_v = np.asarray(timestamps, dtype=np.int64)[mask]
+                dates = pd.to_datetime(ts_v, unit="s").tz_localize("UTC").tz_convert(
+                    datetime.now().astimezone().tzinfo
+                ).strftime("%Y-%m-%d").tolist() if ts_v.size else []
+                valid_closes = c_v.tolist()
+                c_r = np.round(c_v, 2).tolist()
+                candles = [
+                    {"time": d, "open": o, "high": h, "low": l, "close": c, "volume": v}
+                    for d, o, h, l, c, v in zip(
+                        dates, o_v.tolist(), h_v.tolist(), l_v.tolist(), c_r, v_v.tolist()
+                    )
+                ]
 
                 return {
                     "symbol": clean_sym,

@@ -322,6 +322,9 @@ export const SwingTab: React.FC<SwingTabProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black bg-amber-50 border border-amber-200 text-amber-700 shrink-0">
+              📝 Modo de Prueba / Paper Trading
+            </span>
             {/* Interruptor interactivo maestro de estado (Play / Pausa) */}
             <button
               type="button"
@@ -722,21 +725,15 @@ export const SwingTab: React.FC<SwingTabProps> = ({
                         setTradeSlAdjust(sig.stop_loss);
                         setTradeTpAdjust(sig.take_profit_1);
                       }}
-                      disabled={isMaxTradesReached || (!isLong && isShortRestricted)}
-                      title={
-                        isMaxTradesReached
-                          ? 'Límite de riesgo alcanzado (máx. 3 trades simultáneos)'
-                          : !isLong && isShortRestricted
-                          ? 'Requiere balance ≥ USD 2.000 según FINRA Reg T para ventas en corto'
-                          : undefined
-                      }
-                      className={`flex-1 flex items-center justify-center gap-2 rounded-xl py-2.5 px-4 text-xs font-black text-white transition-all shadow-md active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
+                      disabled={true}
+                      title="Modo de Prueba / Paper Trading: disparo de órdenes deshabilitado (monitoreo pasivo)"
+                      className={`flex-1 flex items-center justify-center gap-2 rounded-xl py-2.5 px-4 text-xs font-black text-white transition-all shadow-md opacity-50 cursor-not-allowed ${
                         isLong
-                          ? 'bg-[#059669] hover:bg-[#047857]'
-                          : 'bg-[#E11D48] hover:bg-[#BE123C]'
+                          ? 'bg-[#059669]'
+                          : 'bg-[#E11D48]'
                       }`}
                     >
-                      <span>{isLong ? '⚡ Disparar LONG' : '⚡ Disparar SHORT'}</span>
+                      <span>{isLong ? '🔒 LONG (Paper · solo monitoreo)' : '🔒 SHORT (Paper · solo monitoreo)'}</span>
                     </button>
 
                     <button
@@ -1069,11 +1066,12 @@ export const SwingTab: React.FC<SwingTabProps> = ({
               <label className="flex items-center gap-2 text-xs font-bold text-[#64748B] pt-1 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={alpacaPaper}
-                  onChange={(e) => setAlpacaPaper(e.target.checked)}
+                  checked={true}
+                  disabled
+                  readOnly
                   className="rounded accent-[#0052FF]"
                 />
-                <span>Modo Paper Trading (Simulado)</span>
+                <span>Modo Paper Trading (Simulado) — bloqueado, sin capital real</span>
               </label>
             </div>
 
